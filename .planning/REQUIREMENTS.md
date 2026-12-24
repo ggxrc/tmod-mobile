@@ -88,39 +88,39 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| BUILD-01 | TBD | Pending |
-| BUILD-02 | TBD | Pending |
-| INPT-01 | TBD | Pending |
-| INPT-02 | TBD | Pending |
-| INPT-03 | TBD | Pending |
-| INPT-04 | TBD | Pending |
-| INPT-05 | TBD | Pending |
-| HUD-01 | TBD | Pending |
-| HUD-02 | TBD | Pending |
-| HUD-03 | TBD | Pending |
-| HUD-04 | TBD | Pending |
-| HUD-05 | TBD | Pending |
-| HUD-06 | TBD | Pending |
-| HUD-07 | TBD | Pending |
-| EDIT-01 | TBD | Pending |
-| EDIT-02 | TBD | Pending |
-| EDIT-03 | TBD | Pending |
-| MODU-01 | TBD | Pending |
-| MODU-02 | TBD | Pending |
-| MODU-03 | TBD | Pending |
-| MODU-04 | TBD | Pending |
-| MODU-05 | TBD | Pending |
-| SCRN-01 | TBD | Pending |
-| SCRN-02 | TBD | Pending |
-| SCRN-03 | TBD | Pending |
-| SCRN-04 | TBD | Pending |
-| VISL-01 | TBD | Pending |
+| BUILD-01 | Phase 1 | Pending |
+| BUILD-02 | Phase 1 | Pending |
+| INPT-01 | Phase 1 | Pending |
+| INPT-02 | Phase 1 | Pending |
+| INPT-03 | Phase 1 | Pending |
+| INPT-04 | Phase 1 | Pending |
+| INPT-05 | Phase 1 | Pending |
+| HUD-01 | Phase 2 | Pending |
+| HUD-02 | Phase 2 | Pending |
+| HUD-03 | Phase 2 | Pending |
+| HUD-04 | Phase 2 | Pending |
+| HUD-05 | Phase 2 | Pending |
+| HUD-06 | Phase 2 | Pending |
+| HUD-07 | Phase 2 | Pending |
+| VISL-01 | Phase 2 | Pending |
+| EDIT-01 | Phase 3 | Pending |
+| EDIT-02 | Phase 3 | Pending |
+| EDIT-03 | Phase 3 | Pending |
+| MODU-01 | Phase 4 | Pending |
+| MODU-02 | Phase 4 | Pending |
+| MODU-03 | Phase 4 | Pending |
+| MODU-04 | Phase 4 | Pending |
+| MODU-05 | Phase 4 | Pending |
+| SCRN-01 | Phase 5 | Pending |
+| SCRN-02 | Phase 5 | Pending |
+| SCRN-03 | Phase 5 | Pending |
+| SCRN-04 | Phase 5 | Pending |
 
 **Coverage:**
 - v1 requirements: 27 total
-- Mapped to phases: 0
-- Unmapped: 27
+- Mapped to phases: 27
+- Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-12-24*
-*Last updated: 2026-12-24 after initial definition*
+*Last updated: 2026-12-24 after roadmap creation*

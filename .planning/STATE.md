@@ -1,0 +1,64 @@
+# Project State
+
+## Project Reference
+
+See: [.planning/PROJECT.md](file:///root/repo/tmod-mobile/.planning/PROJECT.md) (updated 2026-12-24)
+
+**Core value:** A player on a phone or touchscreen device can play tModLoader end-to-end — from title screens and Mod Browser through combat, bosses, inventory, crafting, and complex modded UIs — with authentic Terraria Mobile responsiveness and zero blocked or unusable interfaces.
+**Current focus:** Phase 1: CI Pipeline, Pure Domain Core & Native Multi-Touch Engine
+
+## Current Position
+
+Phase: 1 of 5 (CI Pipeline, Pure Domain Core & Native Multi-Touch Engine)
+Plan: 0 of TBD in current phase
+Status: Ready to plan
+Last activity: 2026-12-24 — Roadmap created (5 vertical-slice phases, 27/27 v1 requirements mapped, `PROJECT_MODE=mvp`)
+
+Progress: [░░░░░░░░░░] 0%
+
+## Performance Metrics
+
+**Velocity:**
+- Total plans completed: 0
+- Average duration: -
+- Total execution time: 0.0 hours
+
+**By Phase:**
+
+| Phase | Plans | Total | Avg/Plan |
+|-------|-------|-------|----------|
+| 1. CI Pipeline, Pure Domain Core & Native Multi-Touch Engine | 0 | - | - |
+| 2. Terraria Mobile 1.4.4 Gameplay HUD & Authorial Pixel-Art Atlas | 0 | - | - |
+| 3. Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons | 0 | - | - |
+| 4. Universal Mod UI Adapter, Virtual Keyboard & Virtual Cursor Fallback | 0 | - | - |
+| 5. Faithful Mobile Inventory, Containers & Menus | 0 | - | - |
+
+*Updated after each plan completion*
+
+## Accumulated Context
+
+### Decisions
+
+Decisions are logged in PROJECT.md Key Decisions table.
+Recent decisions affecting current work:
+
+- [Init]: Faithful Terraria Mobile 1.4.4 clone + custom `ModKeybind` touch buttons, pure `side = Client`
+- [Init]: Option 2 CI build via GitHub Actions (`ubuntu-latest`, pinned `tModLoader v2026.10.3.1`, `0 MB` local `.NET SDK` on Android dev device)
+- [Init]: Strict 4-layer architecture (`Native Input Bridge` → `Pure Domain Core` → `Terraria Runtime Adapter` → `UI & Presentation Layer`)
+- [Init]: Authorial pixel-art UI atlas (`SamplerState.PointClamp`) + vanilla runtime `TextureAssets` (zero ripped APK assets, zero `MagicPixel` placeholders)
+- [Roadmap]: 5 vertical-slice `mvp` phases, every phase shipping a CI-compiled `.tmod` testable live on RALauncher `SM-A736B`
+
+### Pending Todos
+
+None yet.
+
+### Blockers/Concerns
+
+- **Phase 1 verification items:** Confirm exact headless `dotnet tModLoader.dll -build` output behavior on `ubuntu-latest` (no GPU; `xvfb-run` fallback if needed) and verify live on `SM-A736B` how RALauncher's `renderscale` and `androidfix` interact with `SDL_FINGER*` coordinates and `SDL_HINT_TOUCH_MOUSE_EVENTS`.
+- **Phase 4 verification items:** Validate Android IME (`SDL_StartTextInput` / `SDL_SetTextInputRect` + top input mirror bar) on `SM-A736B` with Gboard/Samsung Keyboard including accented characters (`ã`, `é`, `ç`).
+
+## Session Continuity
+
+Last session: 2026-12-24
+Stopped at: Roadmap created and awaiting user approval before Phase 1 planning
+Resume file: None
