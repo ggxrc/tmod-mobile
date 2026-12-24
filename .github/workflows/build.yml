@@ -1,0 +1,88 @@
+name: Build & Test tModMobile
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - '.planning/**'
+      - 'README.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      TML_VERSION: v2026.10.3.1
+      MOD_NAME: tmod-mobile
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Run pure domain unit tests
+        run: dotnet test tests/tModMobile.Domain.Tests/tModMobile.Domain.Tests.csproj -c Release --verbosity normal
+
+      - name: Install native headless deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsdl2-2.0-0 libopenal1 libgl1 unzip curl
+
+      - name: Cache tModLoader ${{ env.TML_VERSION }}
+        id: cache-tml
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/tModLoader
+          key: tml-${{ env.TML_VERSION }}-linux
+
+      - name: Download tModLoader ${{ env.TML_VERSION }}
+        if: steps.cache-tml.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "${{ runner.temp }}/tModLoader"
+          curl -fSL -o "${{ runner.temp }}/tModLoader.zip" \
+            "https://github.com/tModLoader/tModLoader/releases/download/${{ env.TML_VERSION }}/tModLoader.zip"
+          unzip -q "${{ runner.temp }}/tModLoader.zip" -d "${{ runner.temp }}/tModLoader"
+          rm -f "${{ runner.temp }}/tModLoader.zip"
+
+      - name: Stage ModSources & build .tmod headlessly
+        run: |
+          TML_SAVE="${{ runner.temp }}/tml-save"
+          mkdir -p "$TML_SAVE/ModSources" "$TML_SAVE/Mods"
+          ln -sfn "$GITHUB_WORKSPACE" "$TML_SAVE/ModSources/$MOD_NAME"
+          cd "${{ runner.temp }}/tModLoader"
+          dotnet tModLoader.dll -tmlsavedirectory "$TML_SAVE" -build "$TML_SAVE/ModSources/$MOD_NAME"
+          ls -lh "$TML_SAVE/Mods/"
+          TMOD_FILE=$(find "$TML_SAVE/Mods" -maxdepth 1 -name '*.tmod' | head -n 1)
+          test -n "$TMOD_FILE" && test -s "$TMOD_FILE"
+          mkdir -p "${{ runner.temp }}/artifact"
+          cp "$TMOD_FILE" "${{ runner.temp }}/artifact/$(basename "$TMOD_FILE")"
+
+      - name: Sanity-check client-side contract & buildIgnore
+        run: |
+          grep -qE '^side\s*=\s*Client\s*$' build.txt
+          TARGETS=""
+          for p in Common Core Domain tModMobile.cs; do
+            [ -e "$p" ] && TARGETS="$TARGETS $p"
+          done
+          if [ -n "$TARGETS" ] && grep -rn "ModPacket" $TARGETS; then
+            echo "ERROR: ModPacket found!"
+            exit 1
+          fi
+          grep -qE '^buildIgnore\s*=.*ENVIRONMENT\.md' build.txt
+          grep -qE '^buildIgnore\s*=.*\.planning/\*' build.txt
+          grep -qE '^buildIgnore\s*=.*\.github/\*' build.txt
+          grep -qE '^buildIgnore\s*=.*tests/\*' build.txt
+
+      - name: Upload .tmod artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tmod-mobile-${{ env.TML_VERSION }}
+          path: ${{ runner.temp }}/artifact/*.tmod
+          if-no-files-found: error
