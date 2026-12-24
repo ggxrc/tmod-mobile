@@ -1,0 +1,1 @@
+Clones the Terraria Mobile interface and touch controls for tModLoader, and adapts vanilla and modded UIs for touchscreen devices.

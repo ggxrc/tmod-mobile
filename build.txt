@@ -1,0 +1,8 @@
+displayName = Terraria Mobile UI
+author = tmod-mobile contributors
+version = 0.1.0
+side = Client
+hideCode = false
+hideResources = false
+includeSource = true
+buildIgnore = *.csproj, *.sln, .git/*, bin/*, obj/*, README.md
