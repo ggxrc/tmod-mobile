@@ -31,7 +31,12 @@ The roadmap front-loads the highest technical risks — headless CI packaging, p
   3. Enabling Touch Mode suppresses duplicate synthetic mouse events (`SDL_HINT_TOUCH_MOUSE_EVENTS = "0"`, restored on `Unload()` and Mouse/KB mode), and per-`fingerId` ownership locking (`Editor > UI > HUD > Map > World`) prevents claimed touches from leaking clicks into the world.
   4. Moving a finger across the `2400x1080` High DPI screen (including under camera zoom, RALauncher `renderscale`, and inverted gravity) maps accurately across `Normalized → Screen → UI → World` coordinates when verified against the optional Input Diagnostic Overlay (off by default in `ModConfig`), showing active finger IDs, coordinates, input mode, and owning layer.
   5. Toggling manually or switching automatically between **Touch** and **Mouse/Keyboard** modes takes effect immediately without restarting the game, and joining a server or loading alongside vanilla clients succeeds as a pure `side = Client` mod.
-**Plans**: TBD
+**Plans**: 3 plans
+
+Plans:
+- [ ] 01-01-PLAN.md — Pure Domain Core (`Domain/Input/*`) + xUnit Test Suite (`tests/tModMobile.Domain.Tests/*`)
+- [ ] 01-02-PLAN.md — Repo Hygiene, `0.1.0` Scaffold Cleanup, `ggxrc/tmod-mobile` & Headless CI Pipeline
+- [ ] 01-03-PLAN.md — Native SDL2 Multi-Touch Bridge, Automatic Mode Switching, InputInjector, Diagnostic Overlay & Live `SM-A736B` Verification
 **UI hint**: no
 
 ### Phase 2: Terraria Mobile 1.4.4 Gameplay HUD & Authorial Pixel-Art Atlas
