@@ -1,0 +1,95 @@
+using System;
+using Terraria;
+using Terraria.GameInput;
+using tModMobile.Domain.Input;
+
+namespace tModMobile.Core.Input;
+
+public sealed class InputInjector
+{
+    private bool _isPressed;
+    private bool _pendingRelease;
+    private bool _quickTapHoldFrame;
+    private int _lastX;
+    private int _lastY;
+    private bool _hasPosition;
+
+    public void NotifyQuickTap(PointF screenPos)
+    {
+        _lastX = (int)MathF.Round(screenPos.X);
+        _lastY = (int)MathF.Round(screenPos.Y);
+        _hasPosition = true;
+        _quickTapHoldFrame = true;
+    }
+
+    public void Update(bool hasPrimaryUnclaimed, PointF primaryScreenPos, bool hasHudClaim)
+    {
+        if (hasHudClaim && !Main.gameMenu && Main.LocalPlayer != null)
+            Main.LocalPlayer.mouseInterface = true;
+
+        if (_quickTapHoldFrame)
+        {
+            WriteCursor(_lastX, _lastY);
+            Main.mouseLeft = true;
+            Main.mouseLeftRelease = false;
+            _isPressed = true;
+            _pendingRelease = false;
+            _quickTapHoldFrame = false;
+            return;
+        }
+
+        if (hasPrimaryUnclaimed)
+        {
+            _lastX = (int)MathF.Round(primaryScreenPos.X);
+            _lastY = (int)MathF.Round(primaryScreenPos.Y);
+            _hasPosition = true;
+            WriteCursor(_lastX, _lastY);
+            Main.mouseLeft = true;
+            Main.mouseLeftRelease = false;
+            _isPressed = true;
+            _pendingRelease = false;
+            return;
+        }
+
+        if (_isPressed)
+        {
+            if (_hasPosition)
+                WriteCursor(_lastX, _lastY);
+
+            Main.mouseLeft = false;
+            Main.mouseLeftRelease = true;
+            _isPressed = false;
+            _pendingRelease = true;
+            return;
+        }
+
+        if (_pendingRelease)
+        {
+            Main.mouseLeft = false;
+            Main.mouseLeftRelease = false;
+            _pendingRelease = false;
+        }
+    }
+
+    public void ReleaseAll()
+    {
+        if (_isPressed || _pendingRelease || _quickTapHoldFrame)
+        {
+            Main.mouseLeft = false;
+            Main.mouseLeftRelease = false;
+        }
+
+        _isPressed = false;
+        _pendingRelease = false;
+        _quickTapHoldFrame = false;
+        _hasPosition = false;
+    }
+
+    private static void WriteCursor(int x, int y)
+    {
+        Main.mouseX = x;
+        Main.mouseY = y;
+        PlayerInput.MouseX = x;
+        PlayerInput.MouseY = y;
+    }
+}
