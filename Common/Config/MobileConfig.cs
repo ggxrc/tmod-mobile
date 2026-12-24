@@ -10,25 +10,20 @@ public class MobileConfig : ModConfig
     [DefaultValue(true)]
     public bool Enabled { get; set; } = true;
 
-    [DefaultValue(1.25f)]
-    [Range(0.75f, 2.5f)]
-    [Increment(0.05f)]
-    public float TouchUiScale { get; set; } = 1.25f;
-
-    [DefaultValue(0.7f)]
-    [Range(0.1f, 1.0f)]
-    [Increment(0.05f)]
-    public float ControlsOpacity { get; set; } = 0.7f;
-
-    [DefaultValue(1.0f)]
-    [Range(0.6f, 1.6f)]
-    [Increment(0.05f)]
-    public float JoystickScale { get; set; } = 1.0f;
-
     [DefaultValue(450)]
     [Range(200, 1000)]
     public int LongPressMs { get; set; } = 450;
 
-    [DefaultValue(true)]
-    public bool AutoScaleModdedUi { get; set; } = true;
+    [DefaultValue(4.0f)]
+    [Range(0f, 15f)]
+    [Increment(0.5f)]
+    public float SafeMarginHorizontalPercent { get; set; } = 4.0f;
+
+    [DefaultValue(3.0f)]
+    [Range(0f, 15f)]
+    [Increment(0.5f)]
+    public float SafeMarginVerticalPercent { get; set; } = 3.0f;
+
+    [DefaultValue(false)]
+    public bool ShowDiagnosticOverlay { get; set; } = false;
 }

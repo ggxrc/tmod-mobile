@@ -1,8 +1,8 @@
-displayName = Terraria Mobile UI
-author = tmod-mobile contributors
+displayName = TmodMobile
+author = ggxrc
 version = 0.1.0
 side = Client
 hideCode = false
 hideResources = false
 includeSource = true
-buildIgnore = *.csproj, *.sln, .git/*, bin/*, obj/*, README.md
+buildIgnore = ENVIRONMENT.md, GEMINI.md, .planning/*, .github/*, tests/*, *.csproj, *.sln, .git/*, bin/*, obj/*, README.md
