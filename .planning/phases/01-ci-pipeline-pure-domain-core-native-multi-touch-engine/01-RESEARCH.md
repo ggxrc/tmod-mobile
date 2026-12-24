@@ -465,9 +465,9 @@ Trim `Common/Config/MobileConfig.cs` (`ConfigScope.ClientSide`) to **only** Phas
 | A4 | Headless `dotnet tModLoader.dll -build` succeeds without `xvfb-run` on `ubuntu-latest` | Implementation Blueprint §1 | CI step fails on display init; add `xvfb-run -a`. |
 | A5 | Output `.tmod` filename matches `ModSources/<folder>` or assembly name | Implementation Blueprint §1 | Workflow uses `find ... -name '*.tmod'` so casing/name differences are safe. |
 
-## Open Questions
+## Open Questions (RESOLVED — deferred to 01-03 Task 3 live verification)
 
-1. **RALauncher `renderscale` & `androidfix` interaction on `SM-A736B`:** Verify live on device with Diagnostic Overlay whether `SDL_FINGER*` normalized `(0..1)` maps directly to `Main.screenWidth × Main.screenHeight` and whether `androidfix` emits any non-`SDL_TOUCH_MOUSEID` synthetic mouse events. (Expected outcome: Phase 1 live verification step captures exact numbers.)
+1. **RALauncher `renderscale` & `androidfix` interaction on `SM-A736B` (`DEFERRED TO LIVE CHECK — 01-03 Task 3`):** Verify live on device with Diagnostic Overlay whether `SDL_FINGER*` normalized `(0..1)` maps directly to `Main.screenWidth × Main.screenHeight` and whether `androidfix` emits any non-`SDL_TOUCH_MOUSEID` synthetic mouse events. (Expected outcome: Phase 1 live verification step captures exact numbers.)
 
 ## Sources
 

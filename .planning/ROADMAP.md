@@ -34,8 +34,13 @@ The roadmap front-loads the highest technical risks — headless CI packaging, p
 **Plans**: 3 plans
 
 Plans:
+**Wave 1**
 - [ ] 01-01-PLAN.md — Pure Domain Core (`Domain/Input/*`) + xUnit Test Suite (`tests/tModMobile.Domain.Tests/*`)
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 01-02-PLAN.md — Repo Hygiene, `0.1.0` Scaffold Cleanup, `ggxrc/tmod-mobile` & Headless CI Pipeline
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 01-03-PLAN.md — Native SDL2 Multi-Touch Bridge, Automatic Mode Switching, InputInjector, Diagnostic Overlay & Live `SM-A736B` Verification
 **UI hint**: no
 

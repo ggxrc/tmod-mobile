@@ -38,14 +38,14 @@ created: "2026-12-24"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 01-01-01 | 01 | 1 | BUILD-01 | — | Headless CI builds `net8.0` `.tmod` for `v2026.10.3.1` with zero local SDK | CI + smoke | `gh run watch` / `.github/workflows/build.yml` | ❌ W0 | ⬜ pending |
-| 01-01-02 | 01 | 1 | BUILD-02 | T-01-01 | `side = Client`, zero `ModPacket`, clean `buildIgnore` excludes `ENVIRONMENT.md`, `.planning/*`, `.github/*`, `tests/*` | CI grep | Workflow sanity-check step on `build.txt` and source | ❌ W0 | ⬜ pending |
-| 01-02-01 | 02 | 1 | INPT-03 | — | `Norm -> Screen -> UI -> World` round-trip, `gravDir == -1`, zoom, safe-area `%`, 5 resolutions (`1600x720..2400x1080`) | unit | `dotnet test tests/tModMobile.Domain.Tests/tModMobile.Domain.Tests.csproj -c Release` | ❌ W0 | ⬜ pending |
-| 01-02-02 | 02 | 1 | INPT-01 | T-01-02 | Multi-touch `FingerRouter` & `GestureRecognizer` & `JoystickKinematics` pure domain invariants | unit | `dotnet test tests/tModMobile.Domain.Tests/tModMobile.Domain.Tests.csproj -c Release` | ❌ W0 | ⬜ pending |
-| 01-03-01 | 03 | 2 | INPT-01 | T-01-02 | Statically pinned `SDL_EventFilter` via `SDL_AddEventWatch`, `ConcurrentQueue` drained on main thread, unregistered in `Unload()` | CI build + live | `.github/workflows/build.yml` + 3+ simultaneous fingers on `SM-A736B` | ❌ W0 | ⬜ pending |
-| 01-03-02 | 03 | 2 | INPT-02 | T-01-03 | `SDL_HINT_TOUCH_MOUSE_EVENTS = "0"` in Touch Mode, restored to `"1"` on `Unload()` and Mouse/KB mode; HUD claim prevents world leak | unit + live | `FingerRouterTests` + `"HUD Claim Test"` drag-out on `SM-A736B` | ❌ W0 | ⬜ pending |
-| 01-03-03 | 03 | 2 | INPT-04 | — | Silent 100% automatic Touch ↔ Mouse/KB switching, `SDL_TOUCH_MOUSEID` ignored, zero manual toggle enum/keybind/button | unit + audit | `InputModePolicy` unit tests + grep verifying no manual toggle | ❌ W0 | ⬜ pending |
-| 01-03-04 | 03 | 2 | INPT-05 | — | Off-by-default Diagnostic Overlay renders panel, reticles, safe-area frame, `"HUD Claim Test"` on menus & in-game | live | Enable `ShowDiagnosticOverlay` on `SM-A736B` and inspect via screenshot/`phone` | ❌ W0 | ⬜ pending |
+| 01-01-01 | 01 | 1 | INPT-03 | T-01-01 | `Norm -> Screen -> UI -> World` round-trip, `gravDir == -1`, zoom, safe-area `%`, 5 resolutions (`1600x720..2400x1080`) | unit | `dotnet test tests/tModMobile.Domain.Tests/tModMobile.Domain.Tests.csproj -c Release` | ❌ W0 | ⬜ pending |
+| 01-01-02 | 01 | 1 | INPT-01, INPT-02 | T-01-02 | Multi-touch `FingerRouter`, `GestureRecognizer`, and `JoystickKinematics` pure domain invariants | unit | `dotnet test tests/tModMobile.Domain.Tests/tModMobile.Domain.Tests.csproj -c Release` | ❌ W0 | ⬜ pending |
+| 01-01-03 | 01 | 1 | INPT-04 | — | Silent 100% automatic `InputModePolicy` state machine, zero manual toggle | unit | `dotnet test tests/tModMobile.Domain.Tests/tModMobile.Domain.Tests.csproj -c Release` | ❌ W0 | ⬜ pending |
+| 01-02-01 | 02 | 2 | BUILD-02 | T-01-03 | Delete `0.1.0` scaffold, trim `MobileConfig`, harden `build.txt` (`side = Client`, clean `buildIgnore`) & `tmod-mobile.csproj` | static grep | `test ! -e Core/HUD/MobileHudState.cs && grep -q "^side = Client$" build.txt` | ❌ W0 | ⬜ pending |
+| 01-02-02 | 02 | 2 | BUILD-01, BUILD-02 | T-01-04 | `.github/workflows/build.yml` pinned to `v2026.10.3.1`, runs xUnit + headless `.tmod` build + `ModPacket` check | static grep | `test -f .github/workflows/build.yml && grep -q "v2026.10.3.1" .github/workflows/build.yml` | ❌ W0 | ⬜ pending |
+| 01-02-03 | 02 | 2 | BUILD-01, BUILD-02 | T-01-05 | Public repo `ggxrc/tmod-mobile`, push `master`, first green CI run | CI | `gh run list --repo ggxrc/tmod-mobile --branch master --limit 1 --json conclusion` | ❌ W0 | ⬜ pending |
+| 01-03-01 | 03 | 3 | INPT-01, INPT-02, INPT-03, INPT-04 | T-01-06, T-01-07 | Statically pinned `SDL_EventFilter`, `SDL_HINT_TOUCH_MOUSE_EVENTS = "0"` in Touch, `InputInjector`, `TouchEngineSystem` | CI + live | `.github/workflows/build.yml` + 3+ fingers on `SM-A736B` | ❌ W0 | ⬜ pending |
+| 01-03-02 | 03 | 3 | INPT-05 | T-01-08 | Off-by-default `DiagnosticOverlaySystem` (menu + in-game), safe-area frame, `"HUD Claim Test"`, green CI | CI + live | `gh run list --repo ggxrc/tmod-mobile --branch master --limit 1 --json conclusion` | ❌ W0 | ⬜ pending |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
