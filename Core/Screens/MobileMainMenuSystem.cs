@@ -949,9 +949,9 @@ public sealed class MobileMainMenuSystem : ModSystem
                 Main.autoPause = false;
                 Main.showItemText = true;
                 Main.mapEnabled = true;
-                Main.volumeSound = 1f;
-                Main.volumeMusic = 1f;
-                Main.volumeAmbient = 1f;
+                Main.soundVolume = 1f;
+                Main.musicVolume = 1f;
+                Main.ambientVolume = 1f;
                 Main.SaveSettings();
                 SettingsApply.MarkSucceeded();
                 SoundEngine.PlaySound(SoundID.MenuTick);
@@ -1102,9 +1102,9 @@ public sealed class MobileMainMenuSystem : ModSystem
             }),
             new("Áudio", new SettingsRowDef[]
             {
-                new("vol_sfx", "Efeitos sonoros", () => $"{MathF.Round(Main.volumeSound * 100f):0}%", () => null, () => Main.volumeSound = Main.volumeSound >= 0.99f ? 0f : MathF.Round(Math.Clamp(Main.volumeSound + 0.1f, 0f, 1f), 1)),
-                new("vol_music", "Música", () => $"{MathF.Round(Main.volumeMusic * 100f):0}%", () => null, () => Main.volumeMusic = Main.volumeMusic >= 0.99f ? 0f : MathF.Round(Math.Clamp(Main.volumeMusic + 0.1f, 0f, 1f), 1)),
-                new("vol_amb", "Ambiente", () => $"{MathF.Round(Main.volumeAmbient * 100f):0}%", () => null, () => Main.volumeAmbient = Main.volumeAmbient >= 0.99f ? 0f : MathF.Round(Math.Clamp(Main.volumeAmbient + 0.1f, 0f, 1f), 1))
+                new("vol_sfx", "Efeitos sonoros", () => $"{MathF.Round(Main.soundVolume * 100f):0}%", () => null, () => Main.soundVolume = Main.soundVolume >= 0.99f ? 0f : MathF.Round(Math.Clamp(Main.soundVolume + 0.1f, 0f, 1f), 1)),
+                new("vol_music", "Música", () => $"{MathF.Round(Main.musicVolume * 100f):0}%", () => null, () => Main.musicVolume = Main.musicVolume >= 0.99f ? 0f : MathF.Round(Math.Clamp(Main.musicVolume + 0.1f, 0f, 1f), 1)),
+                new("vol_amb", "Ambiente", () => $"{MathF.Round(Main.ambientVolume * 100f):0}%", () => null, () => Main.ambientVolume = Main.ambientVolume >= 0.99f ? 0f : MathF.Round(Math.Clamp(Main.ambientVolume + 0.1f, 0f, 1f), 1))
             }),
             new("Controles", new SettingsRowDef[]
             {

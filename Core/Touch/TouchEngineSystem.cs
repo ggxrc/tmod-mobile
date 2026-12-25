@@ -24,7 +24,7 @@ public sealed class TouchEngineSystem : ModSystem
     private static readonly InputModeManager ModeManager = new();
     private static readonly FingerRouter Router = new();
     private static readonly GestureRecognizer Gestures = new();
-    private static readonly InputInjector Injector = new();
+    internal static readonly InputInjector Injector = new();
 
     public static readonly HudRuntimeBridge HudBridge = new();
 
