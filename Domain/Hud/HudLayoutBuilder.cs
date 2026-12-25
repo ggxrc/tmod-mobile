@@ -56,7 +56,11 @@ public sealed record HudLayout(
     RectControl Mount,
     RectControl ZoomIn,
     RectControl ZoomOut,
-    RectControl MapCloseX);
+    RectControl MapCloseX,
+    CircleControl UseItem = default,
+    RectControl Backpack = default,
+    RectControl Pause = default,
+    RectControl Chat = default);
 
 public readonly record struct GridMetrics(
     float OriginX,
@@ -300,11 +304,24 @@ public static class HudLayoutBuilder
             var quickBuff2 = CenteredRect(HudControlId.QuickBuff, moveCenter2.X + colDxL, moveCenter2.Y + 84f * gsLeft, subD2, subD2, subD2, subD2);
 
             var grapple2 = new CircleControl(HudControlId.Grapple, new PointF(aimCenter2.X - colDxR, aimCenter2.Y - 96f * gsRight), topR2R, topR2R);
+            var useItem2 = new CircleControl(HudControlId.UseItem, new PointF(aimCenter2.X - colDxR, aimCenter2.Y + 8f * gsRight), subR2R, subR2R);
             var lockOn2 = new CircleControl(HudControlId.LockOn, new PointF(aimCenter2.X - colDxR, aimCenter2.Y + 84f * gsRight), subR2R, subR2R);
 
             var jump2 = new CircleControl(HudControlId.Jump, new PointF(aimCenter2.X + colDxR, aimCenter2.Y - 96f * gsRight), topR2R, topR2R);
             var mount2 = CenteredRect(HudControlId.Mount, aimCenter2.X + colDxR, aimCenter2.Y + 8f * gsRight, subD2R, subD2R, subD2R, subD2R);
             var interact2 = new CircleControl(HudControlId.Interact, new PointF(aimCenter2.X + colDxR, aimCenter2.Y + 84f * gsRight), subR2R, subR2R);
+
+            float sideBtnSize2 = MathF.Max(minTactile, MathF.Min(48f * baseScale, slotSize));
+            float sideX2 = grid.OriginX + 2f * slotPitch;
+            var backpack2 = SquareControl(HudControlId.Backpack, sideX2, grid.OriginY, sideBtnSize2);
+            var pause2 = SquareControl(HudControlId.Pause, sideX2, grid.OriginY + sideBtnSize2 + grid.Gap, sideBtnSize2);
+
+            float chatRightBound = hasMinimap2
+                ? MathF.Min(minimapRect.X - 8f * baseScale, zoomStartX2 - 8f * baseScale)
+                : (showZoomButtons ? zoomStartX2 - 8f * baseScale : safeRight);
+            float chatX2 = Math.Clamp(chatRightBound - sideBtnSize2, safe.X, safeRight - sideBtnSize2);
+            float chatY2 = (!hasMinimap2 && showZoomButtons) ? zoomY2 : safe.Y;
+            var chat2 = SquareControl(HudControlId.Chat, chatX2, chatY2, sideBtnSize2);
 
             float closeSize2 = MathF.Max(minTactile, 48f * baseScale);
             var mapCloseX2 = SquareControl(HudControlId.MapCloseX, safeRight - closeSize2, safe.Y, closeSize2);
@@ -339,7 +356,11 @@ public static class HudLayoutBuilder
                 Mount: mount2,
                 ZoomIn: zoomIn2,
                 ZoomOut: zoomOut2,
-                MapCloseX: mapCloseX2);
+                MapCloseX: mapCloseX2,
+                UseItem: useItem2,
+                Backpack: backpack2,
+                Pause: pause2,
+                Chat: chat2);
         }
         else
         {
@@ -489,11 +510,16 @@ public static class HudLayoutBuilder
         // Action Arc buttons and toggles first so they never lose touches to overlapping stick zones.
         if (layout.Jump.ContainsHit(pos)) return HudControlId.Jump;
         if (layout.Grapple.ContainsHit(pos)) return HudControlId.Grapple;
+        if (layout.UseItem.ContainsHit(pos)) return HudControlId.UseItem;
         if (layout.Interact.ContainsHit(pos)) return HudControlId.Interact;
         if (layout.SmartCursor.ContainsHit(pos)) return HudControlId.SmartCursor;
         if (layout.LockOn.ContainsHit(pos)) return HudControlId.LockOn;
         if (ContainsHit(layout.AimModeToggle, pos)) return HudControlId.AimModeToggle;
         if (ContainsHit(layout.AutoSwingToggle, pos)) return HudControlId.AutoSwingToggle;
+
+        if (ContainsHit(layout.Backpack, pos)) return HudControlId.Backpack;
+        if (ContainsHit(layout.Pause, pos)) return HudControlId.Pause;
+        if (ContainsHit(layout.Chat, pos)) return HudControlId.Chat;
 
         if (ContainsHit(layout.HotbarCollapseToggle, pos)) return HudControlId.HotbarCollapseToggle;
         for (int i = 0; i < layout.HotbarSlots.Length; i++)

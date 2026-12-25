@@ -42,6 +42,8 @@ public sealed class HudRuntimeBridge
     private bool _lastConfigAutoSwing = true;
 
     private int _lockedNpcIndex = -1;
+    private string _statusLabelText = string.Empty;
+    private long _statusLabelExpiresAtMs;
     private bool _worldPinchLatch;
     private bool _mapDragged;
     private bool _mapPinched;
@@ -118,6 +120,7 @@ public sealed class HudRuntimeBridge
     public bool GrapplePreviewActive { get; private set; }
     public PointF GrapplePreviewDir { get; private set; }
     public int LockedNpcIndex => _lockedNpcIndex;
+    public string StatusLabelText => Environment.TickCount64 < _statusLabelExpiresAtMs ? _statusLabelText : string.Empty;
 
     public bool IsControlPressed(HudControlId id) => _pressedControls.Contains(id);
 
@@ -142,7 +145,11 @@ public sealed class HudRuntimeBridge
         HudControlId.AutoSwingToggle or
         HudControlId.ZoomIn or
         HudControlId.ZoomOut or
-        HudControlId.MapCloseX => true,
+        HudControlId.MapCloseX or
+        HudControlId.Backpack or
+        HudControlId.Pause or
+        HudControlId.Chat or
+        HudControlId.UseItem => true,
         _ => false
     };
 
@@ -314,7 +321,7 @@ public sealed class HudRuntimeBridge
                 if (!HasFingerForControl(released))
                     _pressedControls.Remove(released);
 
-                HandleHudRelease(evt.FingerId, released, screenPos, evt.Phase == TouchPhase.Up);
+                HandleHudRelease(evt.FingerId, released, screenPos, evt.Phase == TouchPhase.Up, config);
                 break;
         }
     }
@@ -519,6 +526,18 @@ public sealed class HudRuntimeBridge
             }
         }
 
+        bool useItemButtonHeld = HasFingerForControl(HudControlId.UseItem);
+        bool useItemButtonActive = useItemButtonHeld && heldItem != null && heldItem.type > 0;
+        if (useItemButtonActive)
+        {
+            useItemHeld = true;
+            if (EffectiveAutoSwing && !heldItem!.autoReuse && !heldItem.channel &&
+                player.itemAnimation == 0 && player.reuseDelay == 0)
+            {
+                autoSwingPulse = true;
+            }
+        }
+
         bool grappleFired = _grappleFiredThisTick;
         bool interactPressed = _interactPressedThisTick;
         bool smartCursorPressed = _smartCursorPressedThisTick;
@@ -543,7 +562,7 @@ public sealed class HudRuntimeBridge
                 : new PointF(player.Center.X + player.direction * 32f, player.Center.Y);
             WriteProjectedWorldCursor(worldTarget, vp);
         }
-        else if (AimStickActive && hasAimDirection && !SuppressWorldClick)
+        else if ((AimStickActive && hasAimDirection || useItemButtonActive) && !SuppressWorldClick)
         {
             if (_lockedNpcIndex >= 0)
             {
@@ -552,11 +571,12 @@ public sealed class HudRuntimeBridge
             }
             else
             {
+                PointF dirToUse = hasAimDirection ? aimDir : ResolveCurrentAimOrFacingDir(player);
                 bool isTool = heldItem != null &&
                     (heldItem.pick > 0 || heldItem.axe > 0 || heldItem.hammer > 0 ||
                      heldItem.createTile >= 0 || heldItem.createWall >= 0);
                 float aimRadius = isTool ? 128f : 240f;
-                var worldTarget = new PointF(player.Center.X + aimDir.X * aimRadius, player.Center.Y + aimDir.Y * aimRadius);
+                var worldTarget = new PointF(player.Center.X + dirToUse.X * aimRadius, player.Center.Y + dirToUse.Y * aimRadius);
                 WriteProjectedWorldCursor(worldTarget, vp);
             }
         }
@@ -576,7 +596,7 @@ public sealed class HudRuntimeBridge
         if (quickBuffPressed || _prevInjectedQuickBuff) { current.QuickBuff = quickBuffPressed; old.QuickBuff = _prevInjectedQuickBuff; }
         if (quickMountPressed || _prevInjectedQuickMount) { current.QuickMount = quickMountPressed; old.QuickMount = _prevInjectedQuickMount; }
 
-        if (AimStickActive && !SuppressWorldClick)
+        if ((AimStickActive || useItemButtonActive) && !SuppressWorldClick)
         {
             if (useItemHeld)
             {
@@ -785,45 +805,14 @@ public sealed class HudRuntimeBridge
                 break;
 
             case HudControlId.Interact:
-                _interactPressedThisTick = true;
-                break;
-
             case HudControlId.SmartCursor:
-                _smartCursorPressedThisTick = true;
-                break;
-
             case HudControlId.LockOn:
-                CycleLockOnTarget();
-                break;
-
             case HudControlId.AimModeToggle:
-                _sessionAimOverride = EffectiveAimMode == AimUseMode.AimAndUse
-                    ? AimUseMode.AimOnly
-                    : AimUseMode.AimAndUse;
-                EffectiveAimMode = _sessionAimOverride.Value;
-                break;
-
             case HudControlId.AutoSwingToggle:
-                _sessionAutoSwing = !_sessionAutoSwing;
-                EffectiveAutoSwing = _sessionAutoSwing;
-                break;
-
             case HudControlId.QuickHeal:
-                _quickHealPressedThisTick = true;
-                break;
-
             case HudControlId.QuickMana:
-                _quickManaPressedThisTick = true;
-                break;
-
             case HudControlId.QuickBuff:
-                _quickBuffPressedThisTick = true;
-                break;
-
             case HudControlId.Mount:
-                _quickMountPressedThisTick = true;
-                break;
-
             case HudControlId.HotbarSlot0:
             case HudControlId.HotbarSlot1:
             case HudControlId.HotbarSlot2:
@@ -834,26 +823,16 @@ public sealed class HudRuntimeBridge
             case HudControlId.HotbarSlot7:
             case HudControlId.HotbarSlot8:
             case HudControlId.HotbarSlot9:
-                // Selection confirmed on Up inside the slot bounds.
-                break;
-
             case HudControlId.HotbarCollapseToggle:
-                // Collapse/expand confirmed on Up inside toggle bounds.
-                break;
-
             case HudControlId.ZoomIn:
-                Main.GameZoomTarget = MathHelper.Clamp(Main.GameZoomTarget + 0.25f, 1.0f, 2.0f);
-                break;
-
             case HudControlId.ZoomOut:
-                Main.GameZoomTarget = MathHelper.Clamp(Main.GameZoomTarget - 0.25f, 1.0f, 2.0f);
-                break;
-
             case HudControlId.MapCloseX:
-                break;
-
             case HudControlId.CycleProfile:
-                TouchControlsEditorSystem.CycleActiveProfile();
+            case HudControlId.Backpack:
+            case HudControlId.Pause:
+            case HudControlId.Chat:
+            case HudControlId.UseItem:
+                // Tap actions confirm on Up inside bounds; UseItem is held in ApplyTick when item is valid.
                 break;
         }
     }
@@ -895,41 +874,10 @@ public sealed class HudRuntimeBridge
         }
     }
 
-    private void HandleHudRelease(long fingerId, HudControlId control, PointF screenPos, bool isUp)
+    private void HandleHudRelease(long fingerId, HudControlId control, PointF screenPos, bool isUp, MobileConfig config)
     {
         switch (control)
         {
-            case HudControlId.HotbarSlot0:
-            case HudControlId.HotbarSlot1:
-            case HudControlId.HotbarSlot2:
-            case HudControlId.HotbarSlot3:
-            case HudControlId.HotbarSlot4:
-            case HudControlId.HotbarSlot5:
-            case HudControlId.HotbarSlot6:
-            case HudControlId.HotbarSlot7:
-            case HudControlId.HotbarSlot8:
-            case HudControlId.HotbarSlot9:
-                if (isUp)
-                {
-                    int idx = control - HudControlId.HotbarSlot0;
-                    if (idx >= 0 && idx < CurrentLayout.HotbarSlots.Length)
-                    {
-                        RectControl slot = CurrentLayout.HotbarSlots[idx];
-                        if (slot.IsVisible && slot.HitRect.Contains(screenPos.X, screenPos.Y))
-                            _pendingHotbarSlot = idx;
-                    }
-                }
-                break;
-
-            case HudControlId.HotbarCollapseToggle:
-                if (isUp &&
-                    CurrentLayout.HotbarCollapseToggle.IsVisible &&
-                    CurrentLayout.HotbarCollapseToggle.HitRect.Contains(screenPos.X, screenPos.Y))
-                {
-                    HotbarExpanded = !HotbarExpanded;
-                }
-                break;
-
             case HudControlId.MoveStick when _moveStickFingerId == fingerId:
                 _moveStick.OnUp();
                 _moveStickFingerId = null;
@@ -953,11 +901,171 @@ public sealed class HudRuntimeBridge
                 GrapplePreviewActive = false;
                 break;
 
-            case HudControlId.MapCloseX when isUp && Main.mapFullscreen:
-                Main.mapFullscreen = false;
-                SoundEngine.PlaySound(SoundID.MenuClose);
+            case HudControlId.UseItem:
+                break;
+
+            default:
+                if (isUp)
+                    CommitTap(control, screenPos, config);
                 break;
         }
+    }
+
+    public void CommitTap(HudControlId control, PointF screenPos, MobileConfig config)
+    {
+        if (Main.gameMenu || !ContainsControlHit(control, screenPos))
+            return;
+
+        if (control == HudControlId.MapCloseX)
+        {
+            if (Main.mapFullscreen)
+            {
+                Main.mapFullscreen = false;
+                SoundEngine.PlaySound(SoundID.MenuClose);
+            }
+            return;
+        }
+
+        if (!IsGameplayHudVisible)
+            return;
+
+        switch (control)
+        {
+            case >= HudControlId.HotbarSlot0 and <= HudControlId.HotbarSlot9:
+                _pendingHotbarSlot = control - HudControlId.HotbarSlot0;
+                break;
+
+            case HudControlId.HotbarCollapseToggle:
+                HotbarExpanded = !HotbarExpanded;
+                break;
+
+            case HudControlId.Interact:
+                _interactPressedThisTick = true;
+                break;
+
+            case HudControlId.SmartCursor:
+                _smartCursorPressedThisTick = true;
+                break;
+
+            case HudControlId.LockOn:
+                CycleLockOnTarget();
+                ShowStatusLabel(_lockedNpcIndex >= 0 ? "Alvo travado." : "Nenhum alvo ao alcance.");
+                break;
+
+            case HudControlId.AimModeToggle:
+                _sessionAimOverride = EffectiveAimMode == AimUseMode.AimAndUse
+                    ? AimUseMode.AimOnly
+                    : AimUseMode.AimAndUse;
+                EffectiveAimMode = _sessionAimOverride.Value;
+                ShowStatusLabel(EffectiveAimMode == AimUseMode.AimAndUse ? "Mirar e usar" : "Somente mirar");
+                break;
+
+            case HudControlId.AutoSwingToggle:
+                _sessionAutoSwing = !_sessionAutoSwing;
+                EffectiveAutoSwing = _sessionAutoSwing;
+                break;
+
+            case HudControlId.QuickHeal:
+                if (Main.LocalPlayer != null)
+                {
+                    int psIdx = Main.LocalPlayer.FindBuffIndex(BuffID.PotionSickness);
+                    int rem = psIdx >= 0 ? Main.LocalPlayer.buffTime[psIdx] : Main.LocalPlayer.potionDelay;
+                    if (rem > 0)
+                    {
+                        CooldownState cd = CooldownMath.Evaluate(rem, Math.Max(Main.LocalPlayer.potionDelayTime, rem));
+                        ShowStatusLabel($"Aguarde {cd.SecondsRemaining}s para usar a cura.");
+                        break;
+                    }
+                }
+                _quickHealPressedThisTick = true;
+                break;
+
+            case HudControlId.QuickMana:
+                _quickManaPressedThisTick = true;
+                break;
+
+            case HudControlId.QuickBuff:
+                _quickBuffPressedThisTick = true;
+                break;
+
+            case HudControlId.Mount:
+                _quickMountPressedThisTick = true;
+                break;
+
+            case HudControlId.ZoomIn:
+                Main.GameZoomTarget = MathHelper.Clamp(Main.GameZoomTarget + 0.25f, 1.0f, 2.0f);
+                break;
+
+            case HudControlId.ZoomOut:
+                Main.GameZoomTarget = MathHelper.Clamp(Main.GameZoomTarget - 0.25f, 1.0f, 2.0f);
+                break;
+
+            case HudControlId.CycleProfile:
+                TouchControlsEditorSystem.CycleActiveProfile();
+                ShowStatusLabel($"Perfil ativo — {TouchControlsEditorSystem.ActiveProfileForHud.Name}");
+                break;
+
+            case HudControlId.Backpack:
+                if (Main.LocalPlayer != null)
+                {
+                    Main.playerInventory = !Main.playerInventory;
+                    if (Main.playerInventory)
+                        Recipe.FindRecipes();
+                    SoundEngine.PlaySound(Main.playerInventory ? SoundID.MenuOpen : SoundID.MenuClose);
+                }
+                break;
+
+            case HudControlId.Pause:
+                Main.ingameOptionsWindow = !Main.ingameOptionsWindow;
+                SoundEngine.PlaySound(Main.ingameOptionsWindow ? SoundID.MenuOpen : SoundID.MenuClose);
+                break;
+
+            case HudControlId.Chat:
+                Main.OpenPlayerChat();
+                break;
+        }
+    }
+
+    private void ShowStatusLabel(string text, long durationMs = 1800)
+    {
+        _statusLabelText = text;
+        _statusLabelExpiresAtMs = Environment.TickCount64 + durationMs;
+    }
+
+    private bool ContainsControlHit(HudControlId control, PointF pos)
+    {
+        if (!float.IsFinite(pos.X) || !float.IsFinite(pos.Y))
+            return false;
+
+        return control switch
+        {
+            HudControlId.Jump => CurrentLayout.Jump.ContainsHit(pos),
+            HudControlId.Grapple => CurrentLayout.Grapple.ContainsHit(pos),
+            HudControlId.Interact => CurrentLayout.Interact.ContainsHit(pos),
+            HudControlId.SmartCursor => CurrentLayout.SmartCursor.ContainsHit(pos),
+            HudControlId.LockOn => CurrentLayout.LockOn.ContainsHit(pos),
+            HudControlId.UseItem => CurrentLayout.UseItem.ContainsHit(pos),
+            HudControlId.AimModeToggle => CurrentLayout.AimModeToggle.IsVisible && CurrentLayout.AimModeToggle.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.AutoSwingToggle => CurrentLayout.AutoSwingToggle.IsVisible && CurrentLayout.AutoSwingToggle.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.HotbarCollapseToggle => CurrentLayout.HotbarCollapseToggle.IsVisible && CurrentLayout.HotbarCollapseToggle.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.QuickHeal => CurrentLayout.QuickHeal.IsVisible && CurrentLayout.QuickHeal.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.QuickMana => CurrentLayout.QuickMana.IsVisible && CurrentLayout.QuickMana.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.QuickBuff => CurrentLayout.QuickBuff.IsVisible && CurrentLayout.QuickBuff.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.Mount => CurrentLayout.Mount.IsVisible && CurrentLayout.Mount.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.ZoomIn => CurrentLayout.ZoomIn.IsVisible && CurrentLayout.ZoomIn.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.ZoomOut => CurrentLayout.ZoomOut.IsVisible && CurrentLayout.ZoomOut.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.MapCloseX => CurrentLayout.MapCloseX.IsVisible && CurrentLayout.MapCloseX.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.CycleProfile => CurrentCycleProfile.IsVisible && CurrentCycleProfile.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.Backpack => CurrentLayout.Backpack.IsVisible && CurrentLayout.Backpack.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.Pause => CurrentLayout.Pause.IsVisible && CurrentLayout.Pause.HitRect.Contains(pos.X, pos.Y),
+            HudControlId.Chat => CurrentLayout.Chat.IsVisible && CurrentLayout.Chat.HitRect.Contains(pos.X, pos.Y),
+            >= HudControlId.HotbarSlot0 and <= HudControlId.HotbarSlot9 =>
+                (control - HudControlId.HotbarSlot0) is int idx &&
+                idx >= 0 && idx < CurrentLayout.HotbarSlots.Length &&
+                CurrentLayout.HotbarSlots[idx].IsVisible &&
+                CurrentLayout.HotbarSlots[idx].HitRect.Contains(pos.X, pos.Y),
+            _ => false
+        };
     }
 
     private void ReleaseGameplayControls(bool keepMapClose)

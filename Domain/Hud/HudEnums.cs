@@ -9,8 +9,11 @@ public enum MovementStickMode
 public enum AimUseMode
 {
     ByItemType = 0,
+    Global = ByItemType,
     AimOnly = 1,
-    AimAndUse = 2
+    AlwaysAimOnly = AimOnly,
+    AimAndUse = 2,
+    AlwaysAimAndUse = AimAndUse
 }
 
 public enum HotbarOrientation
@@ -56,5 +59,9 @@ public enum HudControlId
     ZoomIn,
     ZoomOut,
     MapCloseX,
-    CycleProfile
+    CycleProfile,
+    Backpack,
+    Pause,
+    Chat,
+    UseItem
 }

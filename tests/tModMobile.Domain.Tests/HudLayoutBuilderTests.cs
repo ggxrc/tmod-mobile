@@ -530,4 +530,58 @@ public class HudLayoutBuilderTests
         Assert.True(collapsed.HotbarSlots[5].IsVisible);
         Assert.True(collapsed.HotbarCollapseToggle.IsVisible);
     }
+
+    [Fact]
+    public void TwoColumns_PlacesUseItemBackpackPauseChat_AndLegacyModesHideThem()
+    {
+        Assert.Equal((int)AimUseMode.ByItemType, (int)AimUseMode.Global);
+        Assert.Equal((int)AimUseMode.AimOnly, (int)AimUseMode.AlwaysAimOnly);
+        Assert.Equal((int)AimUseMode.AimAndUse, (int)AimUseMode.AlwaysAimAndUse);
+        Assert.True(HudControlId.UseItem > HudControlId.CycleProfile);
+        Assert.True(HudControlId.Backpack > HudControlId.CycleProfile);
+        Assert.True(HudControlId.Pause > HudControlId.CycleProfile);
+        Assert.True(HudControlId.Chat > HudControlId.CycleProfile);
+
+        float s = CoordinateMapper.ComputeResponsiveScale(1080f);
+        var minimap = new RectF(2400f - 260f * s, 40f * s, 200f * s, 200f * s);
+        HudLayout twoCol = BuildAt(2400f, 1080f, orientation: HotbarOrientation.TwoColumns, showZoom: true, minimap: minimap);
+
+        Assert.True(twoCol.UseItem.HitRadius > 0f);
+        Assert.True(twoCol.Backpack.IsVisible);
+        Assert.True(twoCol.Pause.IsVisible);
+        Assert.True(twoCol.Chat.IsVisible);
+        AssertCircleInsideSafe(twoCol.UseItem, twoCol.SafeArea);
+        AssertInsideSafe(twoCol.Backpack.HitRect, twoCol.SafeArea);
+        AssertInsideSafe(twoCol.Pause.HitRect, twoCol.SafeArea);
+        AssertInsideSafe(twoCol.Chat.HitRect, twoCol.SafeArea);
+
+        // UseItem sits between Grapple and LockOn in the left column around AimStick.
+        Assert.Equal(twoCol.Grapple.Center.X, twoCol.UseItem.Center.X, 1);
+        Assert.Equal(twoCol.LockOn.Center.X, twoCol.UseItem.Center.X, 1);
+        Assert.True(twoCol.Grapple.Center.Y < twoCol.UseItem.Center.Y);
+        Assert.True(twoCol.UseItem.Center.Y < twoCol.LockOn.Center.Y);
+        Assert.False(CirclesOverlap(twoCol.UseItem, twoCol.Grapple));
+        Assert.False(CirclesOverlap(twoCol.UseItem, twoCol.LockOn));
+        Assert.False(CirclesOverlap(twoCol.UseItem, twoCol.AimStick));
+
+        // Backpack and Pause sit to the right of the 2x5 hotbar without overlapping Chat.
+        Assert.True(twoCol.Backpack.HitRect.X >= twoCol.HotbarSlots[1].HitRect.X + twoCol.HotbarSlots[1].HitRect.Width - 0.01f);
+        Assert.True(twoCol.Pause.HitRect.Y >= twoCol.Backpack.HitRect.Y + twoCol.Backpack.HitRect.Height - 0.01f);
+        Assert.False(RectsOverlap(twoCol.Backpack.HitRect, twoCol.Pause.HitRect));
+        Assert.False(RectsOverlap(twoCol.Chat.HitRect, minimap));
+        Assert.False(RectsOverlap(twoCol.Chat.HitRect, twoCol.ZoomIn.HitRect));
+
+        // HitTestGameplay resolves each new control cleanly.
+        Assert.Equal(HudControlId.UseItem, HudLayoutBuilder.HitTestGameplay(twoCol, twoCol.UseItem.Center));
+        Assert.Equal(HudControlId.Backpack, HudLayoutBuilder.HitTestGameplay(twoCol, new PointF(twoCol.Backpack.HitRect.X + 4f, twoCol.Backpack.HitRect.Y + 4f)));
+        Assert.Equal(HudControlId.Pause, HudLayoutBuilder.HitTestGameplay(twoCol, new PointF(twoCol.Pause.HitRect.X + 4f, twoCol.Pause.HitRect.Y + 4f)));
+        Assert.Equal(HudControlId.Chat, HudLayoutBuilder.HitTestGameplay(twoCol, new PointF(twoCol.Chat.HitRect.X + 4f, twoCol.Chat.HitRect.Y + 4f)));
+
+        // Legacy orientations hide TwoColumns-only controls.
+        HudLayout horiz = BuildAt(2400f, 1080f, orientation: HotbarOrientation.Horizontal);
+        Assert.False(horiz.Backpack.IsVisible);
+        Assert.False(horiz.Pause.IsVisible);
+        Assert.False(horiz.Chat.IsVisible);
+        Assert.Equal(0f, horiz.UseItem.HitRadius);
+    }
 }

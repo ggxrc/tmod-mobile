@@ -72,7 +72,25 @@ public static class MobileHudRenderer
             if (config.ShowZoomButtons)
                 DrawZoomButtons(spriteBatch, atlas, layout, bridge, s, idleAlpha, pressedAlpha);
 
+            if (layout.Backpack.IsVisible)
+                DrawSmallGlyphButton(spriteBatch, atlas, layout.Backpack, bridge.IsControlPressed(HudControlId.Backpack), HudAtlasMap.Backpack, idleAlpha, pressedAlpha);
+            if (layout.Pause.IsVisible)
+                DrawSmallGlyphButton(spriteBatch, atlas, layout.Pause, bridge.IsControlPressed(HudControlId.Pause), HudAtlasMap.Pause, idleAlpha, pressedAlpha);
+            if (layout.Chat.IsVisible)
+                DrawSmallGlyphButton(spriteBatch, atlas, layout.Chat, bridge.IsControlPressed(HudControlId.Chat), HudAtlasMap.Chat, idleAlpha, pressedAlpha);
+
             DrawCycleProfileAndCustomButtons(spriteBatch, atlas, font, bridge, idleAlpha, labelScale);
+
+            if (!string.IsNullOrEmpty(bridge.StatusLabelText))
+            {
+                DrawStatusLabel(
+                    spriteBatch,
+                    font,
+                    bridge.StatusLabelText,
+                    new PointF(vp.ScreenWidth * 0.5f, layout.SafeArea.Y + 24f * s),
+                    s,
+                    MathF.Min(1f, idleAlpha + 0.25f));
+            }
         }
         finally
         {
@@ -150,6 +168,33 @@ public static class MobileHudRenderer
         }
     }
 
+    public static void DrawStatusLabel(
+        SpriteBatch spriteBatch,
+        DynamicSpriteFont font,
+        string text,
+        PointF center,
+        float s,
+        float alpha)
+    {
+        if (string.IsNullOrEmpty(text) || HudAtlas.Texture is not { } atlas)
+            return;
+
+        float labelScale = Math.Clamp(0.85f * s, 0.55f, 2.0f);
+        Vector2 size = font.MeasureString(text) * labelScale;
+        int padX = Math.Max(8, (int)MathF.Round(12f * s));
+        int padY = Math.Max(4, (int)MathF.Round(6f * s));
+        int w = (int)MathF.Ceiling(size.X) + padX * 2;
+        int h = (int)MathF.Ceiling(size.Y) + padY * 2;
+        Rectangle bg = CenteredRect(center.X, center.Y, w, h);
+
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePill, bg, Color.White * (alpha * 0.90f));
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePillBorder, bg, BorderColor * MathF.Min(1f, alpha));
+        Vector2 textPos = new(
+            MathF.Round(bg.X + (bg.Width - size.X) * 0.5f),
+            MathF.Round(bg.Y + (bg.Height - size.Y) * 0.5f));
+        HudAtlas.DrawLabel(spriteBatch, font, text, textPos, GlyphLight * alpha, labelScale, outline: true);
+    }
+
     private static void BeginPointClamp(SpriteBatch spriteBatch)
     {
         spriteBatch.End();
@@ -200,6 +245,19 @@ public static class MobileHudRenderer
         if (active || !isDynamic)
             DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.StickCenterCross, baseRect, 0.25f, BorderColor * (fillAlpha * 0.85f));
 
+        if (layout.HotbarOrientation == HotbarOrientation.TwoColumns && (active || !isDynamic))
+        {
+            float arrowDist = layout.MoveStick.VisualRadius * 0.62f;
+            float arrowScale = MathF.Max(0.45f, MathF.Round(12f * layout.Scale) / 16f);
+            Rectangle src = ToSourceRect(HudAtlasMap.GlyphChevron);
+            Vector2 origin = new(src.Width * 0.5f, src.Height * 0.5f);
+            Color arrowColor = GlyphLight * (fillAlpha * 0.85f);
+            spriteBatch.Draw(atlas, new Vector2(center.X + arrowDist, center.Y), src, arrowColor, 0f, origin, arrowScale, SpriteEffects.None, 0f);
+            spriteBatch.Draw(atlas, new Vector2(center.X - arrowDist, center.Y), src, arrowColor, MathHelper.Pi, origin, arrowScale, SpriteEffects.None, 0f);
+            spriteBatch.Draw(atlas, new Vector2(center.X, center.Y + arrowDist), src, arrowColor, MathHelper.PiOver2, origin, arrowScale, SpriteEffects.None, 0f);
+            spriteBatch.Draw(atlas, new Vector2(center.X, center.Y - arrowDist), src, arrowColor, -MathHelper.PiOver2, origin, arrowScale, SpriteEffects.None, 0f);
+        }
+
         PointF knobOffset = active ? bridge.MoveStick.CurrentKnobOffset : default;
         Rectangle thumbRect = CenteredRect(
             center.X + knobOffset.X,
@@ -227,7 +285,23 @@ public static class MobileHudRenderer
         Rectangle baseRect = CenteredRect(center.X, center.Y, layout.AimStick.VisualRadius * 2f, layout.AimStick.VisualRadius * 2f);
         DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickBase, baseRect, Color.White * fillAlpha);
         DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickBorder, baseRect, BorderColor * borderAlpha);
-        DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.StickCenterCross, baseRect, 0.25f, BorderColor * (fillAlpha * 0.85f));
+
+        if (layout.HotbarOrientation == HotbarOrientation.TwoColumns)
+        {
+            // Cardinal marks around the AimStick ring in TwoColumns mode.
+            int tickLong = Math.Max(4, (int)MathF.Round(6f * layout.Scale));
+            int tickShort = Math.Max(2, (int)MathF.Round(2f * layout.Scale));
+            float rTick = MathF.Max(8f, layout.AimStick.VisualRadius - 8f * layout.Scale);
+            Color tickColor = BorderColor * (fillAlpha * 0.85f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(center.X, center.Y - rTick, tickShort, tickLong), tickColor);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(center.X, center.Y + rTick, tickShort, tickLong), tickColor);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(center.X - rTick, center.Y, tickLong, tickShort), tickColor);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(center.X + rTick, center.Y, tickLong, tickShort), tickColor);
+        }
+        else
+        {
+            DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.StickCenterCross, baseRect, 0.25f, BorderColor * (fillAlpha * 0.85f));
+        }
 
         PointF knobOffset = active ? bridge.AimStickOffset : default;
         Rectangle thumbRect = CenteredRect(
@@ -240,6 +314,16 @@ public static class MobileHudRenderer
             DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickThumbGold, thumbRect, Color.White * goldAlpha);
         else
             DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickThumb, thumbRect, Color.White * fillAlpha);
+
+        if (layout.HotbarOrientation == HotbarOrientation.TwoColumns)
+        {
+            Item? held = Main.LocalPlayer?.HeldItem;
+            Texture2D? heldTex = held != null && held.type > 0 ? HudAtlas.GetItemTexture(held.type) : null;
+            if (heldTex != null)
+                DrawItemCentered(spriteBatch, heldTex, held!.type, thumbRect, layout.Scale, 0.85f, isAimUse ? goldAlpha : fillAlpha);
+            else
+                DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.StickCenterCross, thumbRect, 0.45f, BorderColor * (fillAlpha * 0.85f));
+        }
     }
 
     private static void DrawGrapplePreview(
@@ -380,6 +464,20 @@ public static class MobileHudRenderer
             HudAtlasMap.GlyphLockOn,
             idleAlpha,
             pressedAlpha);
+
+        if (layout.UseItem.VisualRadius > 0f)
+        {
+            bool usePressed = bridge.IsControlPressed(HudControlId.UseItem);
+            bool hasHeldItem = player.HeldItem != null && player.HeldItem.type > 0;
+            float useFill = usePressed ? pressedAlpha : idleAlpha;
+            float useBorder = MathF.Min(1.0f, useFill + 0.20f);
+            Rectangle useRect = ToCircleRect(layout.UseItem);
+            DrawCircleBase(spriteBatch, atlas, useRect, useFill, useBorder, usePressed && hasHeldItem);
+            Color useGlyphColor = hasHeldItem
+                ? GlyphLight * useFill
+                : GlyphLight * (idleAlpha * GhostAlphaRatio);
+            DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.UseItem, useRect, 0.52f * (usePressed ? PressedIconScale : 1.0f), useGlyphColor);
+        }
 
         // Compact mode badges ("AIM" / "USE" and "AUTO") with upper glyph + BadgePill mask.
         bool aimIsUse = bridge.EffectiveAimMode == AimUseMode.AimAndUse;
