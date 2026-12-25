@@ -8,7 +8,9 @@ using Terraria.GameContent;
 using Terraria.ModLoader;
 using Terraria.UI;
 using tModMobile.Common.Config;
+using tModMobile.Core.Assets;
 using tModMobile.Core.Touch;
+using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
 
 namespace tModMobile.Core.Debug;
@@ -89,102 +91,105 @@ public sealed class DiagnosticOverlaySystem : ModSystem
 
     private static void DrawOverlay(SpriteBatch spriteBatch, bool uiScaled)
     {
+        TouchEngineSystem.HudClaimTestRect = default;
+
         ViewportSnapshot vp = TouchEngineSystem.CurrentViewport;
         if (vp.ScreenWidth <= 0f || vp.ScreenHeight <= 0f)
+            return;
+
+        if (HudAtlas.Texture is not { } atlas || FontAssets.MouseText?.Value is not { } font)
             return;
 
         float scale = TouchEngineSystem.CurrentResponsiveScale;
         RectF safe = TouchEngineSystem.CurrentSafeArea;
         float invUi = uiScaled && vp.MainUiScale > 0.01f ? 1f / vp.MainUiScale : 1f;
 
-        Texture2D pixel = TextureAssets.MagicPixel.Value;
-        DynamicSpriteFont font = FontAssets.MouseText.Value;
-        float textScale = Math.Clamp(0.85f * scale, 0.45f, 2.0f) * invUi;
+        Rectangle whiteSrc = new(
+            HudAtlasMap.WhitePixel.X,
+            HudAtlasMap.WhitePixel.Y,
+            HudAtlasMap.WhitePixel.Width,
+            HudAtlasMap.WhitePixel.Height);
+
+        float textScale = Math.Clamp((16f / Math.Max(1f, font.LineSpacing)) * scale, 0.35f, 2.0f) * invUi;
+        int lineHeight = Math.Max(1, (int)MathF.Round(MathF.Max(16f * 1.5f * scale * invUi, font.LineSpacing * textScale * 1.2f)));
 
         // 1. Safe-area inset border frame (2px scaled)
         int border = Math.Max(1, (int)MathF.Round(2f * scale * invUi));
         Rectangle safeRect = ToRect(safe, invUi);
-        DrawBorder(spriteBatch, pixel, safeRect, border, new Color(80, 220, 255, 160));
+        if (safeRect.Width <= 0 || safeRect.Height <= 0)
+            return;
 
-        // 2. Interactive "HUD Claim Test" box in top-right of safe area
-        float boxW = MathF.Min(150f * scale, safe.Width);
-        float boxH = MathF.Min(64f * scale, safe.Height);
-        float boxX = safe.X + MathF.Max(0f, safe.Width - boxW);
-        float boxY = safe.Y;
-        var hudBoxScreen = new RectF(boxX, boxY, boxW, boxH);
-        TouchEngineSystem.HudClaimTestRect = hudBoxScreen;
+        DrawBorder(spriteBatch, atlas, whiteSrc, safeRect, border, new Color(80, 220, 255, 160));
 
-        bool hudActive = false;
+        // 2. Deduplicated active fingers (E09 idempotency) and INPT-05 telemetry without typed text
         IReadOnlyCollection<ActiveFinger> fingers = TouchEngineSystem.ActiveFingers;
+        var uniqueFingers = new List<ActiveFinger>(fingers.Count);
+        var seenIds = new HashSet<long>();
         foreach (ActiveFinger f in fingers)
         {
-            if (f.Owner == TouchLayer.Hud)
-            {
-                hudActive = true;
-                break;
-            }
+            if (seenIds.Add(f.FingerId))
+                uniqueFingers.Add(f);
         }
 
-        Rectangle hudDrawRect = ToRect(hudBoxScreen, invUi);
-        Color hudBg = hudActive ? new Color(255, 165, 0, 200) : new Color(40, 40, 55, 180);
-        Color hudBorder = hudActive ? Color.Yellow : Color.Orange;
-        spriteBatch.Draw(pixel, hudDrawRect, hudBg);
-        DrawBorder(spriteBatch, pixel, hudDrawRect, border, hudBorder);
-
-        string hudLabel = hudActive ? "HUD CLAIMED" : "HUD Claim Test";
-        Vector2 hudLabelSize = font.MeasureString(hudLabel) * textScale;
-        Vector2 hudLabelPos = new(
-            hudDrawRect.X + (hudDrawRect.Width - hudLabelSize.X) * 0.5f,
-            hudDrawRect.Y + (hudDrawRect.Height - hudLabelSize.Y) * 0.5f);
-        spriteBatch.DrawString(font, hudLabel, hudLabelPos, Color.White, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
-
-        // 3. Compact translucent info panel in top-left of safe area
-        var lines = new List<string>(6 + fingers.Count)
+        var rawLines = new List<string>(4 + uniqueFingers.Count)
         {
             $"Mode: {TouchEngineSystem.CurrentMode} | SDLBridge: {(TouchEngineSystem.BridgeAvailable ? "OK" : "Fallback")}",
             $"Viewport: {vp.ScreenWidth:0}x{vp.ScreenHeight:0} | RespScale: {scale:0.000} | UIScale: {vp.MainUiScale:0.00}",
-            $"Zoom: {vp.CameraZoom:0.00} | GravDir: {vp.GravDir:0.#} | Active: {fingers.Count}"
+            $"Zoom: {vp.CameraZoom:0.00} | GravDir: {vp.GravDir:0.#} | Active: {uniqueFingers.Count}"
         };
 
-        foreach (ActiveFinger f in fingers)
+        foreach (ActiveFinger f in uniqueFingers)
         {
             PointF ui = CoordinateMapper.ScreenToUi(f.CurrentScreen, vp.MainUiScale);
             PointF world = CoordinateMapper.ScreenToWorld(f.CurrentScreen, vp);
-            lines.Add($"#{f.FingerId} [{f.Owner}] N({f.Norm.X:0.00},{f.Norm.Y:0.00}) S({f.CurrentScreen.X:0},{f.CurrentScreen.Y:0}) UI({ui.X:0},{ui.Y:0}) W({world.X:0},{world.Y:0})");
+            rawLines.Add($"#{f.FingerId} [{f.Owner}] N({f.Norm.X:0.00},{f.Norm.Y:0.00}) S({f.CurrentScreen.X:0},{f.CurrentScreen.Y:0}) UI({ui.X:0},{ui.Y:0}) W({world.X:0},{world.Y:0})");
         }
 
-        float lineHeight = font.LineSpacing * textScale;
-        float pad = 8f * scale * invUi;
-        float maxWidth = 0f;
-        foreach (string line in lines)
+        int pad = Math.Max(4, (int)MathF.Round(8f * scale * invUi));
+        int maxPanelW = Math.Max(pad * 2 + 16, safeRect.Width);
+        int maxPanelH = Math.Max(pad * 2 + lineHeight, safeRect.Height);
+        float maxTextW = Math.Max(16f, maxPanelW - pad * 2f);
+
+        var wrappedLines = new List<string>(rawLines.Count);
+        foreach (string line in rawLines)
+            WrapLine(font, line, textScale, maxTextW, wrappedLines);
+
+        float maxMeasuredW = 0f;
+        foreach (string line in wrappedLines)
         {
             float w = font.MeasureString(line).X * textScale;
-            if (w > maxWidth)
-                maxWidth = w;
+            if (w > maxMeasuredW)
+                maxMeasuredW = w;
         }
 
-        Rectangle panelRect = new(
-            (int)MathF.Round(safe.X * invUi),
-            (int)MathF.Round(safe.Y * invUi),
-            (int)MathF.Round(maxWidth + pad * 2f),
-            (int)MathF.Round(lines.Count * lineHeight + pad * 2f));
-        spriteBatch.Draw(pixel, panelRect, new Color(0, 0, 0, 175));
-        DrawBorder(spriteBatch, pixel, panelRect, 1, new Color(255, 255, 255, 90));
+        int panelW = Math.Min(maxPanelW, (int)MathF.Ceiling(maxMeasuredW) + pad * 2);
+        int panelH = Math.Min(maxPanelH, wrappedLines.Count * lineHeight + pad * 2);
+        Rectangle panelRect = new(safeRect.X, safeRect.Y, panelW, panelH);
 
-        float cursorY = panelRect.Y + pad;
-        foreach (string line in lines)
+        Color panelBg = new Color(29, 37, 68) * 0.94f;
+        Color ink = new(242, 246, 252);
+
+        spriteBatch.Draw(atlas, panelRect, whiteSrc, panelBg);
+        HudAtlas.DrawPanel(spriteBatch, panelRect, Color.White * 0.94f, borderScale: scale * invUi);
+
+        int cursorY = panelRect.Y + pad;
+        int maxBottom = panelRect.Bottom - pad;
+        foreach (string line in wrappedLines)
         {
-            spriteBatch.DrawString(font, line, new Vector2(panelRect.X + pad, cursorY), Color.White, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
+            if (cursorY + lineHeight > maxBottom)
+                break;
+
+            HudAtlas.DrawLabel(spriteBatch, font, line, new Vector2(panelRect.X + pad, cursorY), ink, textScale, outline: false);
             cursorY += lineHeight;
         }
 
-        // 4. Crosshair reticle per active finger
+        // 3. Crosshair reticle per unique active finger
         int arm = Math.Max(6, (int)MathF.Round(18f * scale * invUi));
         int thick = Math.Max(1, (int)MathF.Round(2f * scale * invUi));
-        foreach (ActiveFinger f in fingers)
+        foreach (ActiveFinger f in uniqueFingers)
         {
-            int fx = (int)MathF.Round(f.CurrentScreen.X * invUi);
-            int fy = (int)MathF.Round(f.CurrentScreen.Y * invUi);
+            int fx = Math.Clamp((int)MathF.Round(f.CurrentScreen.X * invUi), safeRect.X, safeRect.Right - 1);
+            int fy = Math.Clamp((int)MathF.Round(f.CurrentScreen.Y * invUi), safeRect.Y, safeRect.Bottom - 1);
             Color c = f.Owner switch
             {
                 TouchLayer.Hud => Color.Orange,
@@ -194,12 +199,76 @@ public sealed class DiagnosticOverlaySystem : ModSystem
                 _ => Color.Lime
             };
 
-            spriteBatch.Draw(pixel, new Rectangle(fx - arm, fy - thick / 2, arm * 2, thick), c);
-            spriteBatch.Draw(pixel, new Rectangle(fx - thick / 2, fy - arm, thick, arm * 2), c);
+            spriteBatch.Draw(atlas, new Rectangle(fx - arm, fy - thick / 2, arm * 2, thick), whiteSrc, c);
+            spriteBatch.Draw(atlas, new Rectangle(fx - thick / 2, fy - arm, thick, arm * 2), whiteSrc, c);
 
             string tag = $"#{f.FingerId} {f.Owner}";
-            spriteBatch.DrawString(font, tag, new Vector2(fx + arm + 4f * invUi, fy - lineHeight * 0.5f), c, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
+            Vector2 tagSize = font.MeasureString(tag) * textScale;
+            int tx = (int)MathF.Round(Math.Clamp(fx + arm + 4f * invUi, safeRect.X, Math.Max(safeRect.X, safeRect.Right - tagSize.X)));
+            int ty = (int)MathF.Round(Math.Clamp(fy - lineHeight * 0.5f, safeRect.Y, Math.Max(safeRect.Y, safeRect.Bottom - lineHeight)));
+            HudAtlas.DrawLabel(spriteBatch, font, tag, new Vector2(tx, ty), c, textScale, outline: true);
         }
+    }
+
+    private static void WrapLine(DynamicSpriteFont font, string line, float textScale, float maxWidth, List<string> output)
+    {
+        if (string.IsNullOrEmpty(line))
+        {
+            output.Add(string.Empty);
+            return;
+        }
+
+        if (font.MeasureString(line).X * textScale <= maxWidth)
+        {
+            output.Add(line);
+            return;
+        }
+
+        string[] words = line.Split(' ');
+        string current = string.Empty;
+        foreach (string word in words)
+        {
+            string candidate = string.IsNullOrEmpty(current) ? word : $"{current} {word}";
+            if (font.MeasureString(candidate).X * textScale <= maxWidth)
+            {
+                current = candidate;
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(current))
+                {
+                    output.Add(current);
+                    current = string.Empty;
+                }
+
+                if (font.MeasureString(word).X * textScale <= maxWidth)
+                {
+                    current = word;
+                }
+                else
+                {
+                    // Hard-break long token
+                    string chunk = string.Empty;
+                    foreach (char ch in word)
+                    {
+                        string nextChunk = chunk + ch;
+                        if (font.MeasureString(nextChunk).X * textScale > maxWidth && chunk.Length > 0)
+                        {
+                            output.Add(chunk);
+                            chunk = ch.ToString();
+                        }
+                        else
+                        {
+                            chunk = nextChunk;
+                        }
+                    }
+                    current = chunk;
+                }
+            }
+        }
+
+        if (!string.IsNullOrEmpty(current))
+            output.Add(current);
     }
 
     private static Rectangle ToRect(RectF r, float invUi) => new(
@@ -208,15 +277,15 @@ public sealed class DiagnosticOverlaySystem : ModSystem
         Math.Max(0, (int)MathF.Round(r.Width * invUi)),
         Math.Max(0, (int)MathF.Round(r.Height * invUi)));
 
-    private static void DrawBorder(SpriteBatch spriteBatch, Texture2D pixel, Rectangle rect, int thickness, Color color)
+    private static void DrawBorder(SpriteBatch spriteBatch, Texture2D atlas, Rectangle whiteSrc, Rectangle rect, int thickness, Color color)
     {
         if (rect.Width <= 0 || rect.Height <= 0)
             return;
 
         int t = Math.Max(1, thickness);
-        spriteBatch.Draw(pixel, new Rectangle(rect.X, rect.Y, rect.Width, t), color);
-        spriteBatch.Draw(pixel, new Rectangle(rect.X, rect.Bottom - t, rect.Width, t), color);
-        spriteBatch.Draw(pixel, new Rectangle(rect.X, rect.Y, t, rect.Height), color);
-        spriteBatch.Draw(pixel, new Rectangle(rect.Right - t, rect.Y, t, rect.Height), color);
+        spriteBatch.Draw(atlas, new Rectangle(rect.X, rect.Y, rect.Width, t), whiteSrc, color);
+        spriteBatch.Draw(atlas, new Rectangle(rect.X, rect.Bottom - t, rect.Width, t), whiteSrc, color);
+        spriteBatch.Draw(atlas, new Rectangle(rect.X, rect.Y, t, rect.Height), whiteSrc, color);
+        spriteBatch.Draw(atlas, new Rectangle(rect.Right - t, rect.Y, t, rect.Height), whiteSrc, color);
     }
 }

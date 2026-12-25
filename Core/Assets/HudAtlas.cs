@@ -1,11 +1,14 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using ReLogic.Content;
+using ReLogic.Graphics;
 using Terraria;
 using Terraria.GameContent;
 using Terraria.ModLoader;
+using tModMobile.Domain.Hud;
 
 namespace tModMobile.Core.Assets;
 
@@ -144,5 +147,80 @@ public static class HudAtlas
         for (int i = 0; i < table.Length; i++)
             table[i] = i.ToString();
         return table;
+    }
+
+    public static void DrawPanel(
+        SpriteBatch spriteBatch,
+        Rectangle destRect,
+        Color color,
+        float borderScale = 1f,
+        AtlasRect? sourceOverride = null,
+        int sourceBorder = 4)
+    {
+        if (Texture is not { } atlas || destRect.Width <= 0 || destRect.Height <= 0)
+            return;
+
+        AtlasRect src = sourceOverride ?? HudAtlasMap.HotbarSlot;
+        int destBorder = Math.Max(1, (int)MathF.Round(sourceBorder * Math.Max(0.25f, borderScale)));
+        Span<NineSlicePatch> patches = stackalloc NineSlicePatch[9];
+        HudAtlasMap.ComputeNineSlice(src, sourceBorder, destRect.X, destRect.Y, destRect.Width, destRect.Height, destBorder, patches);
+
+        for (int i = 0; i < patches.Length; i++)
+        {
+            NineSlicePatch p = patches[i];
+            if (p.DestWidth <= 0 || p.DestHeight <= 0 || p.Source.Width <= 0 || p.Source.Height <= 0)
+                continue;
+
+            spriteBatch.Draw(
+                atlas,
+                new Rectangle(p.DestX, p.DestY, p.DestWidth, p.DestHeight),
+                new Rectangle(p.Source.X, p.Source.Y, p.Source.Width, p.Source.Height),
+                color);
+        }
+    }
+
+    public static void DrawGlyph(SpriteBatch spriteBatch, AtlasRect glyph, Rectangle destRect, Color color)
+    {
+        if (Texture is not { } atlas || destRect.Width <= 0 || destRect.Height <= 0 || glyph.Width <= 0 || glyph.Height <= 0)
+            return;
+
+        spriteBatch.Draw(
+            atlas,
+            destRect,
+            new Rectangle(glyph.X, glyph.Y, glyph.Width, glyph.Height),
+            color);
+    }
+
+    public static void DrawLabel(
+        SpriteBatch spriteBatch,
+        DynamicSpriteFont font,
+        string text,
+        Vector2 position,
+        Color color,
+        float scale,
+        bool outline = false,
+        Color? shadowColor = null)
+    {
+        if (string.IsNullOrEmpty(text))
+            return;
+
+        float px = MathF.Round(position.X);
+        float py = MathF.Round(position.Y);
+        float offset = Math.Max(1f, MathF.Round(scale));
+        Color shadow = shadowColor ?? new Color(10, 13, 18) * (color.A / 255f);
+
+        if (outline)
+        {
+            spriteBatch.DrawString(font, text, new Vector2(px - offset, py), shadow, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+            spriteBatch.DrawString(font, text, new Vector2(px + offset, py), shadow, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+            spriteBatch.DrawString(font, text, new Vector2(px, py - offset), shadow, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+            spriteBatch.DrawString(font, text, new Vector2(px, py + offset), shadow, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+        }
+        else
+        {
+            spriteBatch.DrawString(font, text, new Vector2(px + offset, py + offset), shadow, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+        }
+
+        spriteBatch.DrawString(font, text, new Vector2(px, py), color, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
     }
 }

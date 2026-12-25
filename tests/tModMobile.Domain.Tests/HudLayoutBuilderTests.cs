@@ -223,4 +223,39 @@ public class HudLayoutBuilderTests
             Assert.True(next.X >= cur.X + cur.Width + 2);
         }
     }
+
+    [Fact]
+    public void ComputeNineSlice_PreservesCornerThickness_AndStretchesCenterBand()
+    {
+        NineSlicePatch[] small = new NineSlicePatch[9];
+        NineSlicePatch[] large = new NineSlicePatch[9];
+
+        HudAtlasMap.ComputeNineSlice(HudAtlasMap.HotbarSlot, 4, 10, 20, 120, 80, 6, small);
+        HudAtlasMap.ComputeNineSlice(HudAtlasMap.HotbarSlot, 4, 10, 20, 240, 160, 6, large);
+
+        int[] cornerIndices = { 0, 2, 6, 8 };
+        foreach (int idx in cornerIndices)
+        {
+            Assert.Equal(6, small[idx].DestWidth);
+            Assert.Equal(6, small[idx].DestHeight);
+            Assert.Equal(6, large[idx].DestWidth);
+            Assert.Equal(6, large[idx].DestHeight);
+        }
+
+        Assert.Equal(108, small[4].DestWidth);
+        Assert.Equal(68, small[4].DestHeight);
+        Assert.Equal(228, large[4].DestWidth);
+        Assert.Equal(148, large[4].DestHeight);
+
+        for (int row = 0; row < 3; row++)
+        {
+            int rowW = large[row * 3].DestWidth + large[row * 3 + 1].DestWidth + large[row * 3 + 2].DestWidth;
+            Assert.Equal(240, rowW);
+        }
+        for (int col = 0; col < 3; col++)
+        {
+            int colH = large[col].DestHeight + large[3 + col].DestHeight + large[6 + col].DestHeight;
+            Assert.Equal(160, colH);
+        }
+    }
 }

@@ -4,6 +4,8 @@ namespace tModMobile.Domain.Hud;
 
 public readonly record struct AtlasRect(int X, int Y, int Width, int Height);
 
+public readonly record struct NineSlicePatch(AtlasRect Source, int DestX, int DestY, int DestWidth, int DestHeight);
+
 // Coordinates mirror scripts/generate_hud_atlas.py SPRITES (43 entries: 38 base/glyph/radial/pill + 5 white border masks).
 public static class HudAtlasMap
 {
@@ -125,4 +127,61 @@ public static class HudAtlasMap
 
     public static AtlasRect GetCooldownRadial(int index) =>
         CooldownRadials[Math.Clamp(index, 0, CooldownRadials.Length - 1)];
+
+    public static void ComputeNineSlice(
+        AtlasRect source,
+        int sourceBorder,
+        int destX,
+        int destY,
+        int destWidth,
+        int destHeight,
+        int destBorder,
+        Span<NineSlicePatch> output)
+    {
+        if (output.Length < 9)
+            throw new ArgumentException("Nine-slice output span must have length >= 9.", nameof(output));
+
+        if (destWidth <= 0 || destHeight <= 0 || source.Width <= 0 || source.Height <= 0)
+        {
+            output.Slice(0, 9).Clear();
+            return;
+        }
+
+        int sb = Math.Clamp(sourceBorder, 1, Math.Max(1, Math.Min(source.Width, source.Height) / 2));
+        int db = Math.Max(1, destBorder);
+
+        int dl0 = Math.Min(db, destWidth / 2);
+        int dl2 = Math.Min(db, destWidth - dl0);
+        int dl1 = Math.Max(0, destWidth - dl0 - dl2);
+
+        int dt0 = Math.Min(db, destHeight / 2);
+        int dt2 = Math.Min(db, destHeight - dt0);
+        int dt1 = Math.Max(0, destHeight - dt0 - dt2);
+
+        int swCenter = Math.Max(0, source.Width - sb * 2);
+        int shCenter = Math.Max(0, source.Height - sb * 2);
+
+        ReadOnlySpan<int> sx = stackalloc int[3] { source.X, source.X + sb, source.X + source.Width - sb };
+        ReadOnlySpan<int> sw = stackalloc int[3] { sb, swCenter, sb };
+        ReadOnlySpan<int> dx = stackalloc int[3] { destX, destX + dl0, destX + dl0 + dl1 };
+        ReadOnlySpan<int> dw = stackalloc int[3] { dl0, dl1, dl2 };
+
+        ReadOnlySpan<int> sy = stackalloc int[3] { source.Y, source.Y + sb, source.Y + source.Height - sb };
+        ReadOnlySpan<int> sh = stackalloc int[3] { sb, shCenter, sb };
+        ReadOnlySpan<int> dy = stackalloc int[3] { destY, destY + dt0, destY + dt0 + dt1 };
+        ReadOnlySpan<int> dh = stackalloc int[3] { dt0, dt1, dt2 };
+
+        for (int row = 0; row < 3; row++)
+        {
+            for (int col = 0; col < 3; col++)
+            {
+                output[row * 3 + col] = new NineSlicePatch(
+                    new AtlasRect(sx[col], sy[row], sw[col], sh[row]),
+                    dx[col],
+                    dy[row],
+                    dw[col],
+                    dh[row]);
+            }
+        }
+    }
 }
