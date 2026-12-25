@@ -105,4 +105,86 @@ public class GestureRecognizerTests
         Assert.Equal(0f, recognizer.ComputePinchDelta(oneFinger, 1f));
         Assert.Equal(0f, recognizer.ComputePinchDelta(twoSpread, 1f));
     }
+
+    [Fact]
+    public void ComputePinchDelta_IgnoresMixedWorldAndMapFingers()
+    {
+        var recognizer = new GestureRecognizer();
+        var mixedStart = new[]
+        {
+            new ActiveFinger(1, TouchLayer.World, new PointF(100f, 100f), new PointF(100f, 100f), default, 0, 0),
+            new ActiveFinger(2, TouchLayer.Map, new PointF(200f, 100f), new PointF(200f, 100f), default, 0, 0)
+        };
+        var mixedSpread = new[]
+        {
+            new ActiveFinger(1, TouchLayer.World, new PointF(100f, 100f), new PointF(100f, 100f), default, 0, 0),
+            new ActiveFinger(2, TouchLayer.Map, new PointF(200f, 100f), new PointF(280f, 100f), default, 0, 0)
+        };
+
+        Assert.Equal(0f, recognizer.ComputePinchDelta(mixedStart, 1f, TouchLayer.World));
+        Assert.Equal(0f, recognizer.ComputePinchDelta(mixedSpread, 1f, TouchLayer.World));
+        Assert.Equal(0f, recognizer.ComputePinchDelta(mixedStart, 1f, TouchLayer.Map));
+        Assert.Equal(0f, recognizer.ComputePinchDelta(mixedSpread, 1f, TouchLayer.Map));
+    }
+
+    [Fact]
+    public void ComputePinchDelta_IsolatesMapPinchFromWorldFingers_AndResetsBaselineOnLayerSwitch()
+    {
+        var recognizer = new GestureRecognizer();
+        var worldStart = new[]
+        {
+            new ActiveFinger(1, TouchLayer.World, new PointF(100f, 100f), new PointF(100f, 100f), default, 0, 0),
+            new ActiveFinger(2, TouchLayer.World, new PointF(200f, 100f), new PointF(200f, 100f), default, 0, 0)
+        };
+        var worldSpread = new[]
+        {
+            new ActiveFinger(1, TouchLayer.World, new PointF(100f, 100f), new PointF(100f, 100f), default, 0, 0),
+            new ActiveFinger(2, TouchLayer.World, new PointF(200f, 100f), new PointF(250f, 100f), default, 0, 0)
+        };
+        Assert.Equal(0f, recognizer.ComputePinchDelta(worldStart, 1f, TouchLayer.World));
+        Assert.Equal(50f, recognizer.ComputePinchDelta(worldSpread, 1f, TouchLayer.World), 3);
+
+        var bothStart = new[]
+        {
+            new ActiveFinger(1, TouchLayer.World, new PointF(100f, 100f), new PointF(100f, 100f), default, 0, 0),
+            new ActiveFinger(2, TouchLayer.World, new PointF(200f, 100f), new PointF(250f, 100f), default, 0, 0),
+            new ActiveFinger(3, TouchLayer.Map, new PointF(400f, 400f), new PointF(400f, 400f), default, 0, 0),
+            new ActiveFinger(4, TouchLayer.Map, new PointF(600f, 400f), new PointF(600f, 400f), default, 0, 0)
+        };
+        var bothMapSpread = new[]
+        {
+            new ActiveFinger(1, TouchLayer.World, new PointF(100f, 100f), new PointF(100f, 100f), default, 0, 0),
+            new ActiveFinger(2, TouchLayer.World, new PointF(200f, 100f), new PointF(350f, 100f), default, 0, 0),
+            new ActiveFinger(3, TouchLayer.Map, new PointF(400f, 400f), new PointF(400f, 400f), default, 0, 0),
+            new ActiveFinger(4, TouchLayer.Map, new PointF(600f, 400f), new PointF(640f, 400f), default, 0, 0)
+        };
+        var bothWorldSpread = new[]
+        {
+            new ActiveFinger(1, TouchLayer.World, new PointF(100f, 100f), new PointF(100f, 100f), default, 0, 0),
+            new ActiveFinger(2, TouchLayer.World, new PointF(200f, 100f), new PointF(370f, 100f), default, 0, 0),
+            new ActiveFinger(3, TouchLayer.Map, new PointF(400f, 400f), new PointF(400f, 400f), default, 0, 0),
+            new ActiveFinger(4, TouchLayer.Map, new PointF(600f, 400f), new PointF(640f, 400f), default, 0, 0)
+        };
+
+        // Switching to Map resets baseline (must not compare 200px against World's 150px).
+        Assert.Equal(0f, recognizer.ComputePinchDelta(bothStart, 1f, TouchLayer.Map));
+        // Map delta ignores World fingers moving simultaneously from 150px to 250px.
+        Assert.Equal(40f, recognizer.ComputePinchDelta(bothMapSpread, 1f, TouchLayer.Map), 3);
+
+        // Switching back to World resets baseline (must not compare 250px against Map's 240px).
+        Assert.Equal(0f, recognizer.ComputePinchDelta(bothMapSpread, 1f, TouchLayer.World));
+        Assert.Equal(20f, recognizer.ComputePinchDelta(bothWorldSpread, 1f, TouchLayer.World), 3);
+    }
+
+    [Fact]
+    public void InputIntentEmpty_DoesNotSelectHotbarSlotZero()
+    {
+        InputIntent empty = InputIntent.Empty;
+        Assert.Equal(-1, empty.SelectedHotbarSlot);
+        Assert.Equal(0f, empty.MoveX);
+        Assert.Equal(0f, empty.MoveY);
+        Assert.False(empty.JumpHeld);
+        Assert.False(empty.UseItemHeld);
+        Assert.False(empty.AutoSwingPulse);
+    }
 }

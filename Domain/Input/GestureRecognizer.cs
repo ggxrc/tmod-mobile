@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 
@@ -46,6 +47,7 @@ public sealed class GestureRecognizer
 
     private bool _hasPinchBaseline;
     private float _lastPinchDistance;
+    private TouchLayer _lastPinchLayer = TouchLayer.World;
 
     public bool Update(
         RawTouchEvent evt,
@@ -172,16 +174,22 @@ public sealed class GestureRecognizer
         }
     }
 
-    public float ComputePinchDelta(IReadOnlyCollection<ActiveFinger> worldFingers, float responsiveScale)
+    public float ComputePinchDelta(IReadOnlyCollection<ActiveFinger> fingers, float responsiveScale, TouchLayer targetLayer = TouchLayer.World)
     {
+        if (targetLayer != _lastPinchLayer)
+        {
+            _hasPinchBaseline = false;
+            _lastPinchLayer = targetLayer;
+        }
+
         float scale = SanitizeScale(responsiveScale);
         int count = 0;
         ActiveFinger first = default;
         ActiveFinger second = default;
 
-        foreach (ActiveFinger finger in worldFingers)
+        foreach (ActiveFinger finger in fingers)
         {
-            if (finger.Owner != TouchLayer.World && finger.Owner != TouchLayer.Map)
+            if (finger.Owner != targetLayer)
                 continue;
 
             if (count == 0)
@@ -228,6 +236,7 @@ public sealed class GestureRecognizer
         _hasLastTap = false;
         _hasPinchBaseline = false;
         _lastPinchDistance = 0f;
+        _lastPinchLayer = TouchLayer.World;
     }
 
     private static float SanitizeScale(float scale) =>
