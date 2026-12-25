@@ -26,6 +26,8 @@ public sealed class SdlTouchBridge
         ClearQueues();
         try
         {
+            // Prevent RALauncher's SDL_MOUSE_TOUCH_EVENTS=1 from echoing mouse/controller cursor moves as fake touches.
+            SDL.SDL_SetHint(SDL.SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
             _eventWatch = OnSdlEvent;
             SDL.SDL_AddEventWatch(_eventWatch, IntPtr.Zero);
             _isRegistered = true;
@@ -82,6 +84,7 @@ public sealed class SdlTouchBridge
         try
         {
             SDL.SDL_SetHint(SDL.SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+            SDL.SDL_SetHint(SDL.SDL_HINT_MOUSE_TOUCH_EVENTS, "1");
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or TypeLoadException)
         {
@@ -161,6 +164,29 @@ public sealed class SdlTouchBridge
                     0f,
                     0f,
                     nowMs));
+                break;
+
+            case SDL.SDL_EventType.SDL_CONTROLLERBUTTONDOWN:
+                PointerQueue.Enqueue(new RawPointerEvent(
+                    false,
+                    true,
+                    false,
+                    0f,
+                    0f,
+                    nowMs));
+                break;
+
+            case SDL.SDL_EventType.SDL_CONTROLLERAXISMOTION:
+                if (Math.Abs((int)e.caxis.axisValue) > 8000)
+                {
+                    PointerQueue.Enqueue(new RawPointerEvent(
+                        false,
+                        true,
+                        false,
+                        0f,
+                        0f,
+                        nowMs));
+                }
                 break;
         }
 

@@ -30,8 +30,7 @@ public sealed class InputInjector
         if (_quickTapHoldFrame)
         {
             WriteCursor(_lastX, _lastY);
-            Main.mouseLeft = true;
-            Main.mouseLeftRelease = false;
+            SetMouseLeft(pressed: true, justPressed: true);
             _isPressed = true;
             _pendingRelease = false;
             _quickTapHoldFrame = false;
@@ -40,12 +39,12 @@ public sealed class InputInjector
 
         if (hasPrimaryUnclaimed)
         {
+            bool justPressed = !_isPressed;
             _lastX = (int)MathF.Round(primaryScreenPos.X);
             _lastY = (int)MathF.Round(primaryScreenPos.Y);
             _hasPosition = true;
             WriteCursor(_lastX, _lastY);
-            Main.mouseLeft = true;
-            Main.mouseLeftRelease = false;
+            SetMouseLeft(pressed: true, justPressed: justPressed);
             _isPressed = true;
             _pendingRelease = false;
             return;
@@ -56,8 +55,7 @@ public sealed class InputInjector
             if (_hasPosition)
                 WriteCursor(_lastX, _lastY);
 
-            Main.mouseLeft = false;
-            Main.mouseLeftRelease = true;
+            SetMouseLeft(pressed: false, justPressed: false);
             _isPressed = false;
             _pendingRelease = true;
             return;
@@ -65,8 +63,7 @@ public sealed class InputInjector
 
         if (_pendingRelease)
         {
-            Main.mouseLeft = false;
-            Main.mouseLeftRelease = false;
+            SetMouseLeft(pressed: false, justPressed: false);
             _pendingRelease = false;
         }
     }
@@ -75,14 +72,23 @@ public sealed class InputInjector
     {
         if (_isPressed || _pendingRelease || _quickTapHoldFrame)
         {
-            Main.mouseLeft = false;
-            Main.mouseLeftRelease = false;
+            SetMouseLeft(pressed: false, justPressed: false);
         }
 
         _isPressed = false;
         _pendingRelease = false;
         _quickTapHoldFrame = false;
         _hasPosition = false;
+    }
+
+    private static void SetMouseLeft(bool pressed, bool justPressed)
+    {
+        // In Terraria, mouseLeftRelease is true on the leading edge of a press (!oldMouseLeft),
+        // so buttons check (Main.mouseLeft && Main.mouseLeftRelease) to fire once per click.
+        Main.mouseLeft = pressed;
+        Main.mouseLeftRelease = !pressed || justPressed;
+        PlayerInput.Triggers.Current.MouseLeft = pressed;
+        PlayerInput.Triggers.Old.MouseLeft = pressed && !justPressed;
     }
 
     private static void WriteCursor(int x, int y)

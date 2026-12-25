@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Terraria;
+using Terraria.GameInput;
 using Terraria.ModLoader;
 using tModMobile.Common.Config;
 using tModMobile.Core.Input;
@@ -137,7 +138,7 @@ public sealed class TouchEngineSystem : ModSystem
         CurrentMode = ModeManager.CurrentMode;
         ModeManager.SyncSuppression(Bridge, true);
 
-        if (ModeManager.IsTouchMode)
+        if (ModeManager.IsTouchMode && !(PlayerInput.UsingGamepad && TouchBuffer.Count == 0 && Router.ActiveFingers.Count == 0))
         {
             bool hasPrimary = Router.TryGetPrimaryUnclaimedFinger(out ActiveFinger primary);
             bool hasHudClaim = Router.HasClaimedLayer(TouchLayer.Hud) || Router.HasClaimedLayer(TouchLayer.Editor);
