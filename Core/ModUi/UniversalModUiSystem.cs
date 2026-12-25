@@ -258,7 +258,7 @@ public sealed class UniversalModUiSystem : ModSystem
             // Long-press radial indicator
             if (_uiTouchHeld && GestureTranslator.LongPressProgress > 0.1f)
             {
-                AtlasRect radial = HudAtlasMap.GetCooldownRadial(GestureTranslator.LongPressProgress);
+                AtlasRect radial = HudAtlasMap.GetCooldownRadial((int)MathF.Round(Math.Clamp(GestureTranslator.LongPressProgress, 0f, 1f) * 7f));
                 var rSrc = new Rectangle(radial.X, radial.Y, radial.Width, radial.Height);
                 spriteBatch.Draw(atlas, new Rectangle((int)_uiTouchPos.X - 24, (int)_uiTouchPos.Y - 24, 48, 48), rSrc, Color.Gold);
             }

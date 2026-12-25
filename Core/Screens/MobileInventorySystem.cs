@@ -5,6 +5,7 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using ReLogic.Graphics;
 using Terraria;
+using Terraria.DataStructures;
 using Terraria.GameContent;
 using Terraria.GameContent.Creative;
 using Terraria.GameInput;
@@ -101,7 +102,7 @@ public sealed class MobileInventorySystem : ModSystem
         Add("House", 58, () => { InventoryState.ActiveTab = MobileInventoryTab.Housing; Main.EquipPage = 1; });
         Add("Best", 50, () => { InventoryState.ActiveTab = MobileInventoryTab.Bestiary; IngameFancyUI.OpenUIState(Main.BestiaryUI); });
         if (Main.LocalPlayer?.difficulty == 3)
-            Add("Journ", 56, () => { InventoryState.ActiveTab = MobileInventoryTab.Journey; CreativeUI.ToggleMenu(); });
+            Add("Journ", 56, () => { InventoryState.ActiveTab = MobileInventoryTab.Journey; Main.CreativeMenu.ToggleMenu(); });
 
         return list;
     }
