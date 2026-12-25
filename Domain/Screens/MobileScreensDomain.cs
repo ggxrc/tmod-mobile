@@ -195,30 +195,51 @@ public sealed class MobileInventoryState
         InventoryItemIdentity[] slots,
         int dstSlot,
         int maxStack,
+        out TransferRejectReason reason) =>
+        TryApplyContainerTransfer(
+            fingerId,
+            currentContextToken,
+            cursorOccupied,
+            slots,
+            InventorySlotSource.MainInventory,
+            slots,
+            dstSlot,
+            maxStack,
+            out reason);
+
+    public bool TryApplyContainerTransfer(
+        long fingerId,
+        int currentContextToken,
+        bool cursorOccupied,
+        InventoryItemIdentity[] originSlots,
+        InventorySlotSource dstSource,
+        InventoryItemIdentity[] dstSlots,
+        int dstSlot,
+        int maxStack,
         out TransferRejectReason reason)
     {
-        if (DragSource != InventorySlotSource.MainInventory || DragSlot < 0 || DragSlot >= slots.Length)
+        if (DragSource == InventorySlotSource.None || DragSlot < 0 || DragSlot >= originSlots.Length)
         {
             reason = TransferRejectReason.InvalidTarget;
             CancelDrag(fingerId);
             return false;
         }
 
-        if (dstSlot < 0 || dstSlot >= slots.Length)
+        if (dstSlot < 0 || dstSlot >= dstSlots.Length)
         {
             reason = TransferRejectReason.InvalidTarget;
             CancelDrag(fingerId);
             return false;
         }
 
-        InventoryItemIdentity liveOrigin = slots[DragSlot];
-        InventoryItemIdentity liveDst = slots[dstSlot];
+        InventoryItemIdentity liveOrigin = originSlots[DragSlot];
+        InventoryItemIdentity liveDst = dstSlots[dstSlot];
         reason = ValidateTransfer(
             fingerId,
             currentContextToken,
             cursorOccupied,
             liveOrigin,
-            InventorySlotSource.MainInventory,
+            dstSource,
             dstSlot,
             liveDst,
             maxStack,
@@ -231,24 +252,24 @@ public sealed class MobileInventoryState
 
         if (liveDst.IsEmpty)
         {
-            slots[dstSlot] = liveOrigin;
-            slots[srcSlot] = default;
+            dstSlots[dstSlot] = liveOrigin;
+            originSlots[srcSlot] = default;
         }
         else if (liveDst.MatchesItem(liveOrigin) && liveDst.Stack < maxStack)
         {
             int space = maxStack - liveDst.Stack;
             int move = Math.Min(space, liveOrigin.Stack);
-            slots[dstSlot] = liveDst with { Stack = liveDst.Stack + move };
+            dstSlots[dstSlot] = liveDst with { Stack = liveDst.Stack + move };
             int rem = liveOrigin.Stack - move;
-            slots[srcSlot] = rem > 0 ? liveOrigin with { Stack = rem } : default;
+            originSlots[srcSlot] = rem > 0 ? liveOrigin with { Stack = rem } : default;
         }
         else
         {
-            slots[dstSlot] = liveOrigin;
-            slots[srcSlot] = liveDst;
+            dstSlots[dstSlot] = liveOrigin;
+            originSlots[srcSlot] = liveDst;
         }
 
-        SelectSlot(InventorySlotSource.MainInventory, dstSlot, slots[dstSlot]);
+        SelectSlot(dstSource, dstSlot, dstSlots[dstSlot]);
         return true;
     }
 
@@ -1064,6 +1085,8 @@ public sealed record MobileInventoryLayout(
     IReadOnlyList<InventoryGridSlot> MainSlots,
     IReadOnlyList<InventoryGridSlot> CoinSlots,
     IReadOnlyList<InventoryGridSlot> AmmoSlots,
+    IReadOnlyList<InventoryGridSlot> ChestSlots,
+    IReadOnlyList<InventoryGridSlot> ShopSlots,
     RectF SecondaryPanelRect,
     RectF ActionsRowRect,
     RectF WorldVisibleBottomRect,
@@ -1097,6 +1120,26 @@ public sealed record MobileInventoryLayout(
             {
                 source = AmmoSlots[i].Source;
                 slotIndex = AmmoSlots[i].SlotIndex;
+                return true;
+            }
+        }
+
+        for (int i = 0; i < ChestSlots.Count; i++)
+        {
+            if (ChestSlots[i].Rect.Contains(pos.X, pos.Y))
+            {
+                source = ChestSlots[i].Source;
+                slotIndex = ChestSlots[i].SlotIndex;
+                return true;
+            }
+        }
+
+        for (int i = 0; i < ShopSlots.Count; i++)
+        {
+            if (ShopSlots[i].Rect.Contains(pos.X, pos.Y))
+            {
+                source = ShopSlots[i].Source;
+                slotIndex = ShopSlots[i].SlotIndex;
                 return true;
             }
         }
@@ -1135,8 +1178,6 @@ public sealed record MobileInventoryLayout(
         bool hasShop)
     {
         _ = isJourneyMode;
-        _ = hasChest;
-        _ = hasShop;
 
         float s = Math.Max(0.5f, responsiveScale);
         GridMetrics grid = HudLayoutBuilder.ComputeGridMetrics(vp, safeArea, hudScale);
@@ -1177,6 +1218,13 @@ public sealed record MobileInventoryLayout(
         bool paginate = secW < 240f * s;
         var secondaryRect = new RectF(secX, grid.OriginY, secW, grid.TotalHeight);
 
+        IReadOnlyList<InventoryGridSlot> chestSlots = hasChest
+            ? BuildSecondaryGrid(InventorySlotSource.Chest, secondaryRect, safeArea, grid, s)
+            : Array.Empty<InventoryGridSlot>();
+        IReadOnlyList<InventoryGridSlot> shopSlots = hasShop && !hasChest
+            ? BuildSecondaryGrid(InventorySlotSource.Shop, secondaryRect, safeArea, grid, s)
+            : Array.Empty<InventoryGridSlot>();
+
         float actionsY = grid.OriginY + grid.TotalHeight + grid.Gap;
         float actionsH = MathF.Max(grid.MinTactileSize, 44f * s);
         var actionsRect = new RectF(grid.OriginX, actionsY, MathF.Max(0f, safeArea.Right - grid.OriginX), actionsH);
@@ -1190,10 +1238,40 @@ public sealed record MobileInventoryLayout(
             mainSlots,
             coinSlots,
             ammoSlots,
+            chestSlots,
+            shopSlots,
             secondaryRect,
             actionsRect,
             worldBottom,
             paginate);
+    }
+
+    private static IReadOnlyList<InventoryGridSlot> BuildSecondaryGrid(
+        InventorySlotSource source,
+        RectF secondaryRect,
+        RectF safeArea,
+        GridMetrics grid,
+        float s)
+    {
+        float tabsOffset = MathF.Max(48f, 50f * s);
+        float availW = MathF.Max(44f * s, secondaryRect.Width);
+        int cols = availW >= (10f * (grid.MinTactileSize + grid.Gap)) ? 10 : 8;
+        int rows = cols == 10 ? 4 : 5;
+        float cellSize = MathF.Max(grid.MinTactileSize, MathF.Min(grid.CellSize, MathF.Floor((availW - (cols - 1) * grid.Gap) / cols)));
+        float pitch = cellSize + grid.Gap;
+        float originX = MathF.Min(secondaryRect.X, MathF.Max(safeArea.X, safeArea.Right - cols * pitch));
+        float originY = secondaryRect.Y + tabsOffset;
+
+        var result = new InventoryGridSlot[40];
+        for (int i = 0; i < 40; i++)
+        {
+            int col = i % cols;
+            int row = i / cols;
+            float sx = originX + col * pitch;
+            float sy = originY + row * pitch;
+            result[i] = new InventoryGridSlot(source, i, col, row, new RectF(sx, sy, cellSize, cellSize));
+        }
+        return result;
     }
 
     public static IReadOnlyList<string> WrapTextByWords(string text, float maxWidth, Func<string, float> measureWidth)

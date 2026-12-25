@@ -211,8 +211,29 @@ public sealed class MobileInventorySystem : ModSystem
         return new InventoryItemIdentity(item.type, item.netID, item.stack, item.favorited);
     }
 
+    private static Item[]? ResolveChestItems(Player player)
+    {
+        if (player.chest >= 0 && player.chest < Main.chest.Length)
+            return Main.chest[player.chest]?.item;
+
+        return player.chest switch
+        {
+            -2 => player.bank.item,
+            -3 => player.bank2.item,
+            -4 => player.bank3.item,
+            -5 => player.bank4.item,
+            _ => null
+        };
+    }
+
     private static Item? ResolveItem(Player player, InventorySlotSource source, int slotIndex)
     {
+        if (source == InventorySlotSource.Chest)
+        {
+            Item[]? chestItems = ResolveChestItems(player);
+            return chestItems != null && slotIndex >= 0 && slotIndex < chestItems.Length ? chestItems[slotIndex] : null;
+        }
+
         return source switch
         {
             InventorySlotSource.MainInventory when slotIndex >= 0 && slotIndex < 50 => player.inventory[slotIndex],
@@ -425,6 +446,16 @@ public sealed class MobileInventorySystem : ModSystem
                 };
                 arrayIndex = slotIndex;
                 return true;
+            case InventorySlotSource.Chest:
+                Item[]? chestItems = ResolveChestItems(player);
+                if (chestItems != null && slotIndex >= 0 && slotIndex < chestItems.Length)
+                {
+                    array = chestItems;
+                    context = player.chest >= 0 ? ItemSlot.Context.ChestItem : ItemSlot.Context.BankItem;
+                    arrayIndex = slotIndex;
+                    return true;
+                }
+                return false;
             default:
                 return false;
         }
@@ -504,6 +535,52 @@ public sealed class MobileInventorySystem : ModSystem
         Recipe.FindRecipes();
         _statusText = string.Empty;
         return true;
+    }
+
+    private static void TryQuickMoveContainerSlot(Player player, InventorySlotSource src, int srcSlot)
+    {
+        if (!Main.mouseItem.IsAir || player.chest == -1)
+            return;
+
+        InventorySlotSource dstSource = src == InventorySlotSource.MainInventory ? InventorySlotSource.Chest : InventorySlotSource.MainInventory;
+        if (!ResolveSlotContext(player, src, srcSlot, out Item[]? srcArr, out int srcCtx, out int srcIdx))
+            return;
+
+        Item srcItem = srcArr![srcIdx];
+        if (srcItem == null || srcItem.IsAir)
+            return;
+
+        int dstCount = dstSource == InventorySlotSource.Chest ? 40 : 50;
+        int emptyTarget = -1;
+        int stackTarget = -1;
+        for (int i = 0; i < dstCount; i++)
+        {
+            Item? candidate = ResolveItem(player, dstSource, i);
+            if (candidate == null || candidate.IsAir)
+            {
+                if (emptyTarget < 0)
+                    emptyTarget = i;
+            }
+            else if (candidate.type == srcItem.type && candidate.prefix == srcItem.prefix && candidate.stack < candidate.maxStack)
+            {
+                stackTarget = i;
+                break;
+            }
+        }
+
+        int dstSlot = stackTarget >= 0 ? stackTarget : emptyTarget;
+        if (dstSlot < 0 || !ResolveSlotContext(player, dstSource, dstSlot, out Item[]? dstArr, out int dstCtx, out int dstIdx))
+        {
+            _statusText = "Sem espaço no destino. Libere um espaço e tente novamente.";
+            return;
+        }
+
+        ItemSlot.LeftClick(srcArr, srcCtx, srcIdx);
+        ItemSlot.LeftClick(dstArr!, dstCtx, dstIdx);
+        if (!Main.mouseItem.IsAir)
+            ItemSlot.LeftClick(srcArr, srcCtx, srcIdx);
+
+        InventoryState.ReconcileSelection((s, idx) => ProbeIdentity(player, s, idx));
     }
 
     public static void ProcessTouchEvent(RawTouchEvent evt, PointF pos, string targetId)
@@ -679,10 +756,19 @@ public sealed class MobileInventorySystem : ModSystem
                     if (isDoubleTap &&
                         ResolveSlotContext(Main.LocalPlayer, src, slotIndex, out Item[]? eqArr, out int eqCtx, out int eqIdx))
                     {
-                        if (src == InventorySlotSource.MainInventory)
+                        if (Main.LocalPlayer.chest != -1 &&
+                            (src == InventorySlotSource.MainInventory || src == InventorySlotSource.Chest))
+                        {
+                            TryQuickMoveContainerSlot(Main.LocalPlayer, src, slotIndex);
+                        }
+                        else if (src == InventorySlotSource.MainInventory)
+                        {
                             ItemSlot.SwapEquip(eqArr!, eqCtx, eqIdx);
+                        }
                         else if (src == InventorySlotSource.Equipment)
+                        {
                             ItemSlot.LeftClick(eqArr!, eqCtx, eqIdx);
+                        }
                         Recipe.FindRecipes();
                     }
 
@@ -925,12 +1011,24 @@ public sealed class MobileInventorySystem : ModSystem
             }
         }
 
-        if (player.chest != -1)
+        if (player.chest != -1 && ResolveChestItems(player) != null)
         {
-            Add("Empilhar", 82, () => ChestUI.QuickStack(ContainerTransferContext.FromUnknown(player)));
-            Add("Depositar", 86, () => ChestUI.DepositAll(ContainerTransferContext.FromUnknown(player)));
-            Add("Pegar", 64, () => ChestUI.LootAll());
-            Add("Reabast.", 82, () => ChestUI.Restock());
+            void RunChestAction(Action action, string label)
+            {
+                if (!IsActive || player.chest == -1 || ResolveChestItems(player) == null)
+                    return;
+
+                action();
+                InventoryState.CancelDrag();
+                InventoryState.ReconcileSelection((src, slot) => ProbeIdentity(player, src, slot));
+                Recipe.FindRecipes();
+                _statusText = label;
+            }
+
+            Add("Empilhar", 82, () => RunChestAction(() => ChestUI.QuickStack(ContainerTransferContext.FromUnknown(player)), "Empilhado"));
+            Add("Depositar", 86, () => RunChestAction(() => ChestUI.DepositAll(ContainerTransferContext.FromUnknown(player)), "Depositado"));
+            Add("Pegar", 64, () => RunChestAction(() => ChestUI.LootAll(), "Itens pegos"));
+            Add("Reabast.", 82, () => RunChestAction(() => ChestUI.Restock(), "Reabastecido"));
         }
 
         if (Main.npcShop > 0)
@@ -1136,6 +1234,8 @@ public sealed class MobileInventorySystem : ModSystem
                 DrawSlotGroup(spriteBatch, atlas, font, player, layout.MainSlots, stackScale);
                 DrawSlotGroup(spriteBatch, atlas, font, player, layout.CoinSlots, stackScale);
                 DrawSlotGroup(spriteBatch, atlas, font, player, layout.AmmoSlots, stackScale);
+                if (player.chest != -1 && layout.ChestSlots.Count > 0)
+                    DrawSlotGroup(spriteBatch, atlas, font, player, layout.ChestSlots, stackScale);
             }
             else if (InventoryState.ActiveTab == MobileInventoryTab.Equipment)
             {
@@ -1297,6 +1397,10 @@ public sealed class MobileInventorySystem : ModSystem
             slotRect = layout.CoinSlots[InventoryState.SelectedSlot - 50].Rect;
         else if (InventoryState.SelectedSource == InventorySlotSource.Ammo && InventoryState.SelectedSlot is >= 54 and < 58)
             slotRect = layout.AmmoSlots[InventoryState.SelectedSlot - 54].Rect;
+        else if (InventoryState.SelectedSource == InventorySlotSource.Chest && InventoryState.SelectedSlot >= 0 && InventoryState.SelectedSlot < layout.ChestSlots.Count)
+            slotRect = layout.ChestSlots[InventoryState.SelectedSlot].Rect;
+        else if (InventoryState.SelectedSource == InventorySlotSource.Shop && InventoryState.SelectedSlot >= 0 && InventoryState.SelectedSlot < layout.ShopSlots.Count)
+            slotRect = layout.ShopSlots[InventoryState.SelectedSlot].Rect;
 
         if (slotRect.Width <= 0f)
             return;

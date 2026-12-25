@@ -704,4 +704,64 @@ public class MobileScreensDomainTests
         hold.Cancel(5);
         Assert.False(hold.OnUp(5, true, 1, 4, true, out _));
     }
+
+    [Fact]
+    public void ContainerTransfer_ContextChangedOrClosedInvalidatesDrag_AndPartialPreservesTotal()
+    {
+        var invState = new MobileInventoryState();
+        var inv = new InventoryItemIdentity[50];
+        var chest = new InventoryItemIdentity[40];
+
+        inv[10] = new InventoryItemIdentity(ItemType: 2, Prefix: 0, Stack: 50, Favorited: false);
+        chest[3] = new InventoryItemIdentity(ItemType: 2, Prefix: 0, Stack: 9970, Favorited: false);
+        int totalBefore = inv[10].Stack + chest[3].Stack;
+
+        // Swapped/closed container (contextToken 1 -> 2) invalidates drag & target
+        invState.BeginDrag(1, contextToken: 1, InventorySlotSource.MainInventory, 10, inv[10]);
+        Assert.False(invState.TryApplyContainerTransfer(
+            1, currentContextToken: 2, cursorOccupied: false,
+            inv, InventorySlotSource.Chest, chest, dstSlot: 3, maxStack: 9999, out var rCtx));
+        Assert.Equal(TransferRejectReason.ContextChanged, rCtx);
+        Assert.Equal(totalBefore, inv[10].Stack + chest[3].Stack);
+
+        // Partial transfer inv[10] (50) -> chest[3] (9970) moves 29, leaves 21, total preserved
+        invState.BeginDrag(2, contextToken: 2, InventorySlotSource.MainInventory, 10, inv[10]);
+        Assert.True(invState.TryApplyContainerTransfer(
+            2, currentContextToken: 2, cursorOccupied: false,
+            inv, InventorySlotSource.Chest, chest, dstSlot: 3, maxStack: 9999, out var rOk));
+        Assert.Equal(TransferRejectReason.None, rOk);
+        Assert.Equal(21, inv[10].Stack);
+        Assert.Equal(9999, chest[3].Stack);
+        Assert.Equal(totalBefore, inv[10].Stack + chest[3].Stack);
+
+        // Full destination rejects without loss
+        invState.BeginDrag(3, contextToken: 2, InventorySlotSource.MainInventory, 10, inv[10]);
+        Assert.False(invState.TryApplyContainerTransfer(
+            3, currentContextToken: 2, cursorOccupied: false,
+            inv, InventorySlotSource.Chest, chest, dstSlot: 3, maxStack: 9999, out var rFull));
+        Assert.Equal(TransferRejectReason.DestinationFull, rFull);
+        Assert.Equal(totalBefore, inv[10].Stack + chest[3].Stack);
+    }
+
+    [Fact]
+    public void MobileInventoryLayout_WithChest_Exposes40ChestSlotsAbove44s()
+    {
+        var vp = new ViewportSnapshot(2400f, 1080f, 1f, 1f, 0f, 0f, 1f);
+        var safe = new RectF(96f, 32.4f, 2208f, 1015.2f);
+        float s = CoordinateMapper.ComputeResponsiveScale(1080f);
+        MobileInventoryLayout layout = MobileInventoryLayout.Compute(vp, safe, s * 1.30f, s, false, hasChest: true, hasShop: false);
+
+        Assert.Equal(40, layout.ChestSlots.Count);
+        foreach (InventoryGridSlot slot in layout.ChestSlots)
+        {
+            Assert.Equal(InventorySlotSource.Chest, slot.Source);
+            Assert.True(slot.Rect.Width >= 44f * s - 0.1f);
+            Assert.True(slot.Rect.Height >= 44f * s - 0.1f);
+        }
+
+        InventoryGridSlot c0 = layout.ChestSlots[0];
+        Assert.True(layout.HitTestGrid(new PointF(c0.Rect.X + 10f, c0.Rect.Y + 10f), out var src, out int idx));
+        Assert.Equal(InventorySlotSource.Chest, src);
+        Assert.Equal(0, idx);
+    }
 }
