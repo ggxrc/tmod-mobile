@@ -59,6 +59,9 @@ public class MobileConfig : ModConfig
     [DefaultValue(false)]
     public bool OpenTouchControlsEditor { get; set; } = false;
 
+    [DefaultValue(false)]
+    public bool VirtualCursorFallback { get; set; } = false;
+
     public override void OnChanged()
     {
         if (OpenTouchControlsEditor)

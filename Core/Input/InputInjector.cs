@@ -28,7 +28,8 @@ public sealed class InputInjector
         bool hasUiBlockingClaim,
         bool suppressWorldClick = false,
         bool aimStickOwnsCursor = false,
-        bool suppressRightClick = false)
+        bool suppressRightClick = false,
+        bool suppressUnclaimedMouseLeft = false)
     {
         if (hasUiBlockingClaim && !Main.gameMenu && Main.LocalPlayer != null)
             Main.LocalPlayer.mouseInterface = true;
@@ -53,6 +54,14 @@ public sealed class InputInjector
         {
             // Keep HudRuntimeBridge's AimAndUse / AimOnly cursor and MouseLeft state intact for Player.ItemCheck.
             _quickTapHoldFrame = false;
+            _isPressed = false;
+            _pendingRelease = false;
+            return;
+        }
+
+        if (suppressUnclaimedMouseLeft && !hasPrimaryUnclaimed && !_quickTapHoldFrame)
+        {
+            SetMouseLeft(pressed: false, justPressed: false);
             _isPressed = false;
             _pendingRelease = false;
             return;

@@ -195,7 +195,8 @@ public sealed class TouchEngineSystem : ModSystem
                 hasUiBlockingClaim,
                 suppressWorldClick: HudBridge.SuppressWorldClick,
                 aimStickOwnsCursor: HudBridge.AimStickActive,
-                suppressRightClick: HudBridge.SuppressRightClick);
+                suppressRightClick: HudBridge.SuppressRightClick,
+                suppressUnclaimedMouseLeft: HudBridge.IsGameplayHudVisible && !HudBridge.AimStickActive && !hasPrimary);
         }
         else
         {

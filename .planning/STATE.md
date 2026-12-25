@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2026.10.3.1
-current_phase: 03
-current_phase_name: Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons
-status: executing
-stopped_at: Phases 1 & 2 closed out; Phase 6 added for final visual design
-last_updated: "2026-12-25T13:22:00Z"
+current_phase: 06
+current_phase_name: Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)
+status: waiting_for_user
+stopped_at: Phases 1–5 functional architecture complete; awaiting reference screenshots for Phase 6
+last_updated: "2026-12-25T13:26:00Z"
 last_activity: 2026-12-25
-last_activity_desc: Starting Phase 3 (architecture & functional placement first)
-state_head: d2eb354
+last_activity_desc: Phases 3, 4, and 5 functional architecture committed and pushed to CI
+state_head: aa04db4
 progress:
   total_phases: 6
-  completed_phases: 2
-  total_plans: 7
-  completed_plans: 7
+  completed_phases: 5
+  total_plans: 10
+  completed_plans: 10
 ---
 
 # Project State
@@ -23,16 +23,16 @@ progress:
 See: [.planning/PROJECT.md](file:///root/repo/tmod-mobile/.planning/PROJECT.md) (updated 2026-12-24)
 
 **Core value:** A player on a phone or touchscreen device can play tModLoader end-to-end — from title screens and Mod Browser through combat, bosses, inventory, crafting, and complex modded UIs — with authentic Terraria Mobile responsiveness and zero blocked or unusable interfaces.
-**Current focus:** Phase 03 — Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons (architecture & functional placement first; final visual design deferred to Phase 6)
+**Current focus:** Phase 06 — Final Visual Design & Terraria Mobile 1.4.4 Polish (awaiting user reference screenshots/photos)
 
 ## Current Position
 
-Phase: 03 (Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons) — EXECUTING
-Plan: 1 of 1
-Status: Executing Phase 03
-Last activity: 2026-12-25 — Phases 1 & 2 closed out; Phase 6 added for final visual design
+Phase: 06 (Final Visual Design & Terraria Mobile 1.4.4 Polish) — AWAITING PHOTOS
+Plan: 0 of TBD
+Status: Paused before Phase 6 (Phases 1–5 functional architecture complete)
+Last activity: 2026-12-25 — Phases 3, 4, and 5 functional architecture committed and pushed to CI
 
-Progress: [███░░░░░░░] 33%
+Progress: [████████░░] 83%
 
 ## Performance Metrics
 
