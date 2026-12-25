@@ -15,6 +15,8 @@ public sealed class SdlTouchBridge
     private static readonly ConcurrentQueue<RawPointerEvent> PointerQueue = new();
     private static bool _isRegistered;
     private static bool? _lastSuppressed;
+    private static string? _prevTouchMouseHint;
+    private static string? _prevMouseTouchHint;
 
     public bool IsAvailable => _isRegistered;
 
@@ -26,6 +28,8 @@ public sealed class SdlTouchBridge
         ClearQueues();
         try
         {
+            _prevTouchMouseHint = SDL.SDL_GetHint(SDL.SDL_HINT_TOUCH_MOUSE_EVENTS);
+            _prevMouseTouchHint = SDL.SDL_GetHint(SDL.SDL_HINT_MOUSE_TOUCH_EVENTS);
             // Prevent RALauncher's SDL_MOUSE_TOUCH_EVENTS=1 from echoing mouse/controller cursor moves as fake touches.
             SDL.SDL_SetHint(SDL.SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
             _eventWatch = OnSdlEvent;
@@ -46,7 +50,7 @@ public sealed class SdlTouchBridge
 
         try
         {
-            SDL.SDL_SetHint(SDL.SDL_HINT_TOUCH_MOUSE_EVENTS, suppress ? "0" : "1");
+            SDL.SDL_SetHint(SDL.SDL_HINT_TOUCH_MOUSE_EVENTS, suppress ? "0" : (_prevTouchMouseHint ?? "1"));
             _lastSuppressed = suppress;
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or TypeLoadException)
@@ -83,8 +87,8 @@ public sealed class SdlTouchBridge
 
         try
         {
-            SDL.SDL_SetHint(SDL.SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
-            SDL.SDL_SetHint(SDL.SDL_HINT_MOUSE_TOUCH_EVENTS, "1");
+            SDL.SDL_SetHint(SDL.SDL_HINT_TOUCH_MOUSE_EVENTS, _prevTouchMouseHint ?? "1");
+            SDL.SDL_SetHint(SDL.SDL_HINT_MOUSE_TOUCH_EVENTS, _prevMouseTouchHint ?? "1");
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or TypeLoadException)
         {
@@ -93,6 +97,8 @@ public sealed class SdlTouchBridge
         _eventWatch = null;
         _isRegistered = false;
         _lastSuppressed = null;
+        _prevTouchMouseHint = null;
+        _prevMouseTouchHint = null;
         ClearQueues();
     }
 

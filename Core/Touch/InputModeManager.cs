@@ -7,7 +7,10 @@ public sealed class InputModeManager
     private readonly InputModePolicy _policy = new();
 
     public InputMode CurrentMode => _policy.CurrentMode;
+    public InputPreference Preference => _policy.Preference;
     public bool IsTouchMode => _policy.CurrentMode == InputMode.Touch;
+
+    public bool ApplyPreference(InputPreference preference) => _policy.ApplyPreference(preference);
 
     public void OnTouchEvent(RawTouchEvent evt) => _policy.OnTouchEvent(evt);
 

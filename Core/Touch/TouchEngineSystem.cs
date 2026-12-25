@@ -136,6 +136,12 @@ public sealed class TouchEngineSystem : ModSystem
         CurrentResponsiveScale = CoordinateMapper.ComputeResponsiveScale(h);
         CurrentSafeArea = CoordinateMapper.ComputeSafeArea(w, h, config.SafeMarginHorizontalPercent, config.SafeMarginVerticalPercent);
 
+        if (ModeManager.ApplyPreference(config.InputPreference))
+        {
+            CurrentMode = ModeManager.CurrentMode;
+            CancelContext();
+        }
+
         Bridge.DrainPointerEvents(PointerBuffer);
         foreach (RawPointerEvent pointerEvent in PointerBuffer)
             ModeManager.OnPointerEvent(pointerEvent, CurrentResponsiveScale);

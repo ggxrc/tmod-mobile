@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Terraria.ModLoader.Config;
 using tModMobile.Domain.Hud;
+using tModMobile.Domain.Input;
 
 namespace tModMobile.Common.Config;
 
@@ -10,6 +11,9 @@ public class MobileConfig : ModConfig
 
     [DefaultValue(true)]
     public bool Enabled { get; set; } = true;
+
+    [DefaultValue(InputPreference.Auto)]
+    public InputPreference InputPreference { get; set; } = InputPreference.Auto;
 
     [DefaultValue(450)]
     [Range(200, 1000)]

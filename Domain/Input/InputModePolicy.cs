@@ -2,6 +2,13 @@ using System;
 
 namespace tModMobile.Domain.Input;
 
+public enum InputPreference
+{
+    Auto = 0,
+    Touch = 1,
+    MouseKeyboard = 2
+}
+
 public sealed class InputModePolicy
 {
     public const float BaseMouseMoveThresholdDp = 12f;
@@ -14,10 +21,40 @@ public sealed class InputModePolicy
     private float _accumulatedDistance;
 
     public InputMode CurrentMode { get; private set; } = InputMode.MouseKeyboard;
+    public InputPreference Preference { get; private set; } = InputPreference.Auto;
+
+    public bool ApplyPreference(InputPreference preference)
+    {
+        Preference = preference;
+        if (preference == InputPreference.Touch)
+        {
+            ResetMotionAccumulator();
+            if (CurrentMode == InputMode.Touch)
+                return false;
+
+            CurrentMode = InputMode.Touch;
+            return true;
+        }
+
+        if (preference == InputPreference.MouseKeyboard)
+        {
+            ResetMotionAccumulator();
+            if (CurrentMode == InputMode.MouseKeyboard)
+                return false;
+
+            CurrentMode = InputMode.MouseKeyboard;
+            return true;
+        }
+
+        return false;
+    }
 
     public bool OnTouchEvent(RawTouchEvent evt)
     {
         _ = evt;
+        if (Preference != InputPreference.Auto)
+            return false;
+
         ResetMotionAccumulator();
 
         if (CurrentMode == InputMode.Touch)
@@ -29,6 +66,9 @@ public sealed class InputModePolicy
 
     public bool OnPointerEvent(RawPointerEvent evt, float responsiveScale)
     {
+        if (Preference != InputPreference.Auto)
+            return false;
+
         if (evt.IsSyntheticTouchMouse)
             return false;
 
@@ -61,7 +101,7 @@ public sealed class InputModePolicy
         _lastY = evt.ScreenY;
         _accumulatedDistance += MathF.Sqrt(dx * dx + dy * dy);
 
-        float scale = float.IsFinite(responsiveScale)
+        float scale = float.IsFinite(responsiveScale) && responsiveScale > 0f
             ? Math.Clamp(responsiveScale, CoordinateMapper.MinResponsiveScale, CoordinateMapper.MaxResponsiveScale)
             : 1f;
 
@@ -77,6 +117,7 @@ public sealed class InputModePolicy
 
     public void Reset()
     {
+        Preference = InputPreference.Auto;
         CurrentMode = InputMode.MouseKeyboard;
         ResetMotionAccumulator();
     }
