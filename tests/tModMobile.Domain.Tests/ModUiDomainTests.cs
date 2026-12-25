@@ -55,4 +55,14 @@ public class ModUiDomainTests
         Assert.Equal(40f, clamped.X);
         Assert.Equal(650f, clamped.Y);
     }
+
+    [Fact]
+    public void WorldClickGate_SuppressesStrayMouseLeftWhenOnlyMoving()
+    {
+        Assert.True(WorldClickGate.ShouldSuppressMouseLeft(true, true, false, false, false));
+        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(true, true, true, false, false));
+        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(true, true, false, true, false));
+        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(false, true, false, false, false));
+        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(true, false, false, false, false));
+    }
 }

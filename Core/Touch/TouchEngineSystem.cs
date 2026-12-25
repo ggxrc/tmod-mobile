@@ -9,6 +9,7 @@ using tModMobile.Core.Assets;
 using tModMobile.Core.Editor;
 using tModMobile.Core.HUD;
 using tModMobile.Core.Input;
+using tModMobile.Core.ModUi;
 using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
 using InputMode = tModMobile.Domain.Input.InputMode;
@@ -137,6 +138,9 @@ public sealed class TouchEngineSystem : ModSystem
                 continue;
             }
 
+            if (UniversalModUiSystem.TryProcessTouchEvent(touchEvent, screenPos))
+                continue;
+
             HudControlId hitControl = HudControlId.None;
             bool isDiagClaim = false;
             TouchLayer owner = Router.Route(
@@ -204,7 +208,12 @@ public sealed class TouchEngineSystem : ModSystem
                 suppressWorldClick: HudBridge.SuppressWorldClick,
                 aimStickOwnsCursor: HudBridge.AimStickActive,
                 suppressRightClick: HudBridge.SuppressRightClick,
-                suppressUnclaimedMouseLeft: HudBridge.IsGameplayHudVisible && !HudBridge.AimStickActive && !hasPrimary);
+                suppressUnclaimedMouseLeft: WorldClickGate.ShouldSuppressMouseLeft(
+                    ModeManager.IsTouchMode,
+                    HudBridge.IsGameplayHudVisible,
+                    HudBridge.AimStickActive,
+                    hasPrimary,
+                    hadQuickTap));
         }
         else
         {
