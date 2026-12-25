@@ -6,10 +6,11 @@ public readonly record struct AtlasRect(int X, int Y, int Width, int Height);
 
 public readonly record struct NineSlicePatch(AtlasRect Source, int DestX, int DestY, int DestWidth, int DestHeight);
 
-// Coordinates mirror scripts/generate_hud_atlas.py SPRITES (43 entries: 38 base/glyph/radial/pill + 5 white border masks).
+// Coordinates mirror scripts/generate_hud_atlas.py SPRITES (64 entries).
 public static class HudAtlasMap
 {
     public const int AtlasSize = 256;
+    public const int ExpectedSpriteCount = 64;
 
     // Row y=0 (6)
     public static readonly AtlasRect JoystickBase = new(0, 0, 64, 64);
@@ -19,7 +20,7 @@ public static class HudAtlasMap
     public static readonly AtlasRect CircleBtnGoldRing = new(184, 0, 48, 48);
     public static readonly AtlasRect WhitePixel = new(248, 0, 4, 4);
 
-    // Row y=66 (7)
+    // Row y=66 (8)
     public static readonly AtlasRect HotbarSlot = new(0, 66, 40, 40);
     public static readonly AtlasRect HotbarSlotGold = new(42, 66, 40, 40);
     public static readonly AtlasRect SmallBtnBase = new(84, 66, 32, 32);
@@ -27,8 +28,9 @@ public static class HudAtlasMap
     public static readonly AtlasRect CooldownTrack = new(152, 66, 32, 8);
     public static readonly AtlasRect CooldownFill = new(152, 76, 32, 8);
     public static readonly AtlasRect StickCenterCross = new(186, 66, 16, 16);
+    public static readonly AtlasRect Panel = new(204, 66, 24, 24);
 
-    // Row y=108 (8)
+    // Row y=108 (14)
     public static readonly AtlasRect CooldownRadial_0 = new(0, 108, 16, 16);
     public static readonly AtlasRect CooldownRadial_1 = new(18, 108, 16, 16);
     public static readonly AtlasRect CooldownRadial_2 = new(36, 108, 16, 16);
@@ -37,6 +39,12 @@ public static class HudAtlasMap
     public static readonly AtlasRect CooldownRadial_5 = new(90, 108, 16, 16);
     public static readonly AtlasRect CooldownRadial_6 = new(108, 108, 16, 16);
     public static readonly AtlasRect CooldownRadial_7 = new(126, 108, 16, 16);
+    public static readonly AtlasRect Backpack = new(144, 108, 16, 16);
+    public static readonly AtlasRect Pause = new(162, 108, 16, 16);
+    public static readonly AtlasRect Chat = new(180, 108, 16, 16);
+    public static readonly AtlasRect UseItem = new(198, 108, 16, 16);
+    public static readonly AtlasRect Star = new(216, 108, 16, 16);
+    public static readonly AtlasRect Cursor = new(234, 108, 16, 16);
 
     // Row y=128 (14)
     public static readonly AtlasRect GlyphJump = new(0, 128, 16, 16);
@@ -54,10 +62,24 @@ public static class HudAtlasMap
     public static readonly AtlasRect GrappleReticle = new(216, 128, 16, 16);
     public static readonly AtlasRect GrapplePreviewDot = new(234, 128, 6, 6);
 
-    // Row y=148 (3)
+    // Row y=148 (9)
     public static readonly AtlasRect LockOnReticle = new(0, 148, 32, 32);
     public static readonly AtlasRect BadgePill = new(34, 148, 48, 20);
     public static readonly AtlasRect BadgePillGold = new(84, 148, 48, 20);
+    public static readonly AtlasRect TabBackpack = new(134, 148, 16, 16);
+    public static readonly AtlasRect TabCrafting = new(152, 148, 16, 16);
+    public static readonly AtlasRect TabEquipment = new(170, 148, 16, 16);
+    public static readonly AtlasRect TabHousing = new(188, 148, 16, 16);
+    public static readonly AtlasRect TabBestiary = new(206, 148, 16, 16);
+    public static readonly AtlasRect TabDuplication = new(224, 148, 16, 16);
+
+    // Row y=166 (6)
+    public static readonly AtlasRect ActionSplit = new(134, 166, 16, 16);
+    public static readonly AtlasRect ActionTrash = new(152, 166, 16, 16);
+    public static readonly AtlasRect ActionSort = new(170, 166, 16, 16);
+    public static readonly AtlasRect ActionQuickStack = new(188, 166, 16, 16);
+    public static readonly AtlasRect ActionDepositAll = new(206, 166, 16, 16);
+    public static readonly AtlasRect ActionLootAll = new(224, 166, 16, 16);
 
     // Row y=184: pure white (#FFFFFF, alpha 255) 1px outer border masks (5)
     public static readonly AtlasRect JoystickBorder = new(0, 184, 64, 64);
@@ -65,6 +87,10 @@ public static class HudAtlasMap
     public static readonly AtlasRect HotbarSlotBorder = new(116, 184, 40, 40);
     public static readonly AtlasRect SmallBtnBorder = new(158, 184, 32, 32);
     public static readonly AtlasRect BadgePillBorder = new(192, 184, 48, 20);
+
+    // Row y=206 (2)
+    public static readonly AtlasRect ActionRestock = new(192, 206, 16, 16);
+    public static readonly AtlasRect ActionEdit = new(228, 206, 16, 16);
 
     private static readonly AtlasRect[] CooldownRadials =
     {
@@ -76,6 +102,30 @@ public static class HudAtlasMap
         CooldownRadial_5,
         CooldownRadial_6,
         CooldownRadial_7
+    };
+
+    public static readonly AtlasRect[] HoldRing = CooldownRadials;
+
+    public static readonly AtlasRect[] Tabs =
+    {
+        TabBackpack,
+        TabCrafting,
+        TabEquipment,
+        TabHousing,
+        TabBestiary,
+        TabDuplication
+    };
+
+    public static readonly AtlasRect[] Actions =
+    {
+        ActionSplit,
+        ActionTrash,
+        ActionSort,
+        ActionQuickStack,
+        ActionDepositAll,
+        ActionLootAll,
+        ActionRestock,
+        ActionEdit
     };
 
     public static readonly AtlasRect[] AllSprites =
@@ -93,6 +143,7 @@ public static class HudAtlasMap
         CooldownTrack,
         CooldownFill,
         StickCenterCross,
+        Panel,
         CooldownRadial_0,
         CooldownRadial_1,
         CooldownRadial_2,
@@ -101,6 +152,12 @@ public static class HudAtlasMap
         CooldownRadial_5,
         CooldownRadial_6,
         CooldownRadial_7,
+        Backpack,
+        Pause,
+        Chat,
+        UseItem,
+        Star,
+        Cursor,
         GlyphJump,
         GlyphGrapple,
         GlyphInteract,
@@ -118,11 +175,25 @@ public static class HudAtlasMap
         LockOnReticle,
         BadgePill,
         BadgePillGold,
+        TabBackpack,
+        TabCrafting,
+        TabEquipment,
+        TabHousing,
+        TabBestiary,
+        TabDuplication,
+        ActionSplit,
+        ActionTrash,
+        ActionSort,
+        ActionQuickStack,
+        ActionDepositAll,
+        ActionLootAll,
         JoystickBorder,
         CircleBtnBorder,
         HotbarSlotBorder,
         SmallBtnBorder,
-        BadgePillBorder
+        BadgePillBorder,
+        ActionRestock,
+        ActionEdit
     };
 
     public static AtlasRect GetCooldownRadial(int index) =>

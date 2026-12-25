@@ -155,12 +155,12 @@ public static class HudAtlas
         Color color,
         float borderScale = 1f,
         AtlasRect? sourceOverride = null,
-        int sourceBorder = 4)
+        int sourceBorder = 6)
     {
         if (Texture is not { } atlas || destRect.Width <= 0 || destRect.Height <= 0)
             return;
 
-        AtlasRect src = sourceOverride ?? HudAtlasMap.HotbarSlot;
+        AtlasRect src = sourceOverride ?? HudAtlasMap.Panel;
         int destBorder = Math.Max(1, (int)MathF.Round(sourceBorder * Math.Max(0.25f, borderScale)));
         Span<NineSlicePatch> patches = stackalloc NineSlicePatch[9];
         HudAtlasMap.ComputeNineSlice(src, sourceBorder, destRect.X, destRect.Y, destRect.Width, destRect.Height, destBorder, patches);

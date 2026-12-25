@@ -190,10 +190,14 @@ public class HudLayoutBuilderTests
     }
 
     [Fact]
-    public void HudAtlasMap_Has43InBoundsSprites_With2PxGutters_AndMonotonicRadials()
+    public void HudAtlasMap_HasAllInBoundsSprites_With2PxGutters_AndMonotonicRadials()
     {
         AtlasRect[] all = HudAtlasMap.AllSprites;
-        Assert.Equal(43, all.Length);
+        Assert.Equal(HudAtlasMap.ExpectedSpriteCount, all.Length);
+        Assert.True(all.Length > 43);
+        Assert.Equal(6, HudAtlasMap.Tabs.Length);
+        Assert.Equal(8, HudAtlasMap.Actions.Length);
+        Assert.Equal(8, HudAtlasMap.HoldRing.Length);
 
         for (int i = 0; i < all.Length; i++)
         {
@@ -230,8 +234,8 @@ public class HudLayoutBuilderTests
         NineSlicePatch[] small = new NineSlicePatch[9];
         NineSlicePatch[] large = new NineSlicePatch[9];
 
-        HudAtlasMap.ComputeNineSlice(HudAtlasMap.HotbarSlot, 4, 10, 20, 120, 80, 6, small);
-        HudAtlasMap.ComputeNineSlice(HudAtlasMap.HotbarSlot, 4, 10, 20, 240, 160, 6, large);
+        HudAtlasMap.ComputeNineSlice(HudAtlasMap.Panel, 6, 10, 20, 120, 80, 6, small);
+        HudAtlasMap.ComputeNineSlice(HudAtlasMap.Panel, 6, 10, 20, 240, 160, 6, large);
 
         int[] cornerIndices = { 0, 2, 6, 8 };
         foreach (int idx in cornerIndices)

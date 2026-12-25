@@ -20,6 +20,7 @@ Fill/border rendering contract (02-UI-SPEC.md, Option A):
 
 from pathlib import Path
 import math
+import re
 import struct
 import zlib
 
@@ -28,6 +29,8 @@ ATLAS_SIZE = 256
 # Palette (all RGB full; runtime applies ControlsOpacity tinting)
 TRANSPARENT = (0, 0, 0, 0)
 FILL_DARK = (0x12, 0x16, 0x1E, 255)    # #12161E
+PANEL_BLUE = (0x1D, 0x25, 0x44, 255)   # #1D2544
+PANEL_MID = (0x32, 0x42, 0x7A, 255)    # #32427A
 BEVEL_DARK = (0x0A, 0x0D, 0x12, 255)   # #0A0D12
 BORDER_LIGHT = (0xD7, 0xE1, 0xF0, 255) # #D7E1F0
 GLYPH_LIGHT = (0xF2, 0xF6, 0xFC, 255)  # #F2F6FC
@@ -35,7 +38,7 @@ GOLD_RING = (0xF5, 0xC5, 0x42, 255)    # #F5C542
 GOLD_BRIGHT = (0xFF, 0xE0, 0x7D, 255)  # #FFE07D
 WHITE = (255, 255, 255, 255)           # #FFFFFF
 
-# Single source of truth mirrored by Domain/Hud/HudAtlasMap.cs (43 sprites: 38 + 5 masks).
+# Single source of truth mirrored by Domain/Hud/HudAtlasMap.cs.
 SPRITES = (
     # Row y=0 (6)
     ("JoystickBase", 0, 0, 64, 64),
@@ -44,7 +47,7 @@ SPRITES = (
     ("CircleBtnBase", 134, 0, 48, 48),
     ("CircleBtnGoldRing", 184, 0, 48, 48),
     ("WhitePixel", 248, 0, 4, 4),
-    # Row y=66 (7)
+    # Row y=66 (8)
     ("HotbarSlot", 0, 66, 40, 40),
     ("HotbarSlotGold", 42, 66, 40, 40),
     ("SmallBtnBase", 84, 66, 32, 32),
@@ -52,7 +55,8 @@ SPRITES = (
     ("CooldownTrack", 152, 66, 32, 8),
     ("CooldownFill", 152, 76, 32, 8),
     ("StickCenterCross", 186, 66, 16, 16),
-    # Row y=108 (8)
+    ("Panel", 204, 66, 24, 24),
+    # Row y=108 (14)
     ("CooldownRadial_0", 0, 108, 16, 16),
     ("CooldownRadial_1", 18, 108, 16, 16),
     ("CooldownRadial_2", 36, 108, 16, 16),
@@ -61,6 +65,12 @@ SPRITES = (
     ("CooldownRadial_5", 90, 108, 16, 16),
     ("CooldownRadial_6", 108, 108, 16, 16),
     ("CooldownRadial_7", 126, 108, 16, 16),
+    ("Backpack", 144, 108, 16, 16),
+    ("Pause", 162, 108, 16, 16),
+    ("Chat", 180, 108, 16, 16),
+    ("UseItem", 198, 108, 16, 16),
+    ("Star", 216, 108, 16, 16),
+    ("Cursor", 234, 108, 16, 16),
     # Row y=128 (14)
     ("GlyphJump", 0, 128, 16, 16),
     ("GlyphGrapple", 18, 128, 16, 16),
@@ -76,16 +86,32 @@ SPRITES = (
     ("GlyphMapClose", 198, 128, 16, 16),
     ("GrappleReticle", 216, 128, 16, 16),
     ("GrapplePreviewDot", 234, 128, 6, 6),
-    # Row y=148 (3)
+    # Row y=148 (9)
     ("LockOnReticle", 0, 148, 32, 32),
     ("BadgePill", 34, 148, 48, 20),
     ("BadgePillGold", 84, 148, 48, 20),
+    ("TabBackpack", 134, 148, 16, 16),
+    ("TabCrafting", 152, 148, 16, 16),
+    ("TabEquipment", 170, 148, 16, 16),
+    ("TabHousing", 188, 148, 16, 16),
+    ("TabBestiary", 206, 148, 16, 16),
+    ("TabDuplication", 224, 148, 16, 16),
+    # Row y=166 (6)
+    ("ActionSplit", 134, 166, 16, 16),
+    ("ActionTrash", 152, 166, 16, 16),
+    ("ActionSort", 170, 166, 16, 16),
+    ("ActionQuickStack", 188, 166, 16, 16),
+    ("ActionDepositAll", 206, 166, 16, 16),
+    ("ActionLootAll", 224, 166, 16, 16),
     # Row y=184: pure white (#FFFFFF, alpha 255) 1px outer border masks (5)
     ("JoystickBorder", 0, 184, 64, 64),
     ("CircleBtnBorder", 66, 184, 48, 48),
     ("HotbarSlotBorder", 116, 184, 40, 40),
     ("SmallBtnBorder", 158, 184, 32, 32),
     ("BadgePillBorder", 192, 184, 48, 20),
+    # Row y=206 (2)
+    ("ActionRestock", 192, 206, 16, 16),
+    ("ActionEdit", 228, 206, 16, 16),
 )
 
 BORDER_MASK_NAMES = (
@@ -569,12 +595,415 @@ def _build_atlas_pixels() -> bytearray:
             _set_px(buf, lx + lw - 1 - i, ly + lh - 1 - thick, color)
             _set_px(buf, lx + lw - 1 - thick, ly + lh - 1 - i, color)
 
+    # 24x24 9-slice Panel with stepped corners, light top/left bevel, and #0A0D12 contour
+    px0, py0, pw, ph = RECT_BY_NAME["Panel"]
+    p_border, p_bevel, p_fill = _classify_shape(pw, ph, "rounded_rect")
+    for lx, ly in p_border:
+        _set_px(buf, px0 + lx, py0 + ly, BEVEL_DARK)
+    for lx, ly in p_bevel:
+        is_top_left = (ly <= 2 or lx <= 2) and not (ly >= ph - 2 or lx >= pw - 2)
+        _set_px(buf, px0 + lx, py0 + ly, BORDER_LIGHT if is_top_left else PANEL_MID)
+    for lx, ly in p_fill:
+        _set_px(buf, px0 + lx, py0 + ly, PANEL_BLUE)
+
+    # Additional HUD/Menu/Inventory/Editor 16x16 glyphs
+    icon_pal = {"#": GLYPH_LIGHT, "*": BORDER_LIGHT, "s": BEVEL_DARK, "g": GOLD_RING, ".": TRANSPARENT}
+
+    _draw_bitmap(buf, "Backpack", (
+        "................",
+        ".....######.....",
+        "....#......#....",
+        "...##########...",
+        "..#**********#..",
+        "..#*########*#..",
+        "..#*#..gg..#*#..",
+        "..#*########*#..",
+        "..#*#......#*#..",
+        "..#*#..##..#*#..",
+        "..#*#......#*#..",
+        "..#**********#..",
+        "...##########...",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "Pause", (
+        "................",
+        "................",
+        "...###....###...",
+        "...###....###...",
+        "...###....###...",
+        "...###....###...",
+        "...###....###...",
+        "...###....###...",
+        "...###....###...",
+        "...###....###...",
+        "...###....###...",
+        "...###....###...",
+        "...###....###...",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "Chat", (
+        "................",
+        "................",
+        "..############..",
+        ".#************#.",
+        ".#*##########*#.",
+        ".#*#........#*#.",
+        ".#*#.######.#*#.",
+        ".#*#........#*#.",
+        ".#*#.####...#*#.",
+        ".#*#........#*#.",
+        ".#************#.",
+        "..####..######..",
+        ".....#.#........",
+        ".....##.........",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "UseItem", (
+        "................",
+        "...........###..",
+        "..........#***#.",
+        ".........#*###*.",
+        "........#*###*..",
+        ".......#*###*...",
+        "......#*###*....",
+        "...#.#*###*.....",
+        "....#*###*......",
+        "...###*#*.......",
+        "..#g#.#*........",
+        ".#g#............",
+        ".##.............",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "Star", (
+        "................",
+        ".......##.......",
+        ".......##.......",
+        "......#gg#......",
+        "......#gg#......",
+        "..####gggg####..",
+        ".#gggggggggggg#.",
+        "..#gggggggggg#..",
+        "...#gggggggg#...",
+        "....#gggggg#....",
+        "...#ggg##ggg#...",
+        "..#gg#....#gg#..",
+        "..#g#......#g#..",
+        "..##........##..",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "Cursor", (
+        "................",
+        "..#.............",
+        "..##............",
+        "..#*#...........",
+        "..#**#..........",
+        "..#***#.........",
+        "..#****#........",
+        "..#*****#.......",
+        "..#******#......",
+        "..#***####......",
+        "..#**#..........",
+        "..#*#.#.........",
+        "..##..#.........",
+        "......##........",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "TabBackpack", (
+        "................",
+        ".....######.....",
+        "....#......#....",
+        "...##########...",
+        "..#**********#..",
+        "..#*########*#..",
+        "..#*#..gg..#*#..",
+        "..#*########*#..",
+        "..#*#......#*#..",
+        "..#*#..##..#*#..",
+        "..#**********#..",
+        "...##########...",
+        "................",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "TabCrafting", (
+        "................",
+        "....#####.......",
+        "...#*****#......",
+        "...#######......",
+        "......#.........",
+        "......#....##...",
+        "......#...#*#...",
+        "......#..#*#....",
+        "......#.#*#.....",
+        "......##*#......",
+        ".....#*##.......",
+        "....#*#.#.......",
+        "...#*#..#.......",
+        "...##...........",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "TabEquipment", (
+        "................",
+        "..####....####..",
+        ".#****####****#.",
+        ".#************#.",
+        "..##********##..",
+        "...#********#...",
+        "...#***##***#...",
+        "...#********#...",
+        "...#********#...",
+        "...#********#...",
+        "...#********#...",
+        "....########....",
+        "................",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "TabHousing", (
+        "................",
+        ".......##.......",
+        "......#**#......",
+        ".....#****#.....",
+        "....#******#....",
+        "...#********#...",
+        "..#**********#..",
+        ".#************#.",
+        "...#********#...",
+        "...#*##**##*#...",
+        "...#*##**##*#...",
+        "...#*##*****#...",
+        "...#********#...",
+        "...##########...",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "TabBestiary", (
+        "................",
+        "..###########...",
+        ".#***********#..",
+        ".#*#########*#..",
+        ".#*#.......#*#..",
+        ".#*#.#####.#*#..",
+        ".#*#.......#*#..",
+        ".#*#.#####.#*#..",
+        ".#*#.......#*#..",
+        ".#*#.###...#*#..",
+        ".#*#.......#*#..",
+        ".#***********#..",
+        "..###########...",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "TabDuplication", (
+        "................",
+        "......######....",
+        ".....#******#...",
+        ".....#*####*#...",
+        "..######*##*#...",
+        ".#******#*#*#...",
+        ".#*####*#*#*#...",
+        ".#*#..#*#*#*#...",
+        ".#*#..#*#*#*#...",
+        ".#*#..#*####*...",
+        ".#*####*#.......",
+        ".#******#.......",
+        "..######........",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "ActionSplit", (
+        "................",
+        "......####......",
+        ".....#****#.....",
+        ".....#****#.....",
+        "......####......",
+        "..###......###..",
+        ".#***#....#***#.",
+        "..###......###..",
+        "......####......",
+        ".....#****#.....",
+        ".....#****#.....",
+        "......####......",
+        "................",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "ActionTrash", (
+        "................",
+        ".....######.....",
+        "..############..",
+        ".#************#.",
+        "...##########...",
+        "...#*#.**.*#*#..",
+        "...#*#.**.*#*#..",
+        "...#*#.**.*#*#..",
+        "...#*#.**.*#*#..",
+        "...#*#.**.*#*#..",
+        "...#*#.**.*#*#..",
+        "...##########...",
+        "................",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "ActionSort", (
+        "................",
+        "..###......##...",
+        "..###.....#*#...",
+        ".........#***#..",
+        "..#####....#....",
+        "..#####....#....",
+        "...........#....",
+        "..#######..#....",
+        "..#######..#....",
+        "..........#***#.",
+        "..#########*#*..",
+        "..#########.#...",
+        "................",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "ActionQuickStack", (
+        "................",
+        ".....#..........",
+        "....#*#.........",
+        "...#***#........",
+        ".....#..######..",
+        ".....#.#******#.",
+        ".....#.#*####*#.",
+        "..####.#*####*#.",
+        ".......#*####*#.",
+        ".......#******#.",
+        "........######..",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "ActionDepositAll", (
+        "................",
+        ".......##.......",
+        "......#**#......",
+        ".....#****#.....",
+        "....#******#....",
+        ".......##.......",
+        ".......##.......",
+        "..############..",
+        ".#************#.",
+        ".#*##########*#.",
+        ".#*##########*#.",
+        "..############..",
+        "................",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "ActionLootAll", (
+        "................",
+        "..############..",
+        ".#************#.",
+        ".#*##########*#.",
+        "..############..",
+        ".......##.......",
+        ".......##.......",
+        "....#******#....",
+        ".....#****#.....",
+        "......#**#......",
+        ".......##.......",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "ActionRestock", (
+        "................",
+        ".....######.....",
+        "...##******##...",
+        "..#*#......#*#..",
+        ".#*#........##..",
+        ".#*#............",
+        ".#*#.........#..",
+        "..##........#*#.",
+        "...#*#.....#*#..",
+        "....##****##*...",
+        ".....######.....",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
+    _draw_bitmap(buf, "ActionEdit", (
+        "................",
+        "..........###...",
+        ".........#*#.#..",
+        "........#*#**#..",
+        "........#*###...",
+        ".......#*#......",
+        "......#*#.......",
+        ".....#*#........",
+        "....#*#.........",
+        "...#*#..........",
+        "..#*#...........",
+        ".#*#............",
+        ".##.............",
+        "................",
+        "................",
+        "................",
+    ), icon_pal)
+
     return buf
 
 
 def _assert_atlas_invariants(buf: bytearray) -> None:
-    assert len(SPRITES) == 43, f"Expected 43 sprites, got {len(SPRITES)}"
+    expected_count = len(SPRITES)
+    assert expected_count > 43, f"Expected expanded atlas (>43), got {expected_count}"
     assert len(buf) == ATLAS_SIZE * ATLAS_SIZE * 4
+
+    # Monotonic progression of CooldownRadial_0..7
+    radials = [RECT_BY_NAME[f"CooldownRadial_{i}"] for i in range(8)]
+    for i in range(7):
+        _, y1, w1, _ = radials[i]
+        x1 = radials[i][0]
+        x2, y2, _, _ = radials[i + 1]
+        assert y1 == y2 and x2 >= x1 + w1 + 2, f"CooldownRadial_{i}..{i+1} not monotonic"
 
     # 1. Bounds + pairwise >=2px transparent gutter spacing between rects.
     for i, (n1, x1, y1, w1, h1) in enumerate(SPRITES):
@@ -653,6 +1082,117 @@ def write_png_rgba(path: Path, width: int, height: int, pixels: bytes | bytearra
         + _png_chunk(b"IEND", b"")
     )
     path.write_bytes(png)
+
+
+def read_png_rgba(path: Path) -> tuple[int, int, bytearray]:
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", f"Invalid PNG signature: {path}"
+    pos = 8
+    width = height = 0
+    idat_parts: list[bytes] = []
+    while pos + 8 <= len(data):
+        length = struct.unpack(">I", data[pos : pos + 4])[0]
+        ctype = data[pos + 4 : pos + 8]
+        chunk_data = data[pos + 8 : pos + 8 + length]
+        crc_actual = struct.unpack(">I", data[pos + 8 + length : pos + 12 + length])[0]
+        crc_expected = zlib.crc32(ctype + chunk_data) & 0xFFFFFFFF
+        assert crc_actual == crc_expected, f"PNG CRC mismatch in {ctype!r}"
+        pos += 12 + length
+        if ctype == b"IHDR":
+            width, height, bit_depth, color_type, comp, filt, interlace = struct.unpack(">IIBBBBB", chunk_data)
+            assert (bit_depth, color_type, comp, filt, interlace) == (8, 6, 0, 0, 0), (
+                f"Expected 8-bit RGBA PNG, got depth={bit_depth} color={color_type}"
+            )
+        elif ctype == b"IDAT":
+            idat_parts.append(chunk_data)
+        elif ctype == b"IEND":
+            break
+
+    raw = zlib.decompress(b"".join(idat_parts))
+    stride = width * 4
+    assert len(raw) == (stride + 1) * height, "Unexpected decompressed PNG size"
+    pixels = bytearray(stride * height)
+    bpp = 4
+    for row in range(height):
+        src_row = row * (stride + 1)
+        filt_type = raw[src_row]
+        dst_row = row * stride
+        prev_row = (row - 1) * stride
+        for i in range(stride):
+            x = raw[src_row + 1 + i]
+            a = pixels[dst_row + i - bpp] if i >= bpp else 0
+            b = pixels[prev_row + i] if row > 0 else 0
+            c = pixels[prev_row + i - bpp] if (row > 0 and i >= bpp) else 0
+            if filt_type == 0:
+                val = x
+            elif filt_type == 1:
+                val = (x + a) & 0xFF
+            elif filt_type == 2:
+                val = (x + b) & 0xFF
+            elif filt_type == 3:
+                val = (x + ((a + b) >> 1)) & 0xFF
+            elif filt_type == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                val = (x + pr) & 0xFF
+            else:
+                raise AssertionError(f"Unsupported PNG filter {filt_type}")
+            pixels[dst_row + i] = val
+    return width, height, pixels
+
+
+def check_atlas(
+    atlas_path: Path | None = None,
+    map_path: Path | None = None,
+    expected_rects: dict[str, tuple[int, int, int, int]] | None = None,
+) -> None:
+    repo_root = Path(__file__).resolve().parent.parent
+    png_path = atlas_path or (repo_root / "Assets" / "Textures" / "MobileHudAtlas.png")
+    cs_path = map_path or (repo_root / "Domain" / "Hud" / "HudAtlasMap.cs")
+    rects = expected_rects if expected_rects is not None else RECT_BY_NAME
+
+    assert png_path.is_file(), f"Missing atlas PNG: {png_path}"
+    assert cs_path.is_file(), f"Missing HudAtlasMap.cs: {cs_path}"
+
+    width, height, actual_pixels = read_png_rgba(png_path)
+    assert (width, height) == (ATLAS_SIZE, ATLAS_SIZE), (
+        f"Atlas dimensions {width}x{height} != expected {ATLAS_SIZE}x{ATLAS_SIZE}"
+    )
+
+    expected_pixels = _build_atlas_pixels()
+    _assert_atlas_invariants(expected_pixels)
+    if actual_pixels != expected_pixels:
+        for idx in range(0, len(expected_pixels), 4):
+            if actual_pixels[idx : idx + 4] != expected_pixels[idx : idx + 4]:
+                px = (idx // 4) % ATLAS_SIZE
+                py = (idx // 4) // ATLAS_SIZE
+                raise AssertionError(f"Published PNG pixel mismatch at ({px}, {py})")
+        raise AssertionError("Published PNG differs from generated atlas")
+
+    cs_text = cs_path.read_text(encoding="utf-8")
+    size_match = re.search(r"public\s+const\s+int\s+AtlasSize\s*=\s*(\d+)\s*;", cs_text)
+    assert size_match and int(size_match.group(1)) == ATLAS_SIZE, "HudAtlasMap.AtlasSize mismatch"
+
+    cs_rects: dict[str, tuple[int, int, int, int]] = {}
+    for m in re.finditer(
+        r"public\s+static\s+readonly\s+AtlasRect\s+(\w+)\s*=\s*new\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)\s*;",
+        cs_text,
+    ):
+        cs_rects[m.group(1)] = tuple(int(m.group(i)) for i in range(2, 6))  # type: ignore[assignment]
+
+    assert len(rects) == len(SPRITES), f"Rect count {len(rects)} != {len(SPRITES)}"
+    for name, rect in rects.items():
+        assert name in cs_rects, f"Missing {name} in HudAtlasMap.cs"
+        assert cs_rects[name] == rect, f"HudAtlasMap.{name} {cs_rects[name]} != {rect}"
+
+    all_match = re.search(r"AllSprites\s*=\s*\{([^}]*)\}", cs_text, re.DOTALL)
+    assert all_match, "Missing AllSprites array in HudAtlasMap.cs"
+    listed = [tok.strip() for tok in all_match.group(1).split(",") if tok.strip()]
+    expected_names = [name for name, *_ in SPRITES]
+    assert listed == expected_names, (
+        f"HudAtlasMap.AllSprites mismatch: {len(listed)} entries vs {len(expected_names)}"
+    )
 
 
 def main() -> None:
