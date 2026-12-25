@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using tModMobile.Domain.Editor;
 using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
 using Xunit;
@@ -341,5 +343,160 @@ public class HudLayoutBuilderTests
             var center = new PointF(r.X + r.Width * 0.5f, r.Y + r.Height * 0.5f);
             Assert.Equal(HudControlId.HotbarSlot0 + i, HudLayoutBuilder.HitTestGameplay(layout, center));
         }
+    }
+
+    [Fact]
+    public void SlotIndex_Produces50UniqueIndices_AndFirst10CoincideWithTwoColumnsHotbar()
+    {
+        var seen = new HashSet<int>();
+        var vp = new ViewportSnapshot(2400f, 1080f, 1f, 1f, 0f, 0f, 1f);
+        RectF safe = CoordinateMapper.ComputeSafeArea(2400f, 1080f, 4f, 3f);
+        float s = CoordinateMapper.ComputeResponsiveScale(1080f);
+        float h = s * 1.30f;
+
+        GridMetrics grid = HudLayoutBuilder.ComputeGridMetrics(vp, safe, h);
+        HudLayout hud = HudLayoutBuilder.Build(vp, safe, h, MovementStickMode.Dynamic, HotbarOrientation.TwoColumns, true, 0, false, default);
+
+        for (int col = 0; col < 10; col++)
+        {
+            for (int row = 0; row < 5; row++)
+            {
+                int idx = HudLayoutBuilder.SlotIndex(col, row);
+                Assert.InRange(idx, 0, 49);
+                Assert.True(seen.Add(idx), $"Duplicate slot index {idx}");
+
+                if (col < 2)
+                {
+                    float gx = grid.OriginX + col * grid.Pitch;
+                    float gy = grid.OriginY + (4 - row) * grid.Pitch;
+                    RectF slotRect = hud.HotbarSlots[idx].VisualRect;
+                    Assert.Equal(gx, slotRect.X, 2);
+                    Assert.Equal(gy, slotRect.Y, 2);
+                    Assert.Equal(grid.CellSize, slotRect.Width, 2);
+                    Assert.Equal(grid.CellSize, slotRect.Height, 2);
+                }
+            }
+        }
+
+        Assert.Equal(50, seen.Count);
+    }
+
+    [Fact]
+    public void ResolutionMarginScaleOrientationMatrix_RespectsTactileMinimumAndSafeArea()
+    {
+        float[] margins = { 0f, 4f, 15f };
+        float[] vMargins = { 0f, 3f, 15f };
+        float[] factors = { 0.75f, 1.30f, 1.75f };
+        HotbarOrientation[] orientations = { HotbarOrientation.Horizontal, HotbarOrientation.Vertical, HotbarOrientation.TwoColumns };
+
+        RectF default1080 = CoordinateMapper.ComputeSafeArea(2400f, 1080f, 4f, 3f);
+        Assert.Equal(96f, default1080.X, 2);
+        Assert.Equal(32.4f, default1080.Y, 2);
+        Assert.Equal(2208f, default1080.Width, 2);
+        Assert.Equal(1015.2f, default1080.Height, 2);
+
+        foreach (object[] res in Resolutions)
+        {
+            float width = (float)res[0];
+            float height = (float)res[1];
+            float s = CoordinateMapper.ComputeResponsiveScale(height);
+            float minTactile = MathF.Ceiling(44f * s);
+
+            for (int m = 0; m < margins.Length; m++)
+            {
+                RectF safe = CoordinateMapper.ComputeSafeArea(width, height, margins[m], vMargins[m]);
+                foreach (float factor in factors)
+                {
+                    float h = s * factor;
+                    foreach (HotbarOrientation orientation in orientations)
+                    {
+                        var vp = new ViewportSnapshot(width, height, 1f, 1f, 0f, 0f, 1f);
+                        HudLayout layout = HudLayoutBuilder.Build(vp, safe, h, MovementStickMode.Fixed, orientation, true, 0, true, default);
+
+                        AssertCircleInsideSafe(layout.MoveStick, safe);
+                        AssertCircleInsideSafe(layout.AimStick, safe);
+                        AssertCircleInsideSafe(layout.Jump, safe);
+                        AssertCircleInsideSafe(layout.Grapple, safe);
+                        AssertCircleInsideSafe(layout.Interact, safe);
+                        AssertCircleInsideSafe(layout.SmartCursor, safe);
+                        AssertCircleInsideSafe(layout.LockOn, safe);
+                        AssertInsideSafe(layout.AimModeToggle.HitRect, safe);
+                        AssertInsideSafe(layout.AutoSwingToggle.HitRect, safe);
+                        AssertInsideSafe(layout.HotbarCollapseToggle.HitRect, safe);
+                        AssertInsideSafe(layout.QuickHeal.HitRect, safe);
+                        AssertInsideSafe(layout.QuickMana.HitRect, safe);
+                        AssertInsideSafe(layout.QuickBuff.HitRect, safe);
+                        AssertInsideSafe(layout.Mount.HitRect, safe);
+                        AssertInsideSafe(layout.ZoomIn.HitRect, safe);
+                        AssertInsideSafe(layout.ZoomOut.HitRect, safe);
+                        foreach (RectControl slot in layout.HotbarSlots)
+                        {
+                            AssertInsideSafe(slot.HitRect, safe);
+                            Assert.True(slot.HitRect.Width >= minTactile - 0.01f);
+                            Assert.True(slot.HitRect.Height >= minTactile - 0.01f);
+                        }
+
+                        Assert.True(layout.Jump.HitRadius * 2f >= minTactile - 0.01f);
+                        Assert.True(layout.SmartCursor.HitRadius * 2f >= minTactile - 0.01f);
+                        Assert.True(layout.LockOn.HitRadius * 2f >= minTactile - 0.01f);
+                        Assert.True(layout.HotbarCollapseToggle.HitRect.Width >= minTactile - 0.01f);
+                        Assert.True(layout.HotbarCollapseToggle.HitRect.Height >= minTactile - 0.01f);
+
+                        if (orientation == HotbarOrientation.TwoColumns)
+                        {
+                            var profile = new LayoutProfile { ShowCycleProfileButton = false };
+                            AppliedHudLayout applied = ProfileLayoutApplier.Apply(layout, profile, safe, h);
+                            Assert.Empty(ProfileLayoutApplier.FindConflicts(applied));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void ProfileLayoutApplier_SanitizesNonFinite_ClampsSafeArea_AndDetectsConflicts()
+    {
+        HudLayout baseLayout = BuildAt(2400f, 1080f, orientation: HotbarOrientation.TwoColumns);
+        RectF safe = baseLayout.SafeArea;
+
+        var profile = new LayoutProfile { ShowCycleProfileButton = false };
+        ControlLayoutOverride jumpOv = profile.GetOrCreateOverride(HudControlId.Jump);
+        jumpOv.OffsetX = float.NaN;
+        jumpOv.OffsetY = -10000f;
+        jumpOv.Scale = float.PositiveInfinity;
+        jumpOv.Opacity = float.NegativeInfinity;
+
+        AppliedHudLayout applied = ProfileLayoutApplier.Apply(baseLayout, profile, safe, 1f);
+        AssertCircleInsideSafe(applied.Layout.Jump, safe);
+        Assert.InRange(applied.OpacityMultipliers[HudControlId.Jump], 0.1f, 1.0f);
+
+        // Move Jump directly onto AimStick to verify conflict detection.
+        jumpOv.OffsetX = applied.Layout.AimStick.Center.X - baseLayout.Jump.Center.X;
+        jumpOv.OffsetY = applied.Layout.AimStick.Center.Y - baseLayout.Jump.Center.Y;
+        jumpOv.Scale = 1f;
+        AppliedHudLayout colliding = ProfileLayoutApplier.Apply(baseLayout, profile, safe, 1f);
+        IReadOnlyList<(HudControlId A, HudControlId B)> conflicts = ProfileLayoutApplier.FindConflicts(colliding);
+        Assert.Contains(conflicts, c =>
+            (c.A == HudControlId.AimStick && c.B == HudControlId.Jump) ||
+            (c.A == HudControlId.Jump && c.B == HudControlId.AimStick));
+    }
+
+    [Fact]
+    public void LayoutProfile_BaseOrientation_IsOptionalAndTakesPriorityOverLegacyFallback()
+    {
+        // Legacy profile without BaseOrientation preserves null on deserialize.
+        LayoutProfileCollection legacy = LayoutProfileStore.DeserializeOrDefault("{\"activeIndex\":0,\"profiles\":[{\"name\":\"Custom\"}]}");
+        Assert.Null(legacy.ActiveProfile.BaseOrientation);
+
+        // Profile with BaseOrientation = TwoColumns resolves before legacy Horizontal fallback.
+        Assert.Equal(
+            HotbarOrientation.TwoColumns,
+            HudLayoutBuilder.ResolveOrientation(
+                hasConfigFile: true,
+                hasExplicitConfigOrientation: false,
+                configOrientation: HotbarOrientation.Horizontal,
+                profileBaseOrientation: HotbarOrientation.TwoColumns,
+                hasLegacyLayoutsFile: true));
     }
 }

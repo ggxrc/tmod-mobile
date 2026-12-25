@@ -28,34 +28,66 @@ public static class ProfileLayoutApplier
         float s = float.IsFinite(scale) && scale > 0f ? scale : 1f;
         var opacities = new Dictionary<HudControlId, float>();
 
+        static float FiniteOr(float value, float fallback) => float.IsFinite(value) ? value : fallback;
+
+        CircleControl ClampCircle(CircleControl c)
+        {
+            if (safeArea.Width <= 0f || safeArea.Height <= 0f)
+                return c;
+
+            float r = MathF.Min(c.HitRadius, MathF.Min(safeArea.Width, safeArea.Height) * 0.5f);
+            float cx = Math.Clamp(c.Center.X, safeArea.X + r, safeArea.X + safeArea.Width - r);
+            float cy = Math.Clamp(c.Center.Y, safeArea.Y + r, safeArea.Y + safeArea.Height - r);
+            return new CircleControl(c.Id, new PointF(cx, cy), MathF.Min(c.VisualRadius, r), r);
+        }
+
+        RectControl ClampRect(RectControl r)
+        {
+            if (!r.IsVisible || safeArea.Width <= 0f || safeArea.Height <= 0f)
+                return r;
+
+            RectF ClampBox(RectF box)
+            {
+                float w = MathF.Min(box.Width, safeArea.Width);
+                float h = MathF.Min(box.Height, safeArea.Height);
+                float x = Math.Clamp(box.X, safeArea.X, safeArea.X + safeArea.Width - w);
+                float y = Math.Clamp(box.Y, safeArea.Y, safeArea.Y + safeArea.Height - h);
+                return new RectF(x, y, w, h);
+            }
+
+            return new RectControl(r.Id, ClampBox(r.VisualRect), ClampBox(r.HitRect), r.IsVisible);
+        }
+
         CircleControl ApplyCircle(CircleControl ctrl)
         {
             ControlLayoutOverride? ov = profile.GetOverride(ctrl.Id);
             if (ov == null)
-                return ctrl;
+                return ClampCircle(ctrl);
 
-            opacities[ctrl.Id] = Math.Clamp(ov.Opacity, 0.1f, 1.0f);
-            float ovScale = ov.Enabled ? Math.Clamp(ov.Scale, 0.5f, 2.5f) : 0f;
-            var center = new PointF(ctrl.Center.X + ov.OffsetX, ctrl.Center.Y + ov.OffsetY);
-            return new CircleControl(ctrl.Id, center, ctrl.VisualRadius * ovScale, ctrl.HitRadius * ovScale);
+            opacities[ctrl.Id] = Math.Clamp(FiniteOr(ov.Opacity, 1f), 0.1f, 1.0f);
+            float ovScale = ov.Enabled ? Math.Clamp(FiniteOr(ov.Scale, 1f), 0.5f, 2.5f) : 0f;
+            var center = new PointF(ctrl.Center.X + FiniteOr(ov.OffsetX, 0f), ctrl.Center.Y + FiniteOr(ov.OffsetY, 0f));
+            return ClampCircle(new CircleControl(ctrl.Id, center, ctrl.VisualRadius * ovScale, ctrl.HitRadius * ovScale));
         }
 
         RectControl ApplyRect(RectControl ctrl)
         {
             ControlLayoutOverride? ov = profile.GetOverride(ctrl.Id);
             if (ov == null)
-                return ctrl;
+                return ClampRect(ctrl);
 
-            opacities[ctrl.Id] = Math.Clamp(ov.Opacity, 0.1f, 1.0f);
+            opacities[ctrl.Id] = Math.Clamp(FiniteOr(ov.Opacity, 1f), 0.1f, 1.0f);
             if (!ov.Enabled)
                 return ctrl with { IsVisible = false };
 
-            float ovScale = Math.Clamp(ov.Scale, 0.5f, 2.5f);
-            return new RectControl(
+            float ovScale = Math.Clamp(FiniteOr(ov.Scale, 1f), 0.5f, 2.5f);
+            float ox = FiniteOr(ov.OffsetX, 0f);
+            float oy = FiniteOr(ov.OffsetY, 0f);
+            return ClampRect(new RectControl(
                 ctrl.Id,
-                ScaleCentered(ctrl.VisualRect, ov.OffsetX, ov.OffsetY, ovScale),
-                ScaleCentered(ctrl.HitRect, ov.OffsetX, ov.OffsetY, ovScale),
-                ctrl.IsVisible);
+                ScaleCentered(ctrl.VisualRect, ox, oy, ovScale),
+                ScaleCentered(ctrl.HitRect, ox, oy, ovScale),
+                ctrl.IsVisible));
         }
 
         HudLayout applied = baseLayout with
@@ -88,15 +120,102 @@ public static class ProfileLayoutApplier
         for (int i = 0; i < profile.CustomButtons.Count; i++)
         {
             CustomKeybindButtonSpec spec = profile.CustomButtons[i];
-            float size = 46f * s * Math.Clamp(spec.Scale, 0.5f, 2.5f);
-            float cx = safeArea.X + Math.Clamp(spec.NormalizedX, 0f, 1f) * safeArea.Width;
-            float cy = safeArea.Y + Math.Clamp(spec.NormalizedY, 0f, 1f) * safeArea.Height;
+            float btnScale = Math.Clamp(FiniteOr(spec.Scale, 1f), 0.5f, 2.5f);
+            float size = 46f * s * btnScale;
+            float nx = Math.Clamp(FiniteOr(spec.NormalizedX, 0.5f), 0f, 1f);
+            float ny = Math.Clamp(FiniteOr(spec.NormalizedY, 0.5f), 0f, 1f);
+            float cx = Math.Clamp(safeArea.X + nx * safeArea.Width, safeArea.X + size * 0.5f, safeArea.X + safeArea.Width - size * 0.5f);
+            float cy = Math.Clamp(safeArea.Y + ny * safeArea.Height, safeArea.Y + size * 0.5f, safeArea.Y + safeArea.Height - size * 0.5f);
             var rect = new RectF(cx - size * 0.5f, cy - size * 0.5f, size, size);
             customButtons[i] = new CustomButtonLayout(spec, rect, rect);
         }
 
         return new AppliedHudLayout(applied, cycleControl, customButtons, opacities);
     }
+
+    public static IReadOnlyList<(HudControlId A, HudControlId B)> FindConflicts(AppliedHudLayout applied)
+    {
+        var conflicts = new List<(HudControlId A, HudControlId B)>();
+        HudLayout l = applied.Layout;
+
+        var rects = new List<(HudControlId Id, bool IsCircle, CircleControl Circle, RectF Rect)>
+        {
+            (l.MoveStick.Id, true, l.MoveStick, default),
+            (l.AimStick.Id, true, l.AimStick, default),
+            (l.Jump.Id, true, l.Jump, default),
+            (l.Grapple.Id, true, l.Grapple, default),
+            (l.Interact.Id, true, l.Interact, default),
+            (l.SmartCursor.Id, true, l.SmartCursor, default),
+            (l.LockOn.Id, true, l.LockOn, default)
+        };
+
+        void AddRect(RectControl rc)
+        {
+            if (rc.IsVisible)
+                rects.Add((rc.Id, false, default, rc.HitRect));
+        }
+
+        AddRect(l.AimModeToggle);
+        AddRect(l.AutoSwingToggle);
+        AddRect(l.QuickHeal);
+        AddRect(l.QuickMana);
+        AddRect(l.QuickBuff);
+        AddRect(l.Mount);
+        AddRect(l.ZoomIn);
+        AddRect(l.ZoomOut);
+        AddRect(l.HotbarCollapseToggle);
+        AddRect(applied.CycleProfile);
+        for (int i = 0; i < l.HotbarSlots.Length; i++)
+            AddRect(l.HotbarSlots[i]);
+
+        for (int i = 0; i < rects.Count; i++)
+        {
+            var a = rects[i];
+            if (a.IsCircle && a.Circle.HitRadius <= 0f)
+                continue;
+
+            for (int j = i + 1; j < rects.Count; j++)
+            {
+                var b = rects[j];
+                if (b.IsCircle && b.Circle.HitRadius <= 0f)
+                    continue;
+
+                bool overlap = (a.IsCircle, b.IsCircle) switch
+                {
+                    (true, true) => CirclesOverlap(a.Circle, b.Circle),
+                    (true, false) => CircleRectOverlap(a.Circle, b.Rect),
+                    (false, true) => CircleRectOverlap(b.Circle, a.Rect),
+                    (false, false) => RectsOverlap(a.Rect, b.Rect)
+                };
+
+                if (overlap)
+                    conflicts.Add((a.Id, b.Id));
+            }
+        }
+
+        return conflicts;
+    }
+
+    private static bool CirclesOverlap(CircleControl a, CircleControl b)
+    {
+        float dx = a.Center.X - b.Center.X;
+        float dy = a.Center.Y - b.Center.Y;
+        float sum = a.HitRadius + b.HitRadius;
+        return dx * dx + dy * dy < sum * sum - 0.01f;
+    }
+
+    private static bool CircleRectOverlap(CircleControl c, RectF r)
+    {
+        float cx = Math.Clamp(c.Center.X, r.X, r.X + r.Width);
+        float cy = Math.Clamp(c.Center.Y, r.Y, r.Y + r.Height);
+        float dx = c.Center.X - cx;
+        float dy = c.Center.Y - cy;
+        return dx * dx + dy * dy < c.HitRadius * c.HitRadius - 0.01f;
+    }
+
+    private static bool RectsOverlap(RectF a, RectF b) =>
+        a.X < b.X + b.Width - 0.01f && a.X + a.Width > b.X + 0.01f &&
+        a.Y < b.Y + b.Height - 0.01f && a.Y + a.Height > b.Y + 0.01f;
 
     public static int HitTestCustomButton(CustomButtonLayout[] buttons, PointF pos)
     {

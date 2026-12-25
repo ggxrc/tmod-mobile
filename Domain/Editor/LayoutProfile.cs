@@ -48,6 +48,8 @@ public sealed class LayoutProfile
     public bool ShowCycleProfileButton { get; set; } = true;
     public float CycleProfileX { get; set; } = 0.50f;
     public float CycleProfileY { get; set; } = 0.08f;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HotbarOrientation? BaseOrientation { get; set; }
     public List<ControlLayoutOverride> Overrides { get; set; } = new();
     public List<CustomKeybindButtonSpec> CustomButtons { get; set; } = new();
 

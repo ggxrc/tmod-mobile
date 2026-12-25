@@ -188,7 +188,8 @@ public sealed class HudRuntimeBridge
             : default;
 
         int selectedSlot = player != null ? player.selectedItem : 0;
-        HotbarOrientation effectiveOrientation = config.ResolveEffectiveOrientation(null);
+        HotbarOrientation effectiveOrientation = config.ResolveEffectiveOrientation(
+            TouchControlsEditorSystem.ActiveProfileForHud.BaseOrientation);
         HudLayout baseLayout = HudLayoutBuilder.Build(
             vp,
             safeArea,
