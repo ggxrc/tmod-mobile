@@ -107,4 +107,69 @@ public class MobileScreensDomainTests
         Assert.Contains(layout.Entries, e => e.Index == 9);
         Assert.Equal(108f, layout.Entries[1].DrawRect.Y - layout.Entries[0].DrawRect.Y, 2);
     }
+
+    [Fact]
+    public void MobileMenuLayout_SelectPanel_E55_TangentCardLosesClippedPartForTouch()
+    {
+        var safe = new RectF(96f, 32.4f, 2208f, 1015.2f);
+        SelectPanelLayout layout = MobileMenuLayout.ComputeSelectPanelLayout(safe, 1080f, 1f, itemCount: 12, scrollOffset: 50f);
+
+        Assert.True(layout.MaxScroll > 0f);
+        SelectPanelItemSlot? clippedCard = null;
+        foreach (SelectPanelItemSlot item in layout.Items)
+        {
+            if (item.DrawRect.Bottom > layout.ListViewport.Bottom)
+            {
+                clippedCard = item;
+                break;
+            }
+        }
+
+        Assert.NotNull(clippedCard);
+        Assert.True(clippedCard!.Value.HitRect.Bottom <= layout.ListViewport.Bottom + 0.01f);
+        Assert.False(clippedCard.Value.HitRect.Contains(clippedCard.Value.DrawRect.X + 10f, layout.ListViewport.Bottom + 2f));
+        Assert.False(clippedCard.Value.HitRect.Contains(layout.BackButtonRect.X + 10f, layout.BackButtonRect.Y + 10f));
+    }
+
+    [Fact]
+    public void MobileMenuLayout_SelectPanel_E56_EmptyAndSingleFittingItemHaveZeroInertia()
+    {
+        var safe = new RectF(96f, 32.4f, 2208f, 1015.2f);
+
+        SelectPanelLayout emptyLayout = MobileMenuLayout.ComputeSelectPanelLayout(safe, 1080f, 1f, itemCount: 0, scrollOffset: 0f);
+        Assert.Empty(emptyLayout.Items);
+        Assert.Equal(0f, emptyLayout.MaxScroll);
+        Assert.True(emptyLayout.CreateButtonRect.Width >= 44f);
+        Assert.True(emptyLayout.BackButtonRect.Width >= 44f);
+
+        SelectPanelLayout singleLayout = MobileMenuLayout.ComputeSelectPanelLayout(safe, 1080f, 1f, itemCount: 1, scrollOffset: 0f);
+        Assert.Single(singleLayout.Items);
+        Assert.Equal(0f, singleLayout.MaxScroll);
+    }
+
+    [Fact]
+    public void MobileMenuLayout_SelectPanel_E57_HomonymousItemsPreserveNativeOrderDuringScroll()
+    {
+        var safe = new RectF(96f, 32.4f, 2208f, 1015.2f);
+        SelectPanelLayout layout = MobileMenuLayout.ComputeSelectPanelLayout(safe, 1080f, 1f, itemCount: 10, scrollOffset: 150f);
+
+        for (int i = 1; i < layout.Items.Count; i++)
+        {
+            Assert.Equal(layout.Items[i - 1].Index + 1, layout.Items[i].Index);
+            Assert.True(layout.Items[i].DrawRect.Y > layout.Items[i - 1].DrawRect.Y);
+        }
+    }
+
+    [Fact]
+    public void MobileMenuLayout_SelectPanel_FooterButtonsMeetMin44sTouchTarget()
+    {
+        var safe = new RectF(48f, 16f, 1184f, 544f);
+        float s = 576f / 1080f;
+        SelectPanelLayout layout = MobileMenuLayout.ComputeSelectPanelLayout(safe, 576f, s, itemCount: 3, scrollOffset: 0f);
+
+        Assert.True(layout.PanelRect.Width <= 952f * s + 0.1f);
+        Assert.True(layout.PanelRect.Height <= 888f * s + 0.1f);
+        Assert.True(layout.BackButtonRect.Height >= 44f * s - 0.1f);
+        Assert.True(layout.CreateButtonRect.Height >= 44f * s - 0.1f);
+    }
 }

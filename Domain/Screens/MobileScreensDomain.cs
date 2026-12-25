@@ -196,6 +196,24 @@ public readonly record struct MenuTitleLayout(
     float MaxScroll,
     float TextScale);
 
+public readonly record struct SelectPanelItemSlot(
+    int Index,
+    RectF DrawRect,
+    RectF HitRect,
+    RectF PlayHitRect,
+    RectF DeleteHitRect);
+
+public readonly record struct SelectPanelLayout(
+    RectF PanelRect,
+    RectF TitlePlaqueRect,
+    RectF ListViewport,
+    RectF BackButtonRect,
+    RectF CreateButtonRect,
+    IReadOnlyList<SelectPanelItemSlot> Items,
+    float MaxScroll,
+    float TextScale,
+    float ButtonTextScale);
+
 public static class MobileMenuLayout
 {
     public const float TitleStep576 = 108f;
@@ -265,5 +283,102 @@ public static class MobileMenuLayout
         }
 
         return new MenuTitleLayout(viewport, entries, maxScroll, textScale);
+    }
+
+    public static SelectPanelLayout ComputeSelectPanelLayout(
+        RectF safeArea,
+        float viewportHeight,
+        float responsiveScale,
+        int itemCount,
+        float scrollOffset)
+    {
+        float s = Math.Max(0.5f, responsiveScale);
+        float textScale = ComputeMenuTextScale(viewportHeight);
+        float buttonScale = textScale * (20f / 28f);
+
+        float plaqueH = MathF.Max(MinTouchSize * s, 48f * s);
+        float topOffset = plaqueH * 0.55f;
+        float panelW = MathF.Min(952f * s, safeArea.Width);
+        float panelH = MathF.Min(888f * s, MathF.Max(MinTouchSize * 4f * s, safeArea.Height - topOffset));
+        float panelX = safeArea.X + (safeArea.Width - panelW) * 0.5f;
+        float panelY = safeArea.Y + topOffset + MathF.Max(0f, (safeArea.Height - topOffset - panelH) * 0.5f);
+        var panelRect = new RectF(panelX, panelY, panelW, panelH);
+
+        float plaqueW = MathF.Min(panelW * 0.6f, 420f * s);
+        var titlePlaqueRect = new RectF(
+            panelX + (panelW - plaqueW) * 0.5f,
+            panelY - plaqueH * 0.48f,
+            plaqueW,
+            plaqueH);
+
+        float pad = 20f * s;
+        float footerBtnH = MathF.Max(MinTouchSize * s, 52f * s);
+        float footerH = footerBtnH + 16f * s;
+        float footerY = panelRect.Bottom - footerBtnH - 12f * s;
+
+        float backW = MathF.Min(panelW * 0.36f, MathF.Max(140f * s, MinTouchSize * s));
+        float createW = MathF.Min(panelW * 0.48f, MathF.Max(220f * s, MinTouchSize * s));
+        var backBtnRect = new RectF(panelX + pad, footerY, backW, footerBtnH);
+        var createBtnRect = new RectF(panelRect.Right - pad - createW, footerY, createW, footerBtnH);
+
+        float listTop = panelY + plaqueH * 0.55f + 12f * s;
+        float listBottom = panelRect.Bottom - footerH - 8f * s;
+        float listHeight = MathF.Max(MinTouchSize * s, listBottom - listTop);
+        var listViewport = new RectF(panelX + pad, listTop, MathF.Max(MinTouchSize * s, panelW - pad * 2f), listHeight);
+
+        if (itemCount <= 0)
+        {
+            return new SelectPanelLayout(
+                panelRect,
+                titlePlaqueRect,
+                listViewport,
+                backBtnRect,
+                createBtnRect,
+                Array.Empty<SelectPanelItemSlot>(),
+                0f,
+                textScale,
+                buttonScale);
+        }
+
+        float cardH = MathF.Max(MinTouchSize * s * 1.8f, 112f * s);
+        float gap = 10f * s;
+        float step = cardH + gap;
+        float contentHeight = itemCount * cardH + Math.Max(0, itemCount - 1) * gap;
+        float maxScroll = MathF.Max(0f, contentHeight - listHeight);
+        float effectiveScroll = Math.Clamp(scrollOffset, 0f, maxScroll);
+
+        float playBtnW = MathF.Min(listViewport.Width * 0.32f, MathF.Max(160f * s, MinTouchSize * s));
+        float deleteBtnW = MathF.Max(MinTouchSize * s, 56f * s);
+        float btnH = MathF.Max(MinTouchSize * s, cardH - 24f * s);
+
+        var items = new List<SelectPanelItemSlot>(itemCount);
+        for (int i = 0; i < itemCount; i++)
+        {
+            float y = listTop + i * step - effectiveScroll;
+            var drawRect = new RectF(listViewport.X, y, listViewport.Width, cardH);
+            RectF hitRect = ClipToViewport(drawRect, listViewport);
+            if (hitRect.Width <= 0f || hitRect.Height <= 0f)
+                continue;
+
+            float btnY = y + (cardH - btnH) * 0.5f;
+            var rawPlay = new RectF(drawRect.Right - 10f * s - playBtnW, btnY, playBtnW, btnH);
+            var rawDelete = new RectF(rawPlay.X - 8f * s - deleteBtnW, btnY, deleteBtnW, btnH);
+
+            RectF playHit = ClipToViewport(rawPlay, listViewport);
+            RectF deleteHit = ClipToViewport(rawDelete, listViewport);
+
+            items.Add(new SelectPanelItemSlot(i, drawRect, hitRect, playHit, deleteHit));
+        }
+
+        return new SelectPanelLayout(
+            panelRect,
+            titlePlaqueRect,
+            listViewport,
+            backBtnRect,
+            createBtnRect,
+            items,
+            maxScroll,
+            textScale,
+            buttonScale);
     }
 }
