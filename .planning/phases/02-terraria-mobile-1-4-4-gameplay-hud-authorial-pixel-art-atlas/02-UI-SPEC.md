@@ -37,11 +37,11 @@ Valores base em **dp** na resolução de referência `1080p` (`CoordinateMapper.
 |-------|-------|-------|
 | xs | `4px` (`4dp`) | Gap entre slots da Hotbar (`D-09`), bordas internas de bisel, padding da barra de cooldown |
 | sm | `8px` (`8dp`) | Gap entre botões da barra Quick Actions (`D-11`), gap entre `+`/`-` de zoom (`D-14`), offset de labels |
-| md | `16px` (`16dp`) | Margem interna dos grupos de HUD em relação às bordas de `CurrentSafeArea`, gap mínimo entre botões do arco (`D-12`) |
+| md | `16px` (`16dp`) | Margem interna dos grupos de HUD em relação às bordas de `CurrentSafeArea`, gap alvo entre botões do arco (`D-12`; `15.4dp`–`25.6dp` nos offsets arredondados para múltiplos de `4dp`) |
 | lg | `24px` (`24dp`) | Separação vertical entre clusters distintos (Quick Actions abaixo do minimapa, botões de zoom abaixo de Quick Actions) |
 | xl | `32px` (`32dp`) | Separação mínima entre o botão `X` do mapa e indicadores no canto superior direito |
 | 2xl | `48px` (`48dp`) | Tamanho base dos slots da Hotbar (`48dp`×`48dp`) e dos botões Quick Actions (`48dp`×`48dp`) |
-| 3xl | `64px` (`64dp`) | Tamanho base do botão primário **Jump** (`68dp` visual ou `64dp` base) e do thumb do joystick de movimento |
+| 3xl | `64px` (`64dp`) | Tamanho base do botão primário **Jump** (`64dp`, `r=32dp`) e do thumb do joystick de movimento |
 
 **Exceptions (touch ergonomics & 1.4.4 arc fidelity):**
 - **`44dp` minimum touch target floor** (escalado por `ResponsiveScale`) para botões primários e utilitários de toque único: botão `X` do mapa fullscreen (`48dp` visual / `>= 44dp` hit), chevron de recolher/expandir a Hotbar (`44dp` hit-rect centrado no ícone), botões opcionais `+`/`-` de zoom (`44dp`×`44dp`).
@@ -53,13 +53,15 @@ Valores base em **dp** na resolução de referência `1080p` (`CoordinateMapper.
 
 ## Typography
 
-A fonte `FontAssets.MouseText.Value` é uma fonte bitmap única do Terraria (sem variações TTF/weights múltiplos em disco). O contrato declara **3 tamanhos** (escalados por `ResponsiveScale`, clamp `[0.45f, 2.0f]`) e **2 tratamentos visuais de peso** equivalentes (`400` regular com sombra simples `1px` vs `600` ênfase com outline escuro `4-way` + contraste `#FFE07D` / `#FFFFFF`):
+A fonte `FontAssets.MouseText.Value` é uma fonte bitmap única do Terraria (sem variações TTF/weights múltiplos em disco). O contrato declara **3 tamanhos** (razão exata `px / 20px` em `1080p`, escalados por `ResponsiveScale` com clamp `[0.45f, 2.0f]`) e **2 tratamentos visuais de peso** equivalentes (`400` regular com sombra simples `1px` vs `600` ênfase com outline escuro `4-way` + contraste `#FFE07D` / `#FFFFFF`):
 
 | Role | Size (at `1080p`) | Scale Factor | Weight Treatment | Line Height | Usage |
 |------|-------------------|--------------|------------------|-------------|-------|
-| Micro / Counter | `14px` | `0.72f` | `400` (sombra `1px` `#0A0D12` em `(+1,+1)`) | `1.2` | Contadores de stack na Hotbar (`> 1`), micro-badges de toggle (`AIM`, `USE`, `AUTO`) |
-| Label / Cooldown | `16px` | `0.85f` | `600` (outline `4-way` `#0A0D12` + cor sólida) | `1.2` | Segundos restantes de Potion Sickness (`42s`), rótulo `X` fallback do mapa, indicadores curtos de `+`/`-` |
+| Micro / Counter | `14px` | `0.70f` | `400` (sombra `1px` `#0A0D12` em `(+1,+1)`) | `1.2` | Contadores de stack na Hotbar (`> 1`), micro-badges de toggle (`AIM`, `USE`, `AUTO`) |
+| Label / Cooldown | `16px` | `0.80f` | `600` (outline `4-way` `#0A0D12` + cor sólida) | `1.2` | Segundos restantes de Potion Sickness (`42s`), rótulo `X` fallback do mapa, indicadores curtos de `+`/`-` |
 | Heading / Emphasis | `20px` | `1.00f` | `600` (outline `4-way` `#0A0D12` + cor sólida) | `1.2` | Cabeçalhos/dicas pontuais de HUD e fallback textual de status (nunca texto longo sobre gameplay) |
+
+> Nota de clamp da fonte: o clamp tipográfico `[0.45f, 2.0f]` segue intencionalmente o padrão já adotado em `Core/Debug/DiagnosticOverlaySystem.cs:102` (em vez de `CoordinateMapper`'s `[0.5f, 2.5f]`) para preservar legibilidade dos micro-labels em `720p` (`0.70f * 0.667 ≈ 0.47f`) e evitar texto excessivamente grande acima de `200%` em telas ultra-high-DPI. A geometria da HUD continua usando `CoordinateMapper` `[0.5f, 2.5f]`.
 
 > Nota para `ModConfig` (`Common/Config/MobileConfig.cs`): rótulos e descrições continuam renderizados pela tela nativa do tModLoader em line-height `1.5` (não alterada na Fase 2). Para evitar alocações no `.NET 10.0.4` ARM64 durante chefes, strings de stack e cooldown (`"0s"`..`"120s"`) devem ser pré-cacheadas na inicialização.
 
@@ -71,11 +73,13 @@ Estética travada por `D-05`, `D-07` e `D-08`: **translúcido escuro pixel-art**
 
 | Role | Value | Alpha / Opacity Contract | Usage |
 |------|-------|--------------------------|-------|
-| Dominant (60%) | `#12161E` (`rgba(18, 22, 30, 190)`) | Idle: `ControlsOpacity` (`0.65f` padrão); Pressed: `Clamp(ControlsOpacity + 0.25f, ControlsOpacity, 1.0f)` (`0.90f` padrão) | Preenchimento de anéis de joystick, bases circulares de ação, slots da Hotbar, botões Quick Actions, toggles, zoom `+/-` e botão `X` do mapa |
-| Secondary (30%) | `#D7E1F0` (`rgba(215, 225, 240, 220)`) + bisel `#0A0D12` + glifos `#F2F6FC` | Acompanha multiplicador do botão (`0.65f` idle / `0.90f` pressed); outline de texto sempre `1.0f` alpha para contraste | Borda externa pixel-art `1px`, sombra de bisel interno `1px`, glifos autorais inativos, linha guia pontilhada do Grapple inativo e texto de labels/contadores |
+| Dominant (60%) | `#12161E` (`rgba(18, 22, 30, 255)` no PNG base) | Fill efetivo = `255 × opacity`: Idle `ControlsOpacity` (`0.65f` = `65%` literal); Pressed `Clamp(ControlsOpacity + 0.25f, ControlsOpacity, 1.0f)` (`0.90f` = `90%` literal) | Preenchimento de anéis de joystick, bases circulares de ação, slots da Hotbar, botões Quick Actions, toggles, zoom `+/-` e botão `X` do mapa |
+| Secondary (30%) | `#D7E1F0` (`rgba(215, 225, 240, 255)` no PNG base) + bisel `#0A0D12` + glifos `#F2F6FC` | Borda/bisel em camada própria multiplicada por `min(1.0f, opacity + 0.20f)` (`0.85f` idle / `1.00f` pressed); glifos inativos usam `opacity` (`0.65f` / `0.90f`); outline de texto sempre `1.0f` alpha | Borda externa pixel-art `1px`, sombra de bisel interno `1px`, glifos autorais inativos, linha guia pontilhada do Grapple inativo e texto de labels/contadores |
 | Accent (10%) | `#F5C542` (borda/anel) / `#FFE07D` (preenchimento/brilho/glifo ativo) | `0.95f`–`1.0f` quando estado ativo está ligado | **Exclusivamente** os elementos listados em *Accent reserved for* abaixo |
-| Semantic — Cooldown | `#D94A4A` (`rgba(217, 74, 74, 175)`) + texto `#FFFFFF` | Overlay radial `0.68f` alpha com segundos em `#FFFFFF` + outline `#0A0D12` | Apenas cooldown bloqueante de **Potion Sickness** (`BuffID.PotionSickness`) no botão Quick Heal |
-| Semantic — Debuff Info | `#4A90E2` (`rgba(74, 144, 226, 110)`) | Barra inferior sutil `0.45f` alpha | Apenas indicador não-bloqueante de **Mana Sickness** (`BuffID.ManaSickness`) no botão Quick Mana |
+| Semantic — Cooldown | `#D94A4A` (sprite branco alpha `255` tintado `0.68f`, efetivo `rgba(217, 74, 74, 173)`) + texto `#FFFFFF` | Overlay radial `0.68f` alpha (independente de `ControlsOpacity`) com segundos em `#FFFFFF` + outline `#0A0D12` | Apenas cooldown bloqueante de **Potion Sickness** (`BuffID.PotionSickness`) no botão Quick Heal |
+| Semantic — Debuff Info | `#4A90E2` (sprite branco alpha `255` tintado `0.45f`, efetivo `rgba(74, 144, 226, 115)`) | Barra inferior sutil `0.45f` alpha (independente de `ControlsOpacity`) | Apenas indicador não-bloqueante de **Mana Sickness** (`BuffID.ManaSickness`) no botão Quick Mana |
+
+> **Fórmula inequívoca de alpha (`D-07`):** os sprites base do atlas armazenam o RGB cheio com **alpha `255`** (sem pré-multiplicar a opacidade de repouso no PNG). O renderer multiplica o preenchimento `#12161E` diretamente por `opacity` (`0.65f` idle / `0.90f` pressed) e a camada/overlay de borda `#D7E1F0` por `min(1.0f, opacity + 0.20f)` (`0.85f` idle / `1.00f` pressed) no mesmo `SpriteBatch`, garantindo que `ControlsOpacity` corresponda literalmente à opacidade efetiva em tela.
 
 **Accent reserved for (`#F5C542` / `#FFE07D`):**
 1. Moldura dourada do slot selecionado da Hotbar (`player.selectedItem`).
@@ -97,9 +101,10 @@ Strings curtas em **inglês** para manter consistência com `Common/Config/Mobil
 
 | Element | Copy |
 |---------|------|
-| Primary CTA / Action Labels | `Jump`, `Grapple`, `Interact`, `Smart`, `Lock`, `Heal`, `Mana`, `Buff`, `Mount` (identificados visualmente por ícones; texto usado em acessibilidade/rótulos internos) |
+| Primary CTA / Action Labels | `Jump`, `Grapple`, `Interact`, `Smart Cursor`, `Lock-On`, `Quick Heal`, `Quick Mana`, `Quick Buff`, `Mount` (identificados visualmente por ícones; texto usado em acessibilidade/rótulos internos) |
 | Aim Mode Quick Toggle | `Aim Only` ↔ `Aim & Use` (badge compacto: `AIM` / `USE`) |
-| Auto-Swing Quick Toggle | `Auto` (dourado quando ativo em `Aim & Use`) |
+| Auto-Swing Quick Toggle | `Auto-Swing` (badge compacto: `AUTO`; dourado quando ativo em `Aim & Use`) |
+| Hotbar Collapse Toggle | `Collapse Hotbar` ↔ `Expand Hotbar` (fallback de acessibilidade/tooltip para `GlyphChevron`) |
 | Map Close & Zoom Buttons | `X` (fechar mapa fullscreen), `+` (zoom in), `-` (zoom out) |
 | `ModConfig` Labels (Phase 2) | `Controls Opacity` (`0.65f`, range `0.2f`–`1.0f`), `Movement Stick Mode` (`Dynamic` / `Fixed`), `Aim/Use Mode` (`By Item Type` / `Aim Only` / `Aim & Use`), `Auto-Swing / Auto-Use` (`true`), `Hotbar Orientation` (`Horizontal` / `Vertical`), `Grapple Mode` (`Aim & Release` / `One-Tap`), `Show Zoom +/- Buttons` (`false`) |
 | Cooldown Format | `"{seconds}s"` (ex.: `42s`, teto de `remainingTicks / 60f`, string cacheada `0..120`) |
@@ -120,6 +125,7 @@ Strings curtas em **inglês** para manter consistência com `Common/Config/Mobil
 - **Carregamento:** `ModContent.Request<Texture2D>("tModMobile/Assets/Textures/MobileHudAtlas", AssetRequestMode.AsyncLoad)` (nunca `ImmediateLoad` em `Mod.Load()`). Verificar `asset.IsLoaded` antes de desenhar.
 - **Regras de rendering (`D-06`):** `SpriteBatch.End()` → `Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone, null, Matrix.Identity)` → desenhar toda a HUD em **um único batch** → restaurar estado vanilla no bloco `finally`. **Zero** referências a `TextureAssets.MagicPixel` em `Core/HUD/`. **Zero** assets de APK oficial.
 - **Gutter:** mínimo `2px` transparentes entre sprites adjacentes para impedir texture bleed em escalas fracionárias.
+- **Alpha no PNG:** fills (`#12161E`) e bordas (`#D7E1F0`) são gravados com **alpha `255`** (RGB puro) para que o tint em runtime aplique `ControlsOpacity` (`0.65f` idle / `0.90f` pressed) no fill e `min(1.0f, opacity + 0.20f)` (`0.85f` idle / `1.00f` pressed) na borda conforme `## Color`.
 
 | Sprite ID (`HudAtlasMap`) | Rect `(x, y, w, h)` | Purpose |
 |---------------------------|---------------------|---------|
@@ -144,8 +150,8 @@ Strings curtas em **inglês** para manter consistência com `Common/Config/Mobil
 | `GlyphLockOn` | `(72, 128, 16, 16)` | Mira losangular de travamento de alvo |
 | `GlyphAimOnly` | `(90, 128, 16, 16)` | Retícula limpa (`Aim Only`) |
 | `GlyphAimAndUse` | `(108, 128, 16, 16)` | Retícula + lâmina (`Aim & Use`) |
-| `GlyphAutoSwing` | `(126, 128, 16, 16)` | Arco duplo contínuo (`Auto`) |
-| `GlyphChevron` | `(144, 128, 16, 16)` | Chevron de recolher/expandir Hotbar (rotacionado conforme orientação) |
+| `GlyphAutoSwing` | `(126, 128, 16, 16)` | Arco duplo contínuo (`Auto-Swing`, badge `AUTO`) |
+| `GlyphChevron` | `(144, 128, 16, 16)` | Chevron de recolher/expandir Hotbar (rotacionado conforme orientação; fallback de acessibilidade: `Collapse Hotbar` / `Expand Hotbar`) |
 | `GlyphZoomIn` | `(162, 128, 16, 16)` | Glifo pixel-art `+` |
 | `GlyphZoomOut` | `(180, 128, 16, 16)` | Glifo pixel-art `-` |
 | `GlyphMapClose` | `(198, 128, 16, 16)` | Glifo pixel-art `X` |
@@ -161,6 +167,15 @@ Strings curtas em **inglês** para manter consistência com `Common/Config/Mobil
 ## HUD Layout & Ergonomics Contract
 
 Todas as coordenadas partem de `safe = TouchEngineSystem.CurrentSafeArea` e `s = TouchEngineSystem.CurrentResponsiveScale` (no `SM-A736B` `2400x1080`, `s = 1.0`, `safe = (96, 32.4, 2208, 1015.2)`). Cada retângulo é calculado em `Domain/Hud/HudLayoutBuilder.cs` (testável em xUnit com garantia de zero sobreposição e confinamento em `safe`).
+
+### 0. Hierarquia Visual e Ancoragem Focal
+- **Âncora focal primária:** centro aberto do mundo e personagem do jogador (máxima área visual livre durante combate e exploração).
+- **Âncoras periféricas:** Action Arc no canto inferior direito e moldura dourada do slot selecionado na Hotbar no topo esquerdo.
+- **Ordem de hierarquia visual (maior → menor destaque):**
+  1. Estados ativos dourados (`#F5C542` / `#FFE07D`) e retículas no mundo (`Lock-On` e guia/retícula do `Grapple`);
+  2. Contagem regressiva de **Potion Sickness** (`#D94A4A` radial + segundos `#FFFFFF` com outline `#0A0D12`);
+  3. Controles ociosos em `65%` de opacidade (`ControlsOpacity`, borda em `85%`);
+  4. Fantasma do joystick dinâmico de movimento em `35%` (`ControlsOpacity * 0.54f`).
 
 ### 1. Touch Hotbar (`D-09`, `D-10`)
 - **Horizontal (padrão):** ancorada em `(safe.X, safe.Y)`. 10 slots `48dp`×`48dp` com gap `4dp` (`516dp` largura) + botão chevron `44dp`×`48dp` à direita com gap `4dp` = `564dp`×`48dp`.
@@ -179,20 +194,20 @@ Seja `(Ax, Ay) = (safe.Right - 180dp, safe.Bottom - 108dp)` o centro do joystick
 | Control | Anchor Offset from `(Ax, Ay)` | Visual Size | Hit Target | Gap to Aim Ring | Notes |
 |---------|-------------------------------|-------------|------------|-----------------|-------|
 | **Aim/Use Stick** | `(0, 0)` | `144dp` (`r=72dp`) | `r=80dp` | — | Thumb dourado quando `Aim & Use` ativo |
-| **Jump** | `(+108dp, +56dp)` | `68dp` (`r=34dp`) | `r=38dp` | `15.6dp` | Embaixo-direita; hold mantém asas/botas |
-| **Grapple** | `(-104dp, -68dp)` | `60dp` (`r=30dp`) | `r=34dp` | `22.2dp` | Acima-esquerda; stick aim-and-release com linha guia (`D-13`) ou one-tap |
-| **Interact** | `(+114dp, -28dp)` | `56dp` (`r=28dp`) | `r=32dp` | `17.4dp` | Ao lado (baús, portas, NPCs, pylons, estações) |
-| **Smart Cursor** | `(-36dp, -110dp)` | `40dp` (`r=20dp`) | `r=22dp` (`44dp`) | `23.7dp` | Menor acima; ícone `TextureAssets.SmartDig` + anel dourado quando ativo |
-| **Lock-On** | `(+36dp, -110dp)` | `40dp` (`r=20dp`) | `r=22dp` (`44dp`) | `23.7dp` | Menor acima; cicla/trava NPC hostil mais próximo |
+| **Jump** | `(+108dp, +56dp)` | `64dp` (`r=32dp`) | `r=36dp` (`72dp`) | `17.7dp` | Embaixo-direita; hold mantém asas/botas |
+| **Grapple** | `(-104dp, -68dp)` | `60dp` (`r=30dp`) | `r=34dp` | `22.3dp` | Acima-esquerda; stick aim-and-release com linha guia (`D-13`) ou one-tap |
+| **Interact** | `(+112dp, -28dp)` | `56dp` (`r=28dp`) | `r=32dp` | `15.4dp` | Ao lado (baús, portas, NPCs, pylons, estações) |
+| **Smart Cursor** | `(-36dp, -112dp)` | `40dp` (`r=20dp`) | `r=22dp` (`44dp`) | `25.6dp` | Menor acima; ícone `TextureAssets.SmartDig` + anel dourado quando ativo |
+| **Lock-On** | `(+36dp, -112dp)` | `40dp` (`r=20dp`) | `r=22dp` (`44dp`) | `25.6dp` | Menor acima; cicla/trava NPC hostil mais próximo |
 | **Aim Mode Toggle** | `(-108dp, +8dp)` | `40dp`×`36dp` | `44dp`×`40dp` | `16.0dp` | Alterna `Aim Only` ↔ `Aim & Use` (`D-03`) |
-| **Auto-Swing Toggle** | `(-96dp, +64dp)` | `40dp`×`36dp` | `44dp`×`40dp` | `23.4dp` | Liga/desliga auto-swing/auto-use em `Aim & Use` (`D-04`) |
+| **Auto-Swing Toggle** | `(-96dp, +64dp)` | `40dp`×`36dp` | `44dp`×`40dp` | `16.8dp` | Liga/desliga auto-swing/auto-use em `Aim & Use` (`D-04`); canto mais próximo `(-76, +46)` → `sqrt(76² + 46²) - 72 ≈ 16.8dp` |
 
-> **Verificação de margem inferior:** `Jump` bottom = `safe.Bottom - 52 + 34 = safe.Bottom - 18dp`. `Auto-Swing` bottom = `safe.Bottom - 108 + 64 + 18 = safe.Bottom - 26dp`. Todos os controles permanecem inteiramente dentro de `CurrentSafeArea`.
+> **Verificação de margem inferior e zero sobreposição:** `Jump` bottom = `safe.Bottom - 108 + 56 + 32 = safe.Bottom - 20dp` (`-16dp` hit-rect). `Auto-Swing` bottom = `safe.Bottom - 108 + 64 + 18 = safe.Bottom - 26dp` (`-24dp` hit-rect). Zero sobreposição visual ou de hit-rect entre quaisquer pares do Action Arc (menores folgas: `Interact ↔ Aim Ring` com `15.4dp` visual / `3.4dp` hit-rect; `Jump ↔ Aim Ring` com `17.7dp` visual / `5.7dp` hit-rect). Todos os controles permanecem inteiramente dentro de `CurrentSafeArea`.
 
 ### 4. Quick Actions Bar & Optional Zoom Buttons (`D-11`, `D-14`)
-- **Quick Actions (`Quick Heal`, `Quick Mana`, `Quick Buff`, `Mount`):** barra horizontal compacta `1×4` (`4 * 48dp + 3 * 8dp = 216dp` × `48dp`), alinhada à direita em `safe.Right`, posicionada `12dp` abaixo da borda inferior do minimapa (`Main.miniMapY + Main.miniMapHeight + 12dp * s` quando `Main.mapEnabled && Main.mapReady && Main.mapStyle == 1`; caso contrário, `safe.Y + 16dp * s`).
-- **Botões Zoom `+`/`-` (`ShowZoomButtons`, padrão `false`):** par horizontal `44dp`×`44dp` com gap `8dp` (`96dp`×`44dp`), alinhado à direita em `safe.Right`, `12dp` abaixo da barra Quick Actions. Passo de `±0.25f` em `Main.GameZoomTarget` (clamp `[1.0f, 2.0f]`).
-- **Folga vertical verificada em `1280x720` (`s = 0.667`, `safe.Height = 676px`):** minimapa + Quick Actions + Zoom opcional encerram perto de `y ≈ 280px`; o topo do Action Arc (`Smart Cursor` / `Lock-On` em `safe.Bottom - 240dp * 0.667 ≈ 538px`) deixa **`> 250px` livres** sem sobreposição.
+- **Quick Actions (`Quick Heal`, `Quick Mana`, `Quick Buff`, `Mount`):** barra horizontal compacta `1×4` (`4 * 48dp + 3 * 8dp = 216dp` × `48dp`), alinhada à direita em `safe.Right`, posicionada `24dp` (`lg`) abaixo da borda inferior do minimapa (`Main.miniMapY + Main.miniMapHeight + 24dp * s` quando `Main.mapEnabled && Main.mapReady && Main.mapStyle == 1`; caso contrário, `safe.Y + 16dp * s`).
+- **Botões Zoom `+`/`-` (`ShowZoomButtons`, padrão `false`):** par horizontal `44dp`×`44dp` com gap `8dp` (`96dp`×`44dp`), alinhado à direita em `safe.Right`, `24dp` (`lg`) abaixo da barra Quick Actions. Passo de `±0.25f` em `Main.GameZoomTarget` (clamp `[1.0f, 2.0f]`).
+- **Folga vertical verificada em `1280x720` (`s = 0.667`, `safe.Height = 676.8px`):** minimapa + Quick Actions (`24dp`) + Zoom opcional (`24dp`) encerram perto de `y ≈ 296px`; o topo visual do Action Arc (`Smart Cursor` / `Lock-On` em `safe.Bottom - 240dp * 0.667 ≈ 538.4px`) deixa **`≈ 242px` livres** sem sobreposição (e `≈ 241px` até o topo do hit-rect em `537.1px`).
 
 ### 5. Minimap & Fullscreen Map (`D-15`)
 - **Minimapa (gameplay):** retângulo `(Main.miniMapX, Main.miniMapY, Main.miniMapWidth, Main.miniMapHeight)` quando `Main.mapEnabled && Main.mapReady && Main.mapStyle == 1` reivindica `TouchLayer.Map`.
@@ -269,13 +284,13 @@ Cobrindo integralmente `D-01`..`D-17` e os contratos herdados da Fase 1:
 
 | Control State | Fill / Border Opacity (default `ControlsOpacity = 0.65f`) | Ring / Frame Tint | Icon / Glyph Treatment |
 |---------------|-----------------------------------------------------------|-------------------|------------------------|
-| Idle (default) | `ControlsOpacity` (`65%`) | `#D7E1F0` (borda padrão) | `#F2F6FC` / `TextureAssets` `1.0` tint |
-| Pressed / Held | `Clamp(ControlsOpacity + 0.25f, ControlsOpacity, 1.0f)` (`90%`) | `#D7E1F0` ou `#F5C542` se ativo | Escala sutil `0.94f` (feedback tátil visual sem blur) |
-| Active Toggle / Selected Slot / Mount | `min(0.95f, ControlsOpacity + 0.20f)` (`85%`–`90%`) | `#F5C542` (anel/moldura dourada) | `#FFE07D` glifo ou `TextureAssets` em brilho pleno |
+| Idle (default) | Fill `ControlsOpacity` (`65%`) / Borda `min(1.0f, ControlsOpacity + 0.20f)` (`85%`) | `#D7E1F0` (borda padrão) | `#F2F6FC` / `TextureAssets` `1.0` tint |
+| Pressed / Held | Fill `Clamp(ControlsOpacity + 0.25f, ControlsOpacity, 1.0f)` (`90%`) / Borda `min(1.0f, pressedOpacity + 0.20f)` (`100%`) | `#D7E1F0` ou `#F5C542` se ativo | Escala sutil `0.94f` (feedback tátil visual sem blur) |
+| Active Toggle / Selected Slot / Mount | `min(1.0f, ControlsOpacity + 0.20f)` (`85%`) — enquanto pressionado usa `90%` fill / `100%` borda | `#F5C542` (anel/moldura dourada) | `#FFE07D` glifo ou `TextureAssets` em brilho pleno |
 | Movement Dynamic Ghost (sem toque) | `ControlsOpacity * 0.54f` (`35%`) | `#D7E1F0` suave | Base + thumb centrados como pista visual discreta |
-| Quick Action sem item disponível | `ControlsOpacity` (base) / `ControlsOpacity * 0.54f` (ícone, `35%`) | `#D7E1F0` | Ícone esmaecido (mantém slot clicável) |
-| Potion Sickness Ativo (Quick Heal) | Base normal + radial `CooldownRadial_0..7` (`#D94A4A` @ `68%`) | `#D94A4A` sutil na barra | Segundos `"{n}s"` em `#FFFFFF` com outline `#0A0D12` |
-| Mana Sickness Ativo (Quick Mana) | Base normal + barra inferior `4dp` (`#4A90E2` @ `45%`) | `#D7E1F0` | Ícone normal (não bloqueante) |
+| Quick Action sem item disponível | `ControlsOpacity` (`65%` base) / `ControlsOpacity * 0.54f` (`35%` ícone) | `#D7E1F0` | Ícone esmaecido (mantém slot clicável) |
+| Potion Sickness Ativo (Quick Heal) | Base normal + radial `CooldownRadial_0..7` (`#D94A4A` @ `68%`, efetivo `rgba(217, 74, 74, 173)`) | `#D94A4A` sutil na barra | Segundos `"{n}s"` em `#FFFFFF` com outline `#0A0D12` |
+| Mana Sickness Ativo (Quick Mana) | Base normal + barra inferior `4dp` (`#4A90E2` @ `45%`, efetivo `rgba(74, 144, 226, 115)`) | `#D7E1F0` | Ícone normal (não bloqueante) |
 | Disabled / Auto-Hidden | `0%` (não desenhado e não reivindicado no `HitTest`) | — | — |
 
 ---
