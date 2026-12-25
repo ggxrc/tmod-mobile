@@ -6,6 +6,7 @@ using Terraria.GameInput;
 using Terraria.ModLoader;
 using tModMobile.Common.Config;
 using tModMobile.Core.Assets;
+using tModMobile.Core.Editor;
 using tModMobile.Core.HUD;
 using tModMobile.Core.Input;
 using tModMobile.Domain.Hud;
@@ -129,6 +130,13 @@ public sealed class TouchEngineSystem : ModSystem
         {
             ModeManager.OnTouchEvent(touchEvent);
             PointF screenPos = CoordinateMapper.NormToScreen(touchEvent.NormX, touchEvent.NormY, w, h);
+
+            if (TouchControlsEditorSystem.IsEditorOpen)
+            {
+                TouchControlsEditorSystem.ProcessTouchEvent(touchEvent, screenPos);
+                continue;
+            }
+
             HudControlId hitControl = HudControlId.None;
             bool isDiagClaim = false;
             TouchLayer owner = Router.Route(

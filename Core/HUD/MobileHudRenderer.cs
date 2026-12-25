@@ -9,7 +9,9 @@ using Terraria.GameContent;
 using Terraria.ID;
 using tModMobile.Common.Config;
 using tModMobile.Core.Assets;
+using tModMobile.Core.Editor;
 using tModMobile.Core.Touch;
+using tModMobile.Domain.Editor;
 using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
 
@@ -68,6 +70,8 @@ public static class MobileHudRenderer
 
             if (config.ShowZoomButtons)
                 DrawZoomButtons(spriteBatch, atlas, layout, bridge, s, idleAlpha, pressedAlpha);
+
+            DrawCycleProfileAndCustomButtons(spriteBatch, atlas, font, bridge, idleAlpha, labelScale);
         }
         finally
         {
@@ -109,6 +113,39 @@ public static class MobileHudRenderer
         finally
         {
             RestoreVanillaBatch(spriteBatch);
+        }
+    }
+
+    private static void DrawCycleProfileAndCustomButtons(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        DynamicSpriteFont font,
+        HudRuntimeBridge bridge,
+        float idleAlpha,
+        float labelScale)
+    {
+        RectControl cycle = bridge.CurrentCycleProfile;
+        if (cycle.IsVisible)
+        {
+            Rectangle rect = ToRect(cycle.VisualRect);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePill, rect, Color.White * idleAlpha);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePillBorder, rect, BorderColor * MathF.Min(1f, idleAlpha + 0.2f));
+            string name = TouchControlsEditorSystem.ActiveProfileForHud.Name;
+            spriteBatch.DrawString(font, name, new Vector2(rect.X + 8, rect.Y + 6), GlyphLight, 0f, Vector2.Zero, labelScale * 0.85f, SpriteEffects.None, 0f);
+        }
+
+        CustomButtonLayout[] custom = bridge.CurrentCustomButtons;
+        for (int i = 0; i < custom.Length; i++)
+        {
+            CustomKeybindButtonSpec spec = custom[i].Spec;
+            Rectangle rect = ToRect(custom[i].VisualRect);
+            float alpha = Math.Clamp(spec.Opacity, 0.1f, 1.0f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBase, rect, Color.White * alpha);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBorder, rect, BorderColor * MathF.Min(1f, alpha + 0.2f));
+            string label = string.IsNullOrEmpty(spec.Label) ? spec.KeybindName : spec.Label;
+            if (label.Length > 6)
+                label = label.Substring(0, 6);
+            spriteBatch.DrawString(font, label, new Vector2(rect.X + 6, rect.Y + rect.Height * 0.35f), GlyphLight, 0f, Vector2.Zero, labelScale * 0.75f, SpriteEffects.None, 0f);
         }
     }
 

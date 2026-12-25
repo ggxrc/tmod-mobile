@@ -7,6 +7,8 @@ using Terraria.Audio;
 using Terraria.GameInput;
 using Terraria.ID;
 using tModMobile.Common.Config;
+using tModMobile.Core.Editor;
+using tModMobile.Domain.Editor;
 using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
 
@@ -80,6 +82,13 @@ public sealed class HudRuntimeBridge
         0,
         false,
         default);
+
+    public RectControl CurrentCycleProfile { get; private set; }
+    public CustomButtonLayout[] CurrentCustomButtons { get; private set; } = Array.Empty<CustomButtonLayout>();
+    public IReadOnlyDictionary<HudControlId, float> CurrentOpacities { get; private set; } = new Dictionary<HudControlId, float>();
+
+    private readonly Dictionary<long, CustomKeybindButtonSpec> _fingerCustomButtons = new();
+    private readonly HashSet<string> _pendingTapCustomButtonIds = new();
 
     public bool IsGameplayHudVisible { get; private set; }
     public bool HotbarExpanded { get; private set; } = true;
@@ -186,7 +195,7 @@ public sealed class HudRuntimeBridge
             : default;
 
         int selectedSlot = player != null ? player.selectedItem : 0;
-        CurrentLayout = HudLayoutBuilder.Build(
+        HudLayout baseLayout = HudLayoutBuilder.Build(
             vp,
             safeArea,
             scale,
@@ -196,6 +205,12 @@ public sealed class HudRuntimeBridge
             selectedSlot,
             config.ShowZoomButtons,
             _minimapRect);
+
+        AppliedHudLayout applied = ProfileLayoutApplier.Apply(baseLayout, TouchControlsEditorSystem.ActiveProfileForHud, safeArea, scale);
+        CurrentLayout = applied.Layout;
+        CurrentCycleProfile = applied.CycleProfile;
+        CurrentCustomButtons = applied.CustomButtons;
+        CurrentOpacities = applied.OpacityMultipliers;
 
         if (!IsGameplayHudVisible && _fingerControls.Count > 0)
             ReleaseGameplayControls(keepMapClose: Main.mapFullscreen);
@@ -224,6 +239,18 @@ public sealed class HudRuntimeBridge
 
         if (IsGameplayHudVisible)
         {
+            if (CurrentCycleProfile.IsVisible && CurrentCycleProfile.HitRect.Contains(screenPos.X, screenPos.Y))
+            {
+                control = HudControlId.CycleProfile;
+                return TouchLayer.Hud;
+            }
+
+            if (ProfileLayoutApplier.HitTestCustomButton(CurrentCustomButtons, screenPos) >= 0)
+            {
+                control = HudControlId.None;
+                return TouchLayer.Hud;
+            }
+
             HudControlId hit = HudLayoutBuilder.HitTestGameplay(CurrentLayout, screenPos);
             if (hit != HudControlId.None)
             {
@@ -272,7 +299,17 @@ public sealed class HudRuntimeBridge
                 }
 
                 if (hitControl == HudControlId.None)
+                {
+                    int customIdx = ProfileLayoutApplier.HitTestCustomButton(CurrentCustomButtons, screenPos);
+                    if (customIdx >= 0)
+                    {
+                        CustomKeybindButtonSpec spec = CurrentCustomButtons[customIdx].Spec;
+                        _fingerCustomButtons[evt.FingerId] = spec;
+                        if (spec.TriggerMode == KeybindTriggerMode.Tap)
+                            _pendingTapCustomButtonIds.Add(spec.Id);
+                    }
                     return;
+                }
 
                 _fingerControls[evt.FingerId] = hitControl;
                 _pressedControls.Add(hitControl);
@@ -291,6 +328,7 @@ public sealed class HudRuntimeBridge
             case TouchPhase.Cancel:
             default:
                 _diagClaimFingers.Remove(evt.FingerId);
+                _fingerCustomButtons.Remove(evt.FingerId);
                 if (!_fingerControls.Remove(evt.FingerId, out HudControlId released))
                     return;
 
@@ -422,11 +460,29 @@ public sealed class HudRuntimeBridge
 
         bool moveLeft = moveOut.MoveLeft;
         bool moveRight = moveOut.MoveRight;
-        bool moveUp = moveOut.SwipeUpJump;
-        bool moveDown = moveOut.SwipeDownDrop;
-        bool jumpHeld = HasFingerForControl(HudControlId.Jump) || moveOut.SwipeUpJump;
+        LayoutProfile activeProfile = TouchControlsEditorSystem.ActiveProfileForHud;
+        bool moveUp = activeProfile.MoveStickSwipeUpJump && moveOut.SwipeUpJump;
+        bool moveDown = activeProfile.MoveStickSwipeDownDrop && moveOut.SwipeDownDrop;
+        bool jumpHeld = HasFingerForControl(HudControlId.Jump) || moveUp;
         bool jumpPressed = _jumpPressedThisTick || (jumpHeld && !_prevInjectedJump);
-        bool dropPlatformHeld = moveOut.SwipeDownDrop;
+        bool dropPlatformHeld = moveDown;
+
+        foreach (CustomKeybindButtonSpec spec in _fingerCustomButtons.Values)
+        {
+            if (spec.TriggerMode == KeybindTriggerMode.Hold)
+                ModKeybindBridge.FireKeybind(spec.ModName, spec.KeybindName);
+        }
+
+        if (_pendingTapCustomButtonIds.Count > 0)
+        {
+            foreach (string id in _pendingTapCustomButtonIds)
+            {
+                CustomKeybindButtonSpec? spec = activeProfile.CustomButtons.Find(b => b.Id == id);
+                if (spec != null)
+                    ModKeybindBridge.FireKeybind(spec.ModName, spec.KeybindName);
+            }
+            _pendingTapCustomButtonIds.Clear();
+        }
 
         Item? heldItem = player.HeldItem;
         EffectiveAimMode = ItemUseClassifier.ResolveEffectiveMode(
@@ -816,6 +872,10 @@ public sealed class HudRuntimeBridge
                 break;
 
             case HudControlId.MapCloseX:
+                break;
+
+            case HudControlId.CycleProfile:
+                TouchControlsEditorSystem.CycleActiveProfile();
                 break;
         }
     }

@@ -74,4 +74,37 @@ public class LayoutProfileStoreTests
         Assert.True(col.RenameProfile(4, "Bosses"));
         Assert.Equal("Bosses", col.Profiles[4].Name);
     }
+
+    [Fact]
+    public void ProfileLayoutApplier_AppliesOffsetsDisablesAndCustomButtons()
+    {
+        var vp = new tModMobile.Domain.Input.ViewportSnapshot(1280, 720, 1f, 1f, 0f, 0f, 1f);
+        var safe = new tModMobile.Domain.Input.RectF(40, 20, 1200, 680);
+        HudLayout baseLayout = HudLayoutBuilder.Build(vp, safe, 1f, MovementStickMode.Dynamic, HotbarOrientation.Horizontal, true, 0, false, default);
+
+        var profile = new LayoutProfile { Name = "Combate", ShowCycleProfileButton = true, CycleProfileX = 0.5f, CycleProfileY = 0.1f };
+        ControlLayoutOverride jumpOv = profile.GetOrCreateOverride(HudControlId.Jump);
+        jumpOv.OffsetX = 30f;
+        jumpOv.Scale = 1.5f;
+        jumpOv.Opacity = 0.5f;
+        profile.CustomButtons.Add(new CustomKeybindButtonSpec
+        {
+            ModName = "TestMod",
+            KeybindName = "Dash",
+            Label = "DASH",
+            NormalizedX = 0.5f,
+            NormalizedY = 0.5f,
+            Scale = 1.0f
+        });
+
+        AppliedHudLayout applied = ProfileLayoutApplier.Apply(baseLayout, profile, safe, 1f);
+        Assert.Equal(baseLayout.Jump.Center.X + 30f, applied.Layout.Jump.Center.X);
+        Assert.Equal(baseLayout.Jump.VisualRadius * 1.5f, applied.Layout.Jump.VisualRadius);
+        Assert.Equal(0.5f, applied.OpacityMultipliers[HudControlId.Jump]);
+        Assert.True(applied.CycleProfile.IsVisible);
+        Assert.Single(applied.CustomButtons);
+
+        int hit = ProfileLayoutApplier.HitTestCustomButton(applied.CustomButtons, new tModMobile.Domain.Input.PointF(640, 360));
+        Assert.Equal(0, hit);
+    }
 }

@@ -54,5 +54,6 @@ public enum HudControlId
     HotbarCollapseToggle,
     ZoomIn,
     ZoomOut,
-    MapCloseX
+    MapCloseX,
+    CycleProfile
 }
