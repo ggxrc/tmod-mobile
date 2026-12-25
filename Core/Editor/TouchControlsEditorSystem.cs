@@ -1,0 +1,186 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using ReLogic.Graphics;
+using Terraria;
+using Terraria.GameContent;
+using Terraria.GameInput;
+using Terraria.ModLoader;
+using Terraria.UI;
+using tModMobile.Common.Config;
+using tModMobile.Core.Assets;
+using tModMobile.Core.Touch;
+using tModMobile.Domain.Editor;
+using tModMobile.Domain.Hud;
+using InputMode = tModMobile.Domain.Input.InputMode;
+
+namespace tModMobile.Core.Editor;
+
+public static class ModKeybindBridge
+{
+    public static IReadOnlyDictionary<string, List<ModKeybind>> GetGroupedKeybinds()
+    {
+        var grouped = new Dictionary<string, List<ModKeybind>>(StringComparer.OrdinalIgnoreCase);
+        foreach (ModKeybind keybind in KeybindLoader.Keybinds)
+        {
+            string modName = keybind.Mod?.Name ?? "Unknown";
+            if (!grouped.TryGetValue(modName, out List<ModKeybind>? list))
+            {
+                list = new List<ModKeybind>();
+                grouped[modName] = list;
+            }
+
+            list.Add(keybind);
+        }
+
+        return grouped;
+    }
+
+    public static void FireKeybind(string modName, string keybindName)
+    {
+        foreach (ModKeybind keybind in KeybindLoader.Keybinds)
+        {
+            if (keybind.Mod != null &&
+                keybind.Mod.Name.Equals(modName, StringComparison.OrdinalIgnoreCase) &&
+                keybind.Name.Equals(keybindName, StringComparison.OrdinalIgnoreCase))
+            {
+                List<string> assigned = keybind.GetAssignedKeys();
+                if (assigned.Count > 0)
+                    PlayerInput.Triggers.Current.KeyStatus[assigned[0]] = true;
+                return;
+            }
+        }
+    }
+}
+
+public sealed class TouchControlsEditorSystem : ModSystem
+{
+    private static readonly string SaveFileName = "tModMobile_layouts.json";
+    public static LayoutProfileCollection Profiles { get; private set; } = LayoutProfileStore.CreateDefaultCollection();
+    public static EditorSessionState Session { get; } = new();
+    public static bool IsEditorOpen => Session.IsOpen;
+
+    private static string SaveFilePath => Path.Combine(Main.SavePath, SaveFileName);
+
+    public override void Load()
+    {
+        if (Main.dedServ)
+            return;
+
+        LoadProfiles();
+    }
+
+    public override void Unload()
+    {
+        if (Session.IsOpen)
+            Session.Cancel();
+    }
+
+    public static void LoadProfiles()
+    {
+        try
+        {
+            if (File.Exists(SaveFilePath))
+            {
+                string json = File.ReadAllText(SaveFilePath);
+                Profiles = LayoutProfileStore.DeserializeOrDefault(json);
+                return;
+            }
+        }
+        catch (IOException)
+        {
+        }
+
+        Profiles = LayoutProfileStore.CreateDefaultCollection();
+    }
+
+    public static void SaveProfiles()
+    {
+        try
+        {
+            string json = LayoutProfileStore.Serialize(Profiles);
+            File.WriteAllText(SaveFilePath, json);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    public static void OpenEditor()
+    {
+        Session.Open(Profiles.ActiveProfile);
+    }
+
+    public static void ApplyEditor()
+    {
+        LayoutProfile? applied = Session.Apply();
+        if (applied == null)
+            return;
+
+        Profiles.Profiles[Profiles.ActiveIndex] = applied;
+        SaveProfiles();
+    }
+
+    public static void CancelEditor()
+    {
+        Session.Cancel();
+    }
+
+    public static void CycleActiveProfile()
+    {
+        Profiles.CycleNext();
+        SaveProfiles();
+    }
+
+    public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
+    {
+        if (Main.dedServ)
+            return;
+
+        int mouseTextIndex = layers.FindIndex(l => l.Name.Equals("Vanilla: Mouse Text", StringComparison.Ordinal));
+        int insertIndex = mouseTextIndex >= 0 ? mouseTextIndex : layers.Count;
+
+        layers.Insert(insertIndex, new LegacyGameInterfaceLayer(
+            "tModMobile: Controls Editor",
+            () =>
+            {
+                if (!Main.dedServ &&
+                    ModContent.GetInstance<MobileConfig>().Enabled &&
+                    TouchEngineSystem.CurrentMode == InputMode.Touch &&
+                    Session.IsOpen)
+                {
+                    DrawFunctionalEditorBar(Main.spriteBatch);
+                }
+
+                return true;
+            },
+            InterfaceScaleType.None));
+    }
+
+    private static void DrawFunctionalEditorBar(SpriteBatch spriteBatch)
+    {
+        Texture2D? atlas = HudAtlas.Texture;
+        DynamicSpriteFont? font = FontAssets.MouseText?.Value;
+        if (atlas == null || font == null)
+            return;
+
+        // Functional placeholder bar (final visual design deferred to Phase 6)
+        string header = $"[EDITOR] Perfil: {Session.WorkingCopy.Name} | Snap: {(Session.WorkingCopy.SnapToGrid ? "ON" : "OFF")} | Apply / Cancel / Reset";
+        spriteBatch.End();
+        try
+        {
+            spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, null, null);
+            var panelRect = new Rectangle(Main.screenWidth / 2 - 260, 24, 520, 40);
+            spriteBatch.Draw(atlas, panelRect, HudAtlasMap.ToXnaRectangle(HudAtlasMap.PanelFill), new Color(20, 28, 48, 220));
+            spriteBatch.DrawString(font, header, new Vector2(panelRect.X + 12, panelRect.Y + 10), Color.White);
+        }
+        finally
+        {
+            spriteBatch.End();
+            spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, Main.SamplerStateForUI, null, null);
+        }
+    }
+}

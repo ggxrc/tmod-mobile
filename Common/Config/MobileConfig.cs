@@ -55,4 +55,16 @@ public class MobileConfig : ModConfig
 
     [DefaultValue(false)]
     public bool ShowZoomButtons { get; set; } = false;
+
+    [DefaultValue(false)]
+    public bool OpenTouchControlsEditor { get; set; } = false;
+
+    public override void OnChanged()
+    {
+        if (OpenTouchControlsEditor)
+        {
+            OpenTouchControlsEditor = false;
+            Core.Editor.TouchControlsEditorSystem.OpenEditor();
+        }
+    }
 }
