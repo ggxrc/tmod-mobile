@@ -140,6 +140,10 @@
 - Ordem exata dos `GameInterfaceLayer` inseridos preservando camadas desconhecidas de mods.
 - Heurística exata de classificação `By Item Type` (`Aim Only` vs `Aim & Use`).
 
+## Adendo Pós-Discussão
+
+- **Ocultação do cursor em modo Touch (`D-17`):** o usuário solicitou ocultar o cursor durante testes de toque, pois ele sempre aparece na tela. Adicionado a `02-CONTEXT.md` (reaparece automaticamente em Mouse/Keyboard Mode ou no futuro Virtual Cursor da Fase 4).
+
 ## Deferred Ideas
 
 Nenhum — a discussão permaneceu dentro do escopo da Fase 2.

@@ -45,6 +45,7 @@ Out of scope for Phase 2: Touch Controls Editor, drag/resize/grid snap, JSON lay
 - **D-14:** **Pinch-to-zoom** com 2 dedos em área livre do mundo (`World`) vem **ativo por padrão**. Botões `+`/`-` de zoom ficam **desligados por padrão**, ativáveis no `MobileConfig`.
 - **D-15:** Tocar no **minimapa** abre o **mapa em tela cheia**; no mapa tela cheia, **1 dedo faz pan**, **2 dedos fazem pinch-to-zoom** e um botão `X` fecha, preservando ícones de mapa de outros mods.
 - **D-16:** **Auto-hide da HUD de gameplay** dispara quando `Main.gameMenu`, `Main.playerInventory`, `Main.mapFullscreen`, chat aberto (`Main.drawingPlayerChat`), diálogo NPC / baú aberto (`Main.LocalPlayer.talkNPC >= 0` ou `chest != -1`) ou `Main.InGameUI.CurrentState != null` estiverem ativos — mantendo a HUD visível durante HUDs passivas de mods (ex.: medidores de Calamity).
+- **D-17:** **Ocultação do cursor em modo Touch:** enquanto `TouchEngineSystem.CurrentMode == InputMode.Touch`, o cursor do Terraria/OS deve permanecer **oculto** (suprimindo a renderização do cursor vanilla / `DrawCursor` / `DrawThickCursor` e o cursor nativo da janela) para que ele não apareça nos toques na tela. Ao voltar automaticamente para **Mouse/Keyboard Mode** (ou quando o Virtual Cursor/Hover Fallback Mode da Fase 4 estiver explicitamente ligado), o cursor volta a ser exibido normalmente. — **Reversibility:** `reversible` — interceptação centralizada no render/lifecycle de cursor, fácil de ajustar sem afetar contratos de domínio.
 
 ### Carry-Forward da Fase 1 (`01-CONTEXT.md`)
 - Troca Touch ↔ Mouse/Keyboard continua **100% automática e silenciosa** (sem toggle manual; `D-01`..`D-04` da Fase 1).
@@ -112,6 +113,7 @@ Out of scope for Phase 2: Touch Controls Editor, drag/resize/grid snap, JSON lay
 ## Specific Ideas
 
 - **Fidelidade ao Terraria Mobile 1.4.4:** controles em arco no lado direito, joystick de movimento dinâmico à esquerda, `By Item Type` no Aim/Use stick, visual translúcido escuro com borda fina e ícones vanilla sobre bases pixel-art autorais.
+- **Cursor oculto no toque:** o usuário reportou que nos testes de toque no aparelho o cursor sempre apareceu; em Touch Mode o cursor deve ficar oculto (reaparecendo no Mouse/Keyboard Mode ou no futuro Virtual Cursor da Fase 4).
 - **Pipeline de arte sustentável:** gerar o atlas PNG real via script e commitar em `Assets/Textures/` para facilitar ajustes finos mantendo `SamplerState.PointClamp`.
 
 </specifics>
