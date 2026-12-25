@@ -98,6 +98,55 @@ public static class MobileHudRenderer
         }
     }
 
+    public static void DrawInventorySticks(SpriteBatch spriteBatch, HudRuntimeBridge bridge, MobileConfig config)
+    {
+        if (!bridge.CanMoveInInventory || Main.LocalPlayer == null)
+            return;
+
+        Texture2D? atlas = HudAtlas.Texture;
+        if (atlas == null)
+        {
+            HudAtlas.LogMissingOnce();
+            return;
+        }
+
+        HudLayout layout = bridge.CurrentLayout;
+        float idleAlpha = Math.Clamp(config.ControlsOpacity, 0.2f, 1.0f);
+        float pressedAlpha = Math.Clamp(idleAlpha + 0.25f, idleAlpha, 1.0f);
+        float dimAlpha = idleAlpha * GhostAlphaRatio;
+
+        BeginPointClamp(spriteBatch);
+        try
+        {
+            DrawMovementStick(spriteBatch, atlas, layout, bridge, idleAlpha, pressedAlpha);
+
+            // Right stick visible in rest/idle state (never active in inventory).
+            PointF aimCenter = layout.AimStick.Center;
+            Rectangle aimBase = CenteredRect(aimCenter.X, aimCenter.Y, layout.AimStick.VisualRadius * 2f, layout.AimStick.VisualRadius * 2f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickBase, aimBase, Color.White * dimAlpha);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickBorder, aimBase, BorderColor * MathF.Min(1f, dimAlpha + 0.15f));
+            DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.StickCenterCross, aimBase, 0.25f, BorderColor * (dimAlpha * 0.85f));
+            Rectangle aimThumb = CenteredRect(aimCenter.X, aimCenter.Y, layout.AimStickThumbRadius * 2f, layout.AimStickThumbRadius * 2f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickThumb, aimThumb, Color.White * dimAlpha);
+
+            // Jump remains functional in common inventory.
+            float jumpIdle = ControlIdleAlpha(bridge, HudControlId.Jump, idleAlpha);
+            DrawCircleGlyphButton(spriteBatch, atlas, layout.Jump, bridge.IsControlPressed(HudControlId.Jump), false, HudAtlasMap.GlyphJump, jumpIdle, ControlPressedAlpha(jumpIdle));
+
+            // Unavailable combat/world actions remain visible but dimmed.
+            DrawCircleGlyphButton(spriteBatch, atlas, layout.Grapple, false, false, HudAtlasMap.GlyphGrapple, dimAlpha, dimAlpha);
+            DrawCircleGlyphButton(spriteBatch, atlas, layout.LockOn, false, false, HudAtlasMap.GlyphLockOn, dimAlpha, dimAlpha);
+            DrawCircleGlyphButton(spriteBatch, atlas, layout.SmartCursor, false, false, HudAtlasMap.GlyphSmartCursor, dimAlpha, dimAlpha);
+            DrawCircleGlyphButton(spriteBatch, atlas, layout.Interact, false, false, HudAtlasMap.GlyphInteract, dimAlpha, dimAlpha);
+            if (layout.UseItem.VisualRadius > 0f)
+                DrawCircleGlyphButton(spriteBatch, atlas, layout.UseItem, false, false, HudAtlasMap.UseItem, dimAlpha, dimAlpha);
+        }
+        finally
+        {
+            RestoreVanillaBatch(spriteBatch);
+        }
+    }
+
     public static void DrawFullscreenMapCloseButton(
         SpriteBatch spriteBatch,
         RectControl mapCloseX,
@@ -128,6 +177,55 @@ public static class MobileHudRenderer
             DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnBase, rect, Color.White * fillAlpha);
             DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnBorder, rect, BorderColor * borderAlpha);
             DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.GlyphMapClose, rect, 0.56f * iconScale, GlyphLight * fillAlpha);
+        }
+        finally
+        {
+            RestoreVanillaBatch(spriteBatch);
+        }
+    }
+
+    public static void DrawInventorySticks(SpriteBatch spriteBatch, HudRuntimeBridge bridge, MobileConfig config)
+    {
+        if (!bridge.CanMoveInInventory || Main.LocalPlayer == null)
+            return;
+
+        Texture2D? atlas = HudAtlas.Texture;
+        if (atlas == null)
+        {
+            HudAtlas.LogMissingOnce();
+            return;
+        }
+
+        HudLayout layout = bridge.CurrentLayout;
+        float idleAlpha = Math.Clamp(config.ControlsOpacity, 0.2f, 1.0f);
+        float pressedAlpha = Math.Clamp(idleAlpha + 0.25f, idleAlpha, 1.0f);
+        float dimAlpha = idleAlpha * GhostAlphaRatio;
+
+        BeginPointClamp(spriteBatch);
+        try
+        {
+            DrawMovementStick(spriteBatch, atlas, layout, bridge, idleAlpha, pressedAlpha);
+
+            // Right stick visible in rest/idle state (never active in inventory).
+            PointF aimCenter = layout.AimStick.Center;
+            Rectangle aimBase = CenteredRect(aimCenter.X, aimCenter.Y, layout.AimStick.VisualRadius * 2f, layout.AimStick.VisualRadius * 2f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickBase, aimBase, Color.White * dimAlpha);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickBorder, aimBase, BorderColor * MathF.Min(1f, dimAlpha + 0.15f));
+            DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.StickCenterCross, aimBase, 0.25f, BorderColor * (dimAlpha * 0.85f));
+            Rectangle aimThumb = CenteredRect(aimCenter.X, aimCenter.Y, layout.AimStickThumbRadius * 2f, layout.AimStickThumbRadius * 2f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickThumb, aimThumb, Color.White * dimAlpha);
+
+            // Jump remains functional in common inventory.
+            float jumpIdle = ControlIdleAlpha(bridge, HudControlId.Jump, idleAlpha);
+            DrawCircleGlyphButton(spriteBatch, atlas, layout.Jump, bridge.IsControlPressed(HudControlId.Jump), false, HudAtlasMap.GlyphJump, jumpIdle, ControlPressedAlpha(jumpIdle));
+
+            // Unavailable combat/world actions remain visible but dimmed.
+            DrawCircleGlyphButton(spriteBatch, atlas, layout.Grapple, false, false, HudAtlasMap.GlyphGrapple, dimAlpha, dimAlpha);
+            DrawCircleGlyphButton(spriteBatch, atlas, layout.LockOn, false, false, HudAtlasMap.GlyphLockOn, dimAlpha, dimAlpha);
+            DrawCircleGlyphButton(spriteBatch, atlas, layout.SmartCursor, false, false, HudAtlasMap.GlyphSmartCursor, dimAlpha, dimAlpha);
+            DrawCircleGlyphButton(spriteBatch, atlas, layout.Interact, false, false, HudAtlasMap.GlyphInteract, dimAlpha, dimAlpha);
+            if (layout.UseItem.VisualRadius > 0f)
+                DrawCircleGlyphButton(spriteBatch, atlas, layout.UseItem, false, false, HudAtlasMap.UseItem, dimAlpha, dimAlpha);
         }
         finally
         {

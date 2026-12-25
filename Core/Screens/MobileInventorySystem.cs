@@ -63,6 +63,8 @@ public sealed class MobileInventorySystem : ModSystem
                 {
                     RefreshLayoutAndSelection();
                     DrawInventoryContent(Main.spriteBatch);
+                    if (TouchEngineSystem.HudBridge.CanMoveInInventory)
+                        Core.HUD.MobileHudRenderer.DrawInventorySticks(Main.spriteBatch, TouchEngineSystem.HudBridge, ModContent.GetInstance<MobileConfig>());
                 }
                 return true;
             },

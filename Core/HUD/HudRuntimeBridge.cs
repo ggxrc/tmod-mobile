@@ -92,6 +92,7 @@ public sealed class HudRuntimeBridge
     private readonly HashSet<string> _pendingTapCustomButtonIds = new();
 
     public bool IsGameplayHudVisible { get; private set; }
+    public bool CanMoveInInventory { get; private set; }
     public bool HotbarExpanded { get; private set; } = true;
     public bool HasAnyHudClaim => _fingerControls.Count > 0;
 
@@ -172,6 +173,9 @@ public sealed class HudRuntimeBridge
             _lastConfigAutoSwing = config.AutoSwingEnabled;
         }
 
+        bool wasGameplayHud = IsGameplayHudVisible;
+        bool wasInvMove = CanMoveInInventory;
+
         Player? player = !Main.gameMenu ? Main.LocalPlayer : null;
         var ctx = new HudVisibilityContext(
             ModEnabled: config.Enabled,
@@ -182,9 +186,12 @@ public sealed class HudRuntimeBridge
             DrawingPlayerChat: Main.drawingPlayerChat,
             TalkNpc: player?.talkNPC ?? -1,
             Chest: player?.chest ?? -1,
-            InGameUiOpen: Main.InGameUI?.CurrentState != null || Main.ingameOptionsWindow);
+            InGameUiOpen: Main.InGameUI?.CurrentState != null || Main.ingameOptionsWindow,
+            NpcShop: Main.npcShop,
+            EditorOpen: TouchControlsEditorSystem.IsEditorOpen);
 
         IsGameplayHudVisible = HudVisibilityPolicy.ShouldShowGameplayHud(ctx);
+        CanMoveInInventory = HudVisibilityPolicy.CanMoveInInventory(ctx);
         EffectiveAutoSwing = _sessionAutoSwing;
         EffectiveAimMode = ItemUseClassifier.ResolveEffectiveMode(
             _sessionAimOverride ?? config.AimUseMode,
@@ -214,8 +221,13 @@ public sealed class HudRuntimeBridge
         CurrentCustomButtons = applied.CustomButtons;
         CurrentOpacities = applied.OpacityMultipliers;
 
-        if (!IsGameplayHudVisible && _fingerControls.Count > 0)
+        if (wasGameplayHud != IsGameplayHudVisible || wasInvMove != CanMoveInInventory ||
+            (!IsGameplayHudVisible && !CanMoveInInventory && _fingerControls.Count > 0))
+        {
             ReleaseGameplayControls(keepMapClose: Main.mapFullscreen);
+            _fingerCustomButtons.Clear();
+            _pendingTapCustomButtonIds.Clear();
+        }
     }
 
     public TouchLayer HitTest(
@@ -266,6 +278,36 @@ public sealed class HudRuntimeBridge
                 return TouchLayer.Map;
         }
 
+        if (!IsGameplayHudVisible && CanMoveInInventory)
+        {
+            if (CurrentLayout.Jump.ContainsHit(screenPos))
+            {
+                control = HudControlId.Jump;
+                return TouchLayer.Hud;
+            }
+
+            if (CurrentLayout.MoveStick.ContainsHit(screenPos))
+            {
+                control = HudControlId.MoveStick;
+                return TouchLayer.Hud;
+            }
+
+            if (CurrentLayout.MoveMode == MovementStickMode.Dynamic &&
+                CurrentLayout.MoveDynamicZone.Contains(screenPos.X, screenPos.Y))
+            {
+                RectF? worldStrip = Core.Screens.MobileInventorySystem.CurrentLayout?.WorldVisibleBottomRect;
+                if (!worldStrip.HasValue || worldStrip.Value.Contains(screenPos.X, screenPos.Y))
+                {
+                    control = HudControlId.MoveStick;
+                    return TouchLayer.Hud;
+                }
+            }
+
+            // Block attack, aim stick, grapple, mod keybinds, and world clicks on the inventory surface.
+            control = HudControlId.None;
+            return TouchLayer.Hud;
+        }
+
         return Main.gameMenu ? TouchLayer.Ui : TouchLayer.World;
     }
 
@@ -288,6 +330,17 @@ public sealed class HudRuntimeBridge
         switch (evt.Phase)
         {
             case TouchPhase.Down:
+                if (!IsGameplayHudVisible && CanMoveInInventory)
+                {
+                    if (hitControl is HudControlId.MoveStick or HudControlId.Jump)
+                    {
+                        _fingerControls[evt.FingerId] = hitControl;
+                        _pressedControls.Add(hitControl);
+                        HandleHudDown(evt.FingerId, hitControl, screenPos, config);
+                    }
+                    return;
+                }
+
                 if (hitControl == HudControlId.None)
                 {
                     int customIdx = ProfileLayoutApplier.HitTestCustomButton(CurrentCustomButtons, screenPos);
@@ -425,7 +478,7 @@ public sealed class HudRuntimeBridge
         SuppressRightClick = mapGestureActive;
 
         Player? player = (!Main.gameMenu && isTouchMode && config.Enabled) ? Main.LocalPlayer : null;
-        if (player == null || !IsGameplayHudVisible)
+        if (player == null || (!IsGameplayHudVisible && !CanMoveInInventory))
         {
             ReleaseInjectedMouse();
             ClearDirectionalAndActionTriggers();
@@ -433,6 +486,75 @@ public sealed class HudRuntimeBridge
             _prevInjectedAimUseHeld = false;
             _prevInjectedInteract = false;
             LastIntent = InputIntent.Empty;
+            return;
+        }
+
+        if (!IsGameplayHudVisible && CanMoveInInventory)
+        {
+            SuppressWorldClick = true;
+            SuppressRightClick = true;
+            ReleaseInjectedMouse();
+
+            MovementStickOutput invMove = default;
+            if (_moveStickFingerId.HasValue && _moveStick.IsActive && _hasMoveStickUpdate)
+                invMove = _moveStick.OnMove(_moveStickScreenPos, CurrentLayout.MoveStickDragRadius, Environment.TickCount64);
+
+            LayoutProfile invProfile = TouchControlsEditorSystem.ActiveProfileForHud;
+            bool invMoveLeft = invMove.MoveLeft;
+            bool invMoveRight = invMove.MoveRight;
+            bool invMoveUp = invProfile.MoveStickSwipeUpJump && invMove.SwipeUpJump;
+            bool invMoveDown = invProfile.MoveStickSwipeDownDrop && invMove.SwipeDownDrop;
+            bool invJumpHeld = HasFingerForControl(HudControlId.Jump) || invMoveUp;
+            bool invJumpPressed = _jumpPressedThisTick || (invJumpHeld && !_prevInjectedJump);
+
+            TriggersSet invCurrent = PlayerInput.Triggers.Current;
+            TriggersSet invOld = PlayerInput.Triggers.Old;
+            if (invMoveLeft || _prevInjectedLeft) { invCurrent.Left = invMoveLeft; invOld.Left = _prevInjectedLeft; }
+            if (invMoveRight || _prevInjectedRight) { invCurrent.Right = invMoveRight; invOld.Right = _prevInjectedRight; }
+            if (invMoveUp || _prevInjectedUp) { invCurrent.Up = invMoveUp; invOld.Up = _prevInjectedUp; }
+            if (invMoveDown || _prevInjectedDown) { invCurrent.Down = invMoveDown; invOld.Down = _prevInjectedDown; }
+            if (invJumpHeld || _prevInjectedJump) { invCurrent.Jump = invJumpHeld; invOld.Jump = _prevInjectedJump; }
+
+            _prevInjectedAimUseHeld = false;
+            _prevInjectedInteract = false;
+            _prevInjectedLeft = invMoveLeft;
+            _prevInjectedRight = invMoveRight;
+            _prevInjectedUp = invMoveUp;
+            _prevInjectedDown = invMoveDown;
+            _prevInjectedJump = invJumpHeld;
+            _prevInjectedGrapple = false;
+            _prevInjectedSmartCursor = false;
+            _prevInjectedQuickHeal = false;
+            _prevInjectedQuickMana = false;
+            _prevInjectedQuickBuff = false;
+            _prevInjectedQuickMount = false;
+            ClearOneTickPulses();
+
+            LastIntent = new InputIntent(
+                MoveX: invMove.MoveX,
+                MoveY: invMove.MoveY,
+                JumpHeld: invJumpHeld,
+                JumpPressed: invJumpPressed,
+                UseItemHeld: false,
+                AimX: 0f,
+                AimY: 0f,
+                MoveLeft: invMoveLeft,
+                MoveRight: invMoveRight,
+                MoveUp: invMoveUp,
+                MoveDown: invMoveDown,
+                DropPlatformHeld: invMoveDown,
+                GrappleFired: false,
+                GrappleAimX: 0f,
+                GrappleAimY: 0f,
+                InteractPressed: false,
+                SmartCursorPressed: false,
+                LockOnPressed: false,
+                QuickHealPressed: false,
+                QuickManaPressed: false,
+                QuickBuffPressed: false,
+                QuickMountPressed: false,
+                SelectedHotbarSlot: -1,
+                AutoSwingPulse: false);
             return;
         }
 

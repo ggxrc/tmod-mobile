@@ -56,4 +56,48 @@ public class HudVisibilityPolicyTests
 
         Assert.False(HudVisibilityPolicy.ShouldShowGameplayHud(ctx));
     }
+
+    [Fact]
+    public void CanMoveInInventory_AllowsOnlyCommonInventory_EvenWithPassiveModOverlays()
+    {
+        HudVisibilityContext commonInv = ClearContext() with { PlayerInventory = true };
+        Assert.True(HudVisibilityPolicy.CanMoveInInventory(commonInv));
+        Assert.False(HudVisibilityPolicy.ShouldShowGameplayHud(commonInv));
+    }
+
+    [Theory]
+    [InlineData("GameplayNoInventory")]
+    [InlineData("ModDisabled")]
+    [InlineData("NonTouchMode")]
+    [InlineData("GameMenu")]
+    [InlineData("MapFullscreen")]
+    [InlineData("DrawingPlayerChat")]
+    [InlineData("TalkNpc")]
+    [InlineData("ChestWorld")]
+    [InlineData("ChestPortable")]
+    [InlineData("NpcShop")]
+    [InlineData("EditorOpen")]
+    [InlineData("InGameUiOpen")]
+    public void CanMoveInInventory_BlocksAllNonCommonOrModalContexts(string trigger)
+    {
+        HudVisibilityContext baseInv = ClearContext() with { PlayerInventory = true };
+        HudVisibilityContext ctx = trigger switch
+        {
+            "GameplayNoInventory" => ClearContext(),
+            "ModDisabled" => baseInv with { ModEnabled = false },
+            "NonTouchMode" => baseInv with { IsTouchMode = false },
+            "GameMenu" => baseInv with { GameMenu = true },
+            "MapFullscreen" => baseInv with { MapFullscreen = true },
+            "DrawingPlayerChat" => baseInv with { DrawingPlayerChat = true },
+            "TalkNpc" => baseInv with { TalkNpc = 0 },
+            "ChestWorld" => baseInv with { Chest = 0 },
+            "ChestPortable" => baseInv with { Chest = -2 },
+            "NpcShop" => baseInv with { NpcShop = 1 },
+            "EditorOpen" => baseInv with { EditorOpen = true },
+            "InGameUiOpen" => baseInv with { InGameUiOpen = true },
+            _ => baseInv
+        };
+
+        Assert.False(HudVisibilityPolicy.CanMoveInInventory(ctx));
+    }
 }
