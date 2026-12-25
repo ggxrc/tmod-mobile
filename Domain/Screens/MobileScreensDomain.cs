@@ -63,7 +63,7 @@ public sealed class MobileInventoryState
     public InventorySlotSource SelectedSource { get; set; } = InventorySlotSource.None;
     public InventoryItemIdentity SelectedIdentity { get; set; }
     public int ActiveLoadoutIndex { get; set; }
-    public string CraftingFilter { get; set; } = "All";
+    public string CraftingFilter { get; set; } = "Todas";
 
     public static bool IsTabAvailable(MobileInventoryTab tab, bool isJourneyMode, bool isMultiplayer) => tab switch
     {
@@ -513,6 +513,117 @@ public sealed class MobileInventoryState
             return false;
 
         return (nowMs - lastCraftMs) >= repeatIntervalMs;
+    }
+}
+
+public sealed class CraftingHoldState
+{
+    private long? _fingerId;
+    private int _contextToken;
+    private int _recipeIndex = -1;
+    private int _resultItemType;
+    private long _pressStartMs;
+    private long _lastCraftMs;
+    private bool _hasRepeated;
+
+    public bool IsPressing => _fingerId.HasValue && _recipeIndex >= 0;
+    public long? FingerId => _fingerId;
+    public int RecipeIndex => _recipeIndex;
+
+    public void BeginPress(long fingerId, int contextToken, int recipeIndex, int resultItemType, long nowMs)
+    {
+        if (recipeIndex < 0 || resultItemType <= 0)
+        {
+            Stop();
+            return;
+        }
+
+        _fingerId = fingerId;
+        _contextToken = contextToken;
+        _recipeIndex = recipeIndex;
+        _resultItemType = resultItemType;
+        _pressStartMs = nowMs;
+        _lastCraftMs = nowMs;
+        _hasRepeated = false;
+    }
+
+    public bool StepHold(
+        long nowMs,
+        bool isInsideTarget,
+        int currentContextToken,
+        int currentRecipeIndex,
+        bool isRecipeAvailable,
+        out bool shouldCraftNow)
+    {
+        shouldCraftNow = false;
+        if (!IsPressing || !isInsideTarget || !isRecipeAvailable ||
+            currentContextToken != _contextToken || currentRecipeIndex != _recipeIndex)
+        {
+            Stop();
+            return false;
+        }
+
+        long holdDurationMs = Math.Max(0, nowMs - _pressStartMs);
+        if (!_hasRepeated)
+        {
+            if (holdDurationMs < 350)
+                return false;
+
+            _hasRepeated = true;
+            _lastCraftMs = nowMs;
+            shouldCraftNow = true;
+            return true;
+        }
+
+        if (!MobileInventoryState.ShouldCraftRepeat(holdDurationMs, _lastCraftMs, nowMs, 120))
+            return false;
+
+        _lastCraftMs = nowMs;
+        shouldCraftNow = true;
+        return true;
+    }
+
+    public bool OnUp(
+        long fingerId,
+        bool isInsideTarget,
+        int currentContextToken,
+        int currentRecipeIndex,
+        bool isRecipeAvailable,
+        out bool shouldCraftNow)
+    {
+        shouldCraftNow = false;
+        if (!IsPressing || _fingerId != fingerId)
+            return false;
+
+        bool canCraftShortTap = !_hasRepeated &&
+            isInsideTarget &&
+            isRecipeAvailable &&
+            currentContextToken == _contextToken &&
+            currentRecipeIndex == _recipeIndex;
+
+        Stop();
+        if (!canCraftShortTap)
+            return false;
+
+        shouldCraftNow = true;
+        return true;
+    }
+
+    public void Cancel(long? fingerId = null)
+    {
+        if (!fingerId.HasValue || _fingerId == fingerId.Value)
+            Stop();
+    }
+
+    public void Stop()
+    {
+        _fingerId = null;
+        _contextToken = 0;
+        _recipeIndex = -1;
+        _resultItemType = 0;
+        _pressStartMs = 0;
+        _lastCraftMs = 0;
+        _hasRepeated = false;
     }
 }
 

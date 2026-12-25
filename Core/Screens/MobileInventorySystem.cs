@@ -5,10 +5,12 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using ReLogic.Graphics;
 using Terraria;
+using Terraria.Audio;
 using Terraria.DataStructures;
 using Terraria.GameContent;
 using Terraria.GameContent.Creative;
 using Terraria.GameInput;
+using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.UI;
 using tModMobile.Common.Config;
@@ -26,6 +28,7 @@ public sealed class MobileInventorySystem : ModSystem
     public static MobileInventoryState InventoryState { get; } = new();
     public static HighValueTradeGuard TradeGuard { get; } = new();
     public static InventoryUseCommand UseCommand { get; } = new();
+    public static CraftingHoldState CraftHold { get; } = new();
     public static MobileInventoryLayout? CurrentLayout { get; private set; }
 
     private static string _statusText = string.Empty;
@@ -40,6 +43,8 @@ public sealed class MobileInventorySystem : ModSystem
     private static string _lastSlotTapTarget = string.Empty;
     private static bool _housingQueryActive;
     private static int _housingNpcWhoAmI = -1;
+    private static int _selectedRecipeIndex = -1;
+    private static int _craftPageOffset;
 
     public static bool IsActive =>
         !Main.dedServ &&
@@ -108,6 +113,7 @@ public sealed class MobileInventorySystem : ModSystem
                 InventoryState.CancelDrag();
                 UseCommand.Cancel();
                 UseCommand.ClearPending();
+                CraftHold.Stop();
             }
             InventoryState.ReconcileSelection((src, slot) => ProbeIdentity(player, src, slot));
         }
@@ -117,6 +123,7 @@ public sealed class MobileInventorySystem : ModSystem
             InventoryState.ClearSelection();
             UseCommand.Cancel();
             UseCommand.ClearPending();
+            CraftHold.Stop();
         }
 
         return layout;
@@ -298,6 +305,41 @@ public sealed class MobileInventorySystem : ModSystem
             if (layout.IsInsideGridArea(pos))
             {
                 targetId = "inv:gap";
+                return true;
+            }
+        }
+        else if (InventoryState.ActiveTab == MobileInventoryTab.Crafting)
+        {
+            var craftUi = BuildCraftingPanel(layout);
+            for (int i = 0; i < craftUi.Categories.Count; i++)
+            {
+                if (craftUi.Categories[i].Rect.Contains((int)pos.X, (int)pos.Y))
+                {
+                    targetId = $"inv:craft:cat:{craftUi.Categories[i].Label}";
+                    return true;
+                }
+            }
+            for (int i = 0; i < craftUi.Recipes.Count; i++)
+            {
+                if (craftUi.Recipes[i].Rect.Contains((int)pos.X, (int)pos.Y))
+                {
+                    targetId = $"inv:craft:recipe:{craftUi.Recipes[i].RecipeIndex}";
+                    return true;
+                }
+            }
+            if (craftUi.PrevPageRect.Contains((int)pos.X, (int)pos.Y))
+            {
+                targetId = "inv:craft:prev";
+                return true;
+            }
+            if (craftUi.NextPageRect.Contains((int)pos.X, (int)pos.Y))
+            {
+                targetId = "inv:craft:next";
+                return true;
+            }
+            if (craftUi.CraftButtonRect.Contains((int)pos.X, (int)pos.Y))
+            {
+                targetId = "inv:craft:btn";
                 return true;
             }
         }
@@ -491,6 +533,11 @@ public sealed class MobileInventorySystem : ModSystem
                         InventoryState.SelectedSlot,
                         InventoryState.SelectedIdentity);
                 }
+                else if (targetId == "inv:craft:btn")
+                {
+                    int resultType = IsRecipeAvailable(_selectedRecipeIndex) ? Main.recipe[_selectedRecipeIndex].createItem.type : 0;
+                    CraftHold.BeginPress(evt.FingerId, _contextToken, _selectedRecipeIndex, resultType, Environment.TickCount64);
+                }
                 else if (Main.LocalPlayer != null && TryParseSlotTarget(targetId, out InventorySlotSource downSrc, out int downSlot))
                 {
                     InventoryItemIdentity downId = ProbeIdentity(Main.LocalPlayer, downSrc, downSlot);
@@ -519,13 +566,20 @@ public sealed class MobileInventorySystem : ModSystem
                         {
                             _dragged = true;
                             UseCommand.MarkDragged(evt.FingerId);
+                            if (_downTargetId == "inv:craft:btn" && (!HitTest(pos, out string curId) || curId != "inv:craft:btn"))
+                                CraftHold.Cancel(evt.FingerId);
                         }
+                    }
+                    else if (_downTargetId == "inv:craft:btn" && (!HitTest(pos, out string curMoveId) || curMoveId != "inv:craft:btn"))
+                    {
+                        CraftHold.Cancel(evt.FingerId);
                     }
                 }
                 return;
 
             case TouchPhase.Cancel:
                 UseCommand.Cancel(evt.FingerId);
+                CraftHold.Cancel(evt.FingerId);
                 InventoryState.CancelDrag(evt.FingerId);
                 if (_downFingerId == evt.FingerId)
                     ResetTouchTracker();
@@ -549,6 +603,15 @@ public sealed class MobileInventorySystem : ModSystem
                 {
                     InventoryState.CancelDrag(evt.FingerId);
                     TryUseSelected(evt.FingerId, pos, !dragged && hitValid);
+                    return;
+                }
+
+                if (downTarget == "inv:craft:btn")
+                {
+                    InventoryState.CancelDrag(evt.FingerId);
+                    bool available = IsRecipeAvailable(_selectedRecipeIndex);
+                    if (CraftHold.OnUp(evt.FingerId, hitValid, _contextToken, _selectedRecipeIndex, available, out bool craftNow) && craftNow)
+                        TryCraft(_selectedRecipeIndex);
                     return;
                 }
 
@@ -629,6 +692,12 @@ public sealed class MobileInventorySystem : ModSystem
                     return;
                 }
 
+                if (currentTargetId.StartsWith("inv:craft:", StringComparison.Ordinal))
+                {
+                    HandleCraftingTap(currentTargetId);
+                    return;
+                }
+
                 foreach (var btn in BuildTopTabs(layout))
                 {
                     if ($"inv:tab:{btn.Label}" == currentTargetId)
@@ -671,9 +740,14 @@ public sealed class MobileInventorySystem : ModSystem
 
         _housingQueryActive = false;
         _housingNpcWhoAmI = -1;
+        CraftHold.Stop();
 
         switch (tab)
         {
+            case MobileInventoryTab.Crafting:
+                Recipe.FindRecipes();
+                _craftPageOffset = 0;
+                break;
             case MobileInventoryTab.Equipment:
                 Main.EquipPage = 0;
                 break;
@@ -1067,6 +1141,10 @@ public sealed class MobileInventorySystem : ModSystem
             {
                 DrawSlotGroup(spriteBatch, atlas, font, player, BuildEquipmentSlots(layout), stackScale);
             }
+            else if (InventoryState.ActiveTab == MobileInventoryTab.Crafting)
+            {
+                DrawCraftingPanel(spriteBatch, atlas, font, player, layout, textScale, stackScale);
+            }
 
             foreach (var btn in BuildTopTabs(layout))
             {
@@ -1234,5 +1312,344 @@ public sealed class MobileInventorySystem : ModSystem
         HudAtlas.DrawPanel(spriteBatch, rect, new Color(29, 37, 68, 240));
         for (int i = 0; i < lines.Count; i++)
             HudAtlas.DrawLabel(spriteBatch, font, lines[i], new Vector2(rect.X + 10, rect.Y + 10 + i * lineH), Color.White, textScale, outline: false);
+    }
+
+    public override void PostUpdateInput()
+    {
+        if (!CraftHold.IsPressing)
+            return;
+
+        if (!IsActive || !Main.hasFocus || InventoryState.ActiveTab != MobileInventoryTab.Crafting || Main.LocalPlayer == null)
+        {
+            CraftHold.Stop();
+            return;
+        }
+
+        bool isInside = _lastTouchPos.HasValue && HitTest(_lastTouchPos.Value, out string hitId) && hitId == "inv:craft:btn";
+        bool available = IsRecipeAvailable(_selectedRecipeIndex);
+        if (CraftHold.StepHold(Environment.TickCount64, isInside, _contextToken, _selectedRecipeIndex, available, out bool shouldCraftNow) && shouldCraftNow)
+        {
+            if (!TryCraft(_selectedRecipeIndex))
+                CraftHold.Stop();
+        }
+    }
+
+    private static bool IsRecipeAvailable(int recipeIndex)
+    {
+        if (recipeIndex < 0 || recipeIndex >= Main.recipe.Length)
+            return false;
+
+        int count = Math.Min(Main.numAvailableRecipes, Main.availableRecipe.Length);
+        for (int i = 0; i < count; i++)
+        {
+            if (Main.availableRecipe[i] == recipeIndex)
+                return true;
+        }
+        return false;
+    }
+
+    public static bool TryCraft(int recipeIndex)
+    {
+        Player? player = Main.LocalPlayer;
+        if (player == null || !IsActive || !Main.hasFocus || InventoryState.ActiveTab != MobileInventoryTab.Crafting)
+        {
+            CraftHold.Stop();
+            return false;
+        }
+
+        if (!Main.mouseItem.IsAir)
+        {
+            CraftHold.Stop();
+            _statusText = "Esvazie o cursor antes de fabricar.";
+            return false;
+        }
+
+        if (!IsRecipeAvailable(recipeIndex))
+        {
+            CraftHold.Stop();
+            _statusText = "Receita indisponível.";
+            return false;
+        }
+
+        Recipe recipe = Main.recipe[recipeIndex];
+        if (recipe == null || recipe.createItem == null || recipe.createItem.IsAir)
+        {
+            CraftHold.Stop();
+            return false;
+        }
+
+        if (!player.ItemSpace(recipe.createItem).CanTakeItemToPersonalInventory)
+        {
+            CraftHold.Stop();
+            _statusText = "Sem espaço no destino. Libere um espaço e tente novamente.";
+            return false;
+        }
+
+        Main.mouseItem = recipe.createItem.Clone();
+        Main.mouseItem.Prefix(-1);
+        recipe.Create();
+        Item leftover = player.GetItem(Main.myPlayer, Main.mouseItem, GetItemSettings.InventoryUIToInventorySettings);
+        Main.mouseItem = leftover ?? new Item();
+        SoundEngine.PlaySound(SoundID.Grab);
+        Recipe.FindRecipes();
+
+        if (!Main.mouseItem.IsAir)
+        {
+            CraftHold.Stop();
+            _statusText = "Sem espaço no destino. Libere um espaço e tente novamente.";
+            return false;
+        }
+
+        if (!IsRecipeAvailable(_selectedRecipeIndex))
+            CraftHold.Stop();
+
+        _statusText = $"Fabricado: {recipe.createItem.AffixName()}";
+        return true;
+    }
+
+    private static readonly string[] CraftingCategories =
+    {
+        "Todas", "Armas", "Armaduras", "Acessórios", "Poções", "Blocos", "Estações", "Outros"
+    };
+
+    private static bool MatchesCraftingCategory(Item item, string filter)
+    {
+        if (string.IsNullOrEmpty(filter) || filter == "Todas" || filter == "All")
+            return true;
+
+        bool isWeapon = item.damage > 0 && item.pick <= 0 && item.axe <= 0 && item.hammer <= 0;
+        bool isArmor = item.headSlot >= 0 || item.bodySlot >= 0 || item.legSlot >= 0;
+        bool isAccessory = item.accessory;
+        bool isPotion = item.potion || item.healLife > 0 || item.healMana > 0 || item.buffType > 0;
+        bool isStation = item.createTile >= 0 && item.createTile < Main.tileFrameImportant.Length && Main.tileFrameImportant[item.createTile];
+        bool isBlock = (item.createTile >= 0 || item.createWall >= 0) && !isStation;
+
+        return filter switch
+        {
+            "Armas" => isWeapon,
+            "Armaduras" => isArmor,
+            "Acessórios" => isAccessory,
+            "Poções" => isPotion,
+            "Blocos" => isBlock,
+            "Estações" => isStation,
+            "Outros" => !isWeapon && !isArmor && !isAccessory && !isPotion && !isBlock && !isStation,
+            _ => true
+        };
+    }
+
+    private readonly record struct CraftingButton(string Label, Rectangle Rect);
+    private readonly record struct CraftingRecipeEntry(int RecipeIndex, Rectangle Rect);
+    private readonly record struct CraftingPanelUi(
+        Rectangle PanelRect,
+        IReadOnlyList<CraftingButton> Categories,
+        IReadOnlyList<CraftingRecipeEntry> Recipes,
+        Rectangle PrevPageRect,
+        Rectangle NextPageRect,
+        Rectangle CraftButtonRect,
+        int TotalFiltered);
+
+    private static CraftingPanelUi BuildCraftingPanel(MobileInventoryLayout layout)
+    {
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        RectF safe = TouchEngineSystem.CurrentSafeArea;
+        int panelX = (int)MathF.Round(layout.Grid.OriginX);
+        int topTabsBottom = (int)MathF.Round((layout.SecondaryPanelRect.Y > 0 ? layout.SecondaryPanelRect.Y : safe.Y + 8f) + MathF.Max(44f, 44f * s) + 8f);
+        int panelY = Math.Max((int)MathF.Round(layout.Grid.OriginY), topTabsBottom);
+        int panelW = (int)MathF.Round(MathF.Max(320f * s, safe.Right - panelX));
+        int panelH = (int)MathF.Round(MathF.Max(180f * s, layout.ActionsRowRect.Y - panelY - 8f));
+        var panelRect = new Rectangle(panelX, panelY, panelW, panelH);
+
+        int btnH = Math.Max(44, (int)MathF.Round(44f * s));
+        var cats = new List<CraftingButton>(CraftingCategories.Length);
+        int cx = panelX;
+        int cy = panelY;
+        const int gap = 4;
+        for (int i = 0; i < CraftingCategories.Length; i++)
+        {
+            string label = CraftingCategories[i];
+            int w = Math.Max(68, (int)MathF.Round((label.Length * 11f + 20f) * s));
+            if (cx + w > panelRect.Right && cx > panelX)
+            {
+                cx = panelX;
+                cy += btnH + gap;
+            }
+            cats.Add(new CraftingButton(label, new Rectangle(cx, cy, w, btnH)));
+            cx += w + gap;
+        }
+
+        int listTop = cy + btnH + 8;
+        int rowH = Math.Max(44, (int)MathF.Round(46f * s));
+        int footerH = btnH + 6;
+        int listH = Math.Max(rowH, panelRect.Bottom - listTop - footerH);
+        int perPage = Math.Max(1, listH / (rowH + gap));
+
+        var filtered = new List<int>();
+        int availCount = Math.Min(Main.numAvailableRecipes, Main.availableRecipe.Length);
+        for (int i = 0; i < availCount; i++)
+        {
+            int idx = Main.availableRecipe[i];
+            if (idx < 0 || idx >= Main.recipe.Length)
+                continue;
+            Recipe r = Main.recipe[idx];
+            if (r?.createItem == null || r.createItem.IsAir)
+                continue;
+            if (MatchesCraftingCategory(r.createItem, InventoryState.CraftingFilter))
+                filtered.Add(idx);
+        }
+
+        if (_craftPageOffset >= filtered.Count)
+            _craftPageOffset = Math.Max(0, filtered.Count - perPage);
+        if (_craftPageOffset < 0)
+            _craftPageOffset = 0;
+
+        if (filtered.Count > 0 && !filtered.Contains(_selectedRecipeIndex))
+            _selectedRecipeIndex = filtered[0];
+        else if (filtered.Count == 0)
+            _selectedRecipeIndex = -1;
+
+        int listW = (int)MathF.Round(panelW * 0.52f);
+        var entries = new List<CraftingRecipeEntry>(perPage);
+        for (int i = 0; i < perPage && (_craftPageOffset + i) < filtered.Count; i++)
+        {
+            int ry = listTop + i * (rowH + gap);
+            entries.Add(new CraftingRecipeEntry(filtered[_craftPageOffset + i], new Rectangle(panelX, ry, listW, rowH)));
+        }
+
+        int navY = panelRect.Bottom - btnH;
+        var prevRect = new Rectangle(panelX, navY, Math.Max(48, (int)MathF.Round(56f * s)), btnH);
+        var nextRect = new Rectangle(prevRect.Right + gap, navY, Math.Max(48, (int)MathF.Round(56f * s)), btnH);
+
+        int detailX = panelX + listW + 12;
+        int detailW = Math.Max(140, panelRect.Right - detailX);
+        var craftBtnRect = new Rectangle(detailX, navY, Math.Min(detailW, Math.Max(140, (int)MathF.Round(180f * s))), btnH);
+
+        return new CraftingPanelUi(panelRect, cats, entries, prevRect, nextRect, craftBtnRect, filtered.Count);
+    }
+
+    private static void HandleCraftingTap(string targetId)
+    {
+        if (targetId.StartsWith("inv:craft:cat:", StringComparison.Ordinal))
+        {
+            InventoryState.CraftingFilter = targetId["inv:craft:cat:".Length..];
+            _craftPageOffset = 0;
+            CraftHold.Stop();
+            _statusText = string.Empty;
+            return;
+        }
+
+        if (targetId.StartsWith("inv:craft:recipe:", StringComparison.Ordinal))
+        {
+            if (int.TryParse(targetId["inv:craft:recipe:".Length..], out int idx))
+            {
+                _selectedRecipeIndex = idx;
+                CraftHold.Stop();
+                _statusText = string.Empty;
+            }
+            return;
+        }
+
+        if (targetId == "inv:craft:prev")
+        {
+            _craftPageOffset = Math.Max(0, _craftPageOffset - 4);
+            CraftHold.Stop();
+            return;
+        }
+
+        if (targetId == "inv:craft:next")
+        {
+            _craftPageOffset += 4;
+            CraftHold.Stop();
+        }
+    }
+
+    private static void DrawCraftingPanel(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        DynamicSpriteFont font,
+        Player player,
+        MobileInventoryLayout layout,
+        float textScale,
+        float stackScale)
+    {
+        CraftingPanelUi ui = BuildCraftingPanel(layout);
+
+        for (int i = 0; i < ui.Categories.Count; i++)
+        {
+            var cat = ui.Categories[i];
+            bool active = string.Equals(InventoryState.CraftingFilter, cat.Label, StringComparison.Ordinal);
+            HudAtlas.DrawPanel(spriteBatch, cat.Rect, active ? new Color(50, 66, 122, 245) : new Color(29, 37, 68, 220));
+            HudAtlas.DrawLabel(spriteBatch, font, cat.Label, new Vector2(cat.Rect.X + 8, cat.Rect.Y + 10), active ? new Color(0xF5, 0xC5, 0x42) : Color.White, textScale, outline: true);
+        }
+
+        if (ui.TotalFiltered == 0)
+        {
+            HudAtlas.DrawLabel(
+                spriteBatch,
+                font,
+                "Nenhuma receita nesta categoria. Escolha Todas.",
+                new Vector2(ui.PanelRect.X + 8, ui.Categories[^1].Rect.Bottom + 20),
+                Color.LightGray,
+                textScale,
+                outline: true);
+        }
+        else
+        {
+            for (int i = 0; i < ui.Recipes.Count; i++)
+            {
+                var entry = ui.Recipes[i];
+                Recipe r = Main.recipe[entry.RecipeIndex];
+                bool selected = entry.RecipeIndex == _selectedRecipeIndex;
+                HudAtlas.DrawPanel(spriteBatch, entry.Rect, selected ? new Color(50, 66, 122, 245) : new Color(29, 37, 68, 220));
+                if (selected)
+                {
+                    spriteBatch.Draw(atlas, entry.Rect, new Rectangle(HudAtlasMap.HotbarSlotBorder.X, HudAtlasMap.HotbarSlotBorder.Y, HudAtlasMap.HotbarSlotBorder.Width, HudAtlasMap.HotbarSlotBorder.Height), new Color(0xF5, 0xC5, 0x42));
+                }
+
+                Texture2D? tex = HudAtlas.GetItemTexture(r.createItem.type);
+                if (tex != null)
+                {
+                    int iconDim = Math.Max(20, entry.Rect.Height - 10);
+                    float sc = MathF.Min((float)iconDim / tex.Width, (float)iconDim / tex.Height);
+                    int iw = Math.Max(1, (int)MathF.Round(tex.Width * sc));
+                    int ih = Math.Max(1, (int)MathF.Round(tex.Height * sc));
+                    spriteBatch.Draw(tex, new Rectangle(entry.Rect.X + 8, entry.Rect.Y + (entry.Rect.Height - ih) / 2, iw, ih), Color.White);
+                }
+
+                string name = r.createItem.stack > 1 ? $"{r.createItem.Name} ×{r.createItem.stack}" : r.createItem.Name;
+                HudAtlas.DrawLabel(spriteBatch, font, name, new Vector2(entry.Rect.X + entry.Rect.Height + 4, entry.Rect.Y + 10), Color.White, textScale, outline: true);
+            }
+        }
+
+        HudAtlas.DrawPanel(spriteBatch, ui.PrevPageRect, new Color(29, 37, 68, 220));
+        HudAtlas.DrawLabel(spriteBatch, font, "<", new Vector2(ui.PrevPageRect.X + 16, ui.PrevPageRect.Y + 10), Color.White, textScale, outline: true);
+        HudAtlas.DrawPanel(spriteBatch, ui.NextPageRect, new Color(29, 37, 68, 220));
+        HudAtlas.DrawLabel(spriteBatch, font, ">", new Vector2(ui.NextPageRect.X + 16, ui.NextPageRect.Y + 10), Color.White, textScale, outline: true);
+
+        bool canCraft = IsRecipeAvailable(_selectedRecipeIndex);
+        if (canCraft)
+        {
+            Recipe sel = Main.recipe[_selectedRecipeIndex];
+            int dx = ui.CraftButtonRect.X;
+            int dy = ui.Categories[^1].Rect.Bottom + 10;
+            HudAtlas.DrawLabel(spriteBatch, font, sel.createItem.AffixName(), new Vector2(dx, dy), new Color(0xF5, 0xC5, 0x42), textScale, outline: true);
+            dy += (int)MathF.Round(font.LineSpacing * textScale + 6);
+
+            for (int i = 0; i < sel.requiredItem.Count; i++)
+            {
+                Item req = sel.requiredItem[i];
+                if (req == null || req.IsAir)
+                    continue;
+
+                int owned = player.CountItem(req.type);
+                string ingText = $"{req.Name}: {owned}/{req.stack}";
+                HudAtlas.DrawLabel(spriteBatch, font, ingText, new Vector2(dx, dy), owned >= req.stack ? Color.White : Color.IndianRed, stackScale, outline: true);
+                dy += (int)MathF.Round(font.LineSpacing * stackScale + 4);
+                if (dy > ui.CraftButtonRect.Y - 24)
+                    break;
+            }
+        }
+
+        HudAtlas.DrawPanel(spriteBatch, ui.CraftButtonRect, canCraft ? new Color(46, 110, 68, 240) : new Color(29, 37, 68, 120));
+        HudAtlas.DrawLabel(spriteBatch, font, "Fabricar", new Vector2(ui.CraftButtonRect.X + 16, ui.CraftButtonRect.Y + 10), canCraft ? Color.White : Color.Gray, textScale, outline: true);
     }
 }

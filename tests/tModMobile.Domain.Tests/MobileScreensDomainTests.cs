@@ -650,4 +650,58 @@ public class MobileScreensDomainTests
         Assert.False(invState.TrySwitchLoadout(3));
         Assert.Equal(2, invState.ActiveLoadoutIndex);
     }
+
+    [Fact]
+    public void CraftingHoldState_ShortTapAt349MsCraftsOnce_AndRepeatStartsAt350MsAnd120MsInterval()
+    {
+        var hold = new CraftingHoldState();
+
+        // Release at 349ms -> crafts 1 unit
+        hold.BeginPress(fingerId: 1, contextToken: 5, recipeIndex: 12, resultItemType: 20, nowMs: 1000);
+        Assert.False(hold.StepHold(1349, isInsideTarget: true, currentContextToken: 5, currentRecipeIndex: 12, isRecipeAvailable: true, out bool craftAt349));
+        Assert.False(craftAt349);
+        Assert.True(hold.OnUp(1, isInsideTarget: true, currentContextToken: 5, currentRecipeIndex: 12, isRecipeAvailable: true, out bool craftOnShortUp));
+        Assert.True(craftOnShortUp);
+        Assert.False(hold.IsPressing);
+
+        // Hold to 350ms -> starts repeat (1st unit), 469ms -> still 1, 470ms -> 2nd unit, Up -> 0 extra
+        hold.BeginPress(fingerId: 2, contextToken: 5, recipeIndex: 12, resultItemType: 20, nowMs: 2000);
+        Assert.True(hold.StepHold(2350, isInsideTarget: true, currentContextToken: 5, currentRecipeIndex: 12, isRecipeAvailable: true, out bool craftAt350));
+        Assert.True(craftAt350);
+        Assert.False(hold.StepHold(2469, isInsideTarget: true, currentContextToken: 5, currentRecipeIndex: 12, isRecipeAvailable: true, out bool craftAt469));
+        Assert.False(craftAt469);
+        Assert.True(hold.StepHold(2470, isInsideTarget: true, currentContextToken: 5, currentRecipeIndex: 12, isRecipeAvailable: true, out bool craftAt470));
+        Assert.True(craftAt470);
+
+        // Release after repeat -> no extra craft
+        Assert.False(hold.OnUp(2, isInsideTarget: true, currentContextToken: 5, currentRecipeIndex: 12, isRecipeAvailable: true, out bool craftOnRepeatUp));
+        Assert.False(craftOnRepeatUp);
+    }
+
+    [Fact]
+    public void CraftingHoldState_DroppedFramesDoNotAccumulate_AndInvalidationStopsRepeat()
+    {
+        var hold = new CraftingHoldState();
+        hold.BeginPress(fingerId: 3, contextToken: 1, recipeIndex: 4, resultItemType: 9, nowMs: 0);
+        Assert.True(hold.StepHold(350, true, 1, 4, true, out bool first));
+        Assert.True(first);
+
+        // Jump 700ms (dropped frames) -> only 1 craft, next tick at +100ms does not fire
+        Assert.True(hold.StepHold(1050, true, 1, 4, true, out bool afterDrop));
+        Assert.True(afterDrop);
+        Assert.False(hold.StepHold(1150, true, 1, 4, true, out bool tooSoon));
+        Assert.False(tooSoon);
+
+        // Leaving target, recipe unavailable, recipe change, context change, or Cancel stops repeat
+        Assert.False(hold.StepHold(1300, isInsideTarget: false, 1, 4, true, out _));
+        Assert.False(hold.IsPressing);
+
+        hold.BeginPress(4, 1, 4, 9, 2000);
+        Assert.False(hold.StepHold(2350, true, 1, 4, isRecipeAvailable: false, out _));
+        Assert.False(hold.IsPressing);
+
+        hold.BeginPress(5, 1, 4, 9, 3000);
+        hold.Cancel(5);
+        Assert.False(hold.OnUp(5, true, 1, 4, true, out _));
+    }
 }
