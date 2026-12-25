@@ -1,6 +1,7 @@
 using Terraria;
 using Terraria.ModLoader;
 using tModMobile.Common.Config;
+using tModMobile.Core.Screens;
 using tModMobile.Core.Touch;
 using tModMobile.Domain.Input;
 using InputMode = tModMobile.Domain.Input.InputMode;
@@ -9,6 +10,8 @@ namespace tModMobile.Core.Input;
 
 public sealed class MobileControlPlayer : ModPlayer
 {
+    private int _restoreEquippedSlot = -1;
+
     public override void SetControls()
     {
         if (Main.dedServ ||
@@ -19,6 +22,12 @@ public sealed class MobileControlPlayer : ModPlayer
             return;
         }
 
+        if (_restoreEquippedSlot >= 0 && Player.itemAnimation == 0 && Player.reuseDelay == 0)
+        {
+            Player.selectedItem = _restoreEquippedSlot;
+            _restoreEquippedSlot = -1;
+        }
+
         InputIntent intent = TouchEngineSystem.CurrentIntent;
 
         if (intent.SelectedHotbarSlot >= 0 && intent.SelectedHotbarSlot <= 9)
@@ -27,12 +36,24 @@ public sealed class MobileControlPlayer : ModPlayer
         bool canAct = !Player.frozen && !Player.stoned && !Player.webbed;
         if (!canAct)
         {
+            if (MobileInventorySystem.TryConsumePendingUse(Player, out _))
+                MobileInventorySystem.ReportUseFailed();
             Player.controlUseItem = false;
             return;
         }
 
         if (intent.DropPlatformHeld)
             Player.controlDown = true;
+
+        if (MobileInventorySystem.TryConsumePendingUse(Player, out int invUseSlot))
+        {
+            if (_restoreEquippedSlot < 0)
+                _restoreEquippedSlot = Player.selectedItem;
+            Player.selectedItem = invUseSlot;
+            Player.releaseUseItem = true;
+            Player.controlUseItem = true;
+            return;
+        }
 
         if (intent.UseItemHeld)
             Player.controlUseItem = true;
@@ -48,6 +69,18 @@ public sealed class MobileControlPlayer : ModPlayer
         {
             Player.releaseUseItem = true;
             Player.controlUseItem = true;
+        }
+    }
+
+    public override void PostUpdate()
+    {
+        if (_restoreEquippedSlot >= 0 &&
+            Player.whoAmI == Main.myPlayer &&
+            Player.itemAnimation == 0 &&
+            Player.reuseDelay == 0)
+        {
+            Player.selectedItem = _restoreEquippedSlot;
+            _restoreEquippedSlot = -1;
         }
     }
 }

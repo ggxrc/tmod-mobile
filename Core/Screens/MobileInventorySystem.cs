@@ -25,9 +25,12 @@ public sealed class MobileInventorySystem : ModSystem
 {
     public static MobileInventoryState InventoryState { get; } = new();
     public static HighValueTradeGuard TradeGuard { get; } = new();
+    public static InventoryUseCommand UseCommand { get; } = new();
     public static MobileInventoryLayout? CurrentLayout { get; private set; }
 
     private static string _statusText = string.Empty;
+    private static int _contextToken = 1;
+    private static (bool Inv, int Chest, int Shop, int Talk) _lastInvContext;
     private static long? _downFingerId;
     private static string _downTargetId = string.Empty;
     private static PointF _downPos;
@@ -92,11 +95,98 @@ public sealed class MobileInventorySystem : ModSystem
         CurrentLayout = layout;
 
         if (player != null)
+        {
+            var invCtx = (Main.playerInventory, player.chest, Main.npcShop, player.talkNPC);
+            if (invCtx != _lastInvContext)
+            {
+                _lastInvContext = invCtx;
+                _contextToken++;
+                UseCommand.Cancel();
+                UseCommand.ClearPending();
+            }
             InventoryState.ReconcileSelection((src, slot) => ProbeIdentity(player, src, slot));
+        }
         else
+        {
             InventoryState.ClearSelection();
+            UseCommand.Cancel();
+            UseCommand.ClearPending();
+        }
 
         return layout;
+    }
+
+    private static bool IsItemUsable(Item? item) =>
+        item != null &&
+        !item.IsAir &&
+        item.type > 0 &&
+        item.stack > 0 &&
+        (item.useStyle > 0 || item.potion || item.healLife > 0 || item.healMana > 0 || item.buffType > 0 || item.consumable);
+
+    public static bool TryUseSelected(long fingerId, PointF pos, bool isUpInsideButton)
+    {
+        _ = pos;
+        Player? player = Main.LocalPlayer;
+        if (player == null || !IsActive || !TouchEngineSystem.HudBridge.CanMoveInInventory)
+        {
+            UseCommand.Cancel(fingerId);
+            return false;
+        }
+
+        if (player.frozen || player.stoned || player.webbed)
+        {
+            UseCommand.Cancel(fingerId);
+            _statusText = "Não foi possível usar este item agora.";
+            return false;
+        }
+
+        InventorySlotSource src = InventoryState.SelectedSource;
+        int slot = InventoryState.SelectedSlot;
+        InventoryItemIdentity liveIdentity = ProbeIdentity(player, src, slot);
+        bool usableNow = IsItemUsable(ResolveItem(player, src, slot));
+
+        bool confirmed = UseCommand.TryConfirmOnUp(
+            fingerId,
+            isUpInsideButton,
+            _contextToken,
+            src,
+            slot,
+            liveIdentity,
+            usableNow,
+            out _);
+
+        if (!confirmed && isUpInsideButton)
+            _statusText = "O item mudou. Confira a seleção e tente novamente.";
+
+        return confirmed;
+    }
+
+    public static bool TryConsumePendingUse(Player player, out int slotIndex)
+    {
+        slotIndex = -1;
+        if (!IsActive || !TouchEngineSystem.HudBridge.CanMoveInInventory)
+        {
+            UseCommand.ClearPending();
+            return false;
+        }
+
+        if (!UseCommand.ConsumePendingUse(_contextToken, (src, slot) => ProbeIdentity(player, src, slot), out PendingUseRequest req))
+            return false;
+
+        Item? item = ResolveItem(player, req.Source, req.SlotIndex);
+        if (!IsItemUsable(item))
+        {
+            _statusText = "Não foi possível usar este item agora.";
+            return false;
+        }
+
+        slotIndex = req.SlotIndex;
+        return true;
+    }
+
+    public static void ReportUseFailed()
+    {
+        _statusText = "Não foi possível usar este item agora.";
     }
 
     private static InventoryItemIdentity ProbeIdentity(Player player, InventorySlotSource source, int slotIndex)
@@ -180,6 +270,15 @@ public sealed class MobileInventorySystem : ModSystem
                 _downTargetId = targetId;
                 _downPos = pos;
                 _dragged = false;
+                if (targetId == "inv:act:Usar item")
+                {
+                    UseCommand.BeginDown(
+                        evt.FingerId,
+                        _contextToken,
+                        InventoryState.SelectedSource,
+                        InventoryState.SelectedSlot,
+                        InventoryState.SelectedIdentity);
+                }
                 return;
 
             case TouchPhase.Move:
@@ -189,27 +288,38 @@ public sealed class MobileInventorySystem : ModSystem
                     float dx = pos.X - _downPos.X;
                     float dy = pos.Y - _downPos.Y;
                     if (dx * dx + dy * dy > thresh * thresh)
+                    {
                         _dragged = true;
+                        UseCommand.MarkDragged(evt.FingerId);
+                    }
                 }
                 return;
 
             case TouchPhase.Cancel:
+                UseCommand.Cancel(evt.FingerId);
                 if (_downFingerId == evt.FingerId)
                     ResetTouchTracker();
                 return;
 
             case TouchPhase.Up:
                 if (_downFingerId != evt.FingerId)
+                {
+                    UseCommand.Cancel(evt.FingerId);
                     return;
+                }
 
                 bool dragged = _dragged;
                 string downTarget = _downTargetId;
                 ResetTouchTracker();
 
-                if (dragged || string.IsNullOrEmpty(downTarget))
+                bool hitValid = HitTest(pos, out string currentTargetId) && currentTargetId == downTarget;
+                if (downTarget == "inv:act:Usar item")
+                {
+                    TryUseSelected(evt.FingerId, pos, !dragged && hitValid);
                     return;
+                }
 
-                if (!HitTest(pos, out string currentTargetId) || currentTargetId != downTarget)
+                if (dragged || string.IsNullOrEmpty(downTarget) || !hitValid)
                     return;
 
                 MobileInventoryLayout layout = CurrentLayout ?? RefreshLayoutAndSelection();
@@ -359,6 +469,16 @@ public sealed class MobileInventorySystem : ModSystem
                 int price = player.inventory[targetSlot].value;
                 _statusText = TradeGuard.RequiresSecondTap(targetSlot, price) ? "Toque novamente!" : "Confirmado";
             });
+        }
+
+        if (InventoryUseCommand.CanOfferUseSelected(
+            InventoryState.SelectedSource,
+            InventoryState.SelectedSlot,
+            InventoryState.SelectedIdentity,
+            IsItemUsable(ResolveItem(player, InventoryState.SelectedSource, InventoryState.SelectedSlot)),
+            TouchEngineSystem.HudBridge.CanMoveInInventory))
+        {
+            Add("Usar item", 96, () => { });
         }
 
         return list;

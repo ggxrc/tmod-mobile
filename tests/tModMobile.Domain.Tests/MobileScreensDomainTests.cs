@@ -351,4 +351,63 @@ public class MobileScreensDomainTests
         Assert.True(box.Bottom <= safe.Bottom);
         Assert.False(box.Contains(finger.X, finger.Y));
     }
+
+    [Fact]
+    public void InventoryUseCommand_CanOfferUseSelected_OnlyForUsableCommonInventorySelection()
+    {
+        var potion = new InventoryItemIdentity(ItemType: 28, Prefix: 0, Stack: 3, Favorited: false);
+        Assert.True(InventoryUseCommand.CanOfferUseSelected(InventorySlotSource.MainInventory, 14, potion, isUsableItem: true, isCommonInventory: true));
+
+        Assert.False(InventoryUseCommand.CanOfferUseSelected(InventorySlotSource.MainInventory, 14, default, isUsableItem: true, isCommonInventory: true));
+        Assert.False(InventoryUseCommand.CanOfferUseSelected(InventorySlotSource.MainInventory, 14, potion, isUsableItem: false, isCommonInventory: true));
+        Assert.False(InventoryUseCommand.CanOfferUseSelected(InventorySlotSource.MainInventory, 14, potion, isUsableItem: true, isCommonInventory: false));
+        Assert.False(InventoryUseCommand.CanOfferUseSelected(InventorySlotSource.Coins, 50, potion, isUsableItem: true, isCommonInventory: true));
+    }
+
+    [Fact]
+    public void InventoryUseCommand_TryConfirmUseOnUp_ConfirmsOnceAndBlocksInvalidTransitions()
+    {
+        var potion = new InventoryItemIdentity(ItemType: 28, Prefix: 0, Stack: 3, Favorited: false);
+        var state = new InventoryUseCommand();
+
+        // Valid confirmation consumes once
+        state.BeginDown(fingerId: 7, contextToken: 1, InventorySlotSource.MainInventory, 14, potion);
+        Assert.True(state.TryConfirmOnUp(
+            fingerId: 7,
+            isUpInsideButton: true,
+            currentContextToken: 1,
+            InventorySlotSource.MainInventory,
+            14,
+            potion,
+            isUsableNow: true,
+            out PendingUseRequest req));
+        Assert.Equal(14, req.SlotIndex);
+        Assert.True(state.ConsumePendingUse(1, (_, _) => potion, out PendingUseRequest consumed));
+        Assert.Equal(14, consumed.SlotIndex);
+        Assert.False(state.ConsumePendingUse(1, (_, _) => potion, out _));
+
+        // Drag blocks confirmation
+        state.BeginDown(fingerId: 8, contextToken: 1, InventorySlotSource.MainInventory, 14, potion);
+        state.MarkDragged(8);
+        Assert.False(state.TryConfirmOnUp(8, true, 1, InventorySlotSource.MainInventory, 14, potion, true, out _));
+
+        // Up outside button blocks confirmation
+        state.BeginDown(fingerId: 9, contextToken: 1, InventorySlotSource.MainInventory, 14, potion);
+        Assert.False(state.TryConfirmOnUp(9, false, 1, InventorySlotSource.MainInventory, 14, potion, true, out _));
+
+        // Cancel blocks confirmation
+        state.BeginDown(fingerId: 10, contextToken: 1, InventorySlotSource.MainInventory, 14, potion);
+        state.Cancel(10);
+        Assert.False(state.TryConfirmOnUp(10, true, 1, InventorySlotSource.MainInventory, 14, potion, true, out _));
+
+        // Changed origin or empty slot or context change blocks confirmation
+        state.BeginDown(fingerId: 11, contextToken: 1, InventorySlotSource.MainInventory, 14, potion);
+        Assert.False(state.TryConfirmOnUp(11, true, 1, InventorySlotSource.MainInventory, 15, potion, true, out _));
+
+        state.BeginDown(fingerId: 12, contextToken: 1, InventorySlotSource.MainInventory, 14, potion);
+        Assert.False(state.TryConfirmOnUp(12, true, 1, InventorySlotSource.MainInventory, 14, default, true, out _));
+
+        state.BeginDown(fingerId: 13, contextToken: 1, InventorySlotSource.MainInventory, 14, potion);
+        Assert.False(state.TryConfirmOnUp(13, true, 2, InventorySlotSource.MainInventory, 14, potion, true, out _));
+    }
 }

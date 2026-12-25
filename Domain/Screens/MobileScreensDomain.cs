@@ -764,3 +764,128 @@ public sealed record MobileInventoryLayout(
         return new RectF(x, y, rect.Width, rect.Height);
     }
 }
+
+public readonly record struct PendingUseRequest(
+    InventorySlotSource Source,
+    int SlotIndex,
+    InventoryItemIdentity Identity,
+    int ContextToken);
+
+public sealed class InventoryUseCommand
+{
+    private long? _downFingerId;
+    private int _downContextToken;
+    private InventorySlotSource _downSource;
+    private int _downSlot = -1;
+    private InventoryItemIdentity _downIdentity;
+    private bool _dragged;
+    private PendingUseRequest? _pending;
+
+    public bool HasPending => _pending.HasValue;
+
+    public static bool CanOfferUseSelected(
+        InventorySlotSource source,
+        int slotIndex,
+        in InventoryItemIdentity identity,
+        bool isUsableItem,
+        bool isCommonInventory)
+    {
+        return isCommonInventory
+            && source == InventorySlotSource.MainInventory
+            && slotIndex >= 0
+            && slotIndex < 50
+            && !identity.IsEmpty
+            && isUsableItem;
+    }
+
+    public void BeginDown(
+        long fingerId,
+        int contextToken,
+        InventorySlotSource source,
+        int slotIndex,
+        in InventoryItemIdentity identity)
+    {
+        _downFingerId = fingerId;
+        _downContextToken = contextToken;
+        _downSource = source;
+        _downSlot = slotIndex;
+        _downIdentity = identity;
+        _dragged = false;
+    }
+
+    public void MarkDragged(long fingerId)
+    {
+        if (_downFingerId == fingerId)
+            _dragged = true;
+    }
+
+    public void Cancel(long? fingerId = null)
+    {
+        if (!fingerId.HasValue || _downFingerId == fingerId.Value)
+        {
+            _downFingerId = null;
+            _downContextToken = 0;
+            _downSource = InventorySlotSource.None;
+            _downSlot = -1;
+            _downIdentity = default;
+            _dragged = false;
+        }
+    }
+
+    public void ClearPending() => _pending = null;
+
+    public bool TryConfirmOnUp(
+        long fingerId,
+        bool isUpInsideButton,
+        int currentContextToken,
+        InventorySlotSource currentSource,
+        int currentSlot,
+        in InventoryItemIdentity currentIdentity,
+        bool isUsableNow,
+        out PendingUseRequest request)
+    {
+        request = default;
+        bool valid = _downFingerId == fingerId
+            && !_dragged
+            && isUpInsideButton
+            && _downContextToken == currentContextToken
+            && _downSource == InventorySlotSource.MainInventory
+            && _downSource == currentSource
+            && _downSlot >= 0
+            && _downSlot == currentSlot
+            && !_downIdentity.IsEmpty
+            && _downIdentity.MatchesItem(currentIdentity)
+            && isUsableNow;
+
+        Cancel(fingerId);
+        if (!valid)
+            return false;
+
+        request = new PendingUseRequest(currentSource, currentSlot, currentIdentity, currentContextToken);
+        _pending = request;
+        return true;
+    }
+
+    public bool ConsumePendingUse(
+        int currentContextToken,
+        Func<InventorySlotSource, int, InventoryItemIdentity> probe,
+        out PendingUseRequest request)
+    {
+        request = default;
+        if (!_pending.HasValue)
+            return false;
+
+        PendingUseRequest candidate = _pending.Value;
+        _pending = null;
+
+        if (candidate.ContextToken != currentContextToken)
+            return false;
+
+        InventoryItemIdentity live = probe(candidate.Source, candidate.SlotIndex);
+        if (!candidate.Identity.MatchesItem(live))
+            return false;
+
+        request = candidate with { Identity = live };
+        return true;
+    }
+}
