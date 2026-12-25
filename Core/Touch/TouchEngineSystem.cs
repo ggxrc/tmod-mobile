@@ -44,7 +44,7 @@ public sealed class TouchEngineSystem : ModSystem
     public static GameTime LastGameTime { get; private set; } = new();
     public static bool HasUnclaimedWorldUse { get; private set; }
 
-    private static (bool GameMenu, bool Inventory, bool Map, bool Editor, bool InGameUi, bool TouchMode, int ProfileIndex, bool WindowActive, bool AtlasLoaded) _lastContextKey;
+    private static (bool GameMenu, int MenuMode, Type? MenuUiStateType, bool Inventory, bool Map, bool Editor, bool InGameUi, bool TouchMode, int ProfileIndex, bool WindowActive, bool AtlasLoaded) _lastContextKey;
     private static int _contextGeneration;
 
     public static void CancelContext()
@@ -56,14 +56,16 @@ public sealed class TouchEngineSystem : ModSystem
         HudBridge.Reset();
         Injector.ReleaseAll();
         UniversalModUiSystem.CancelContext();
-        MobileMainMenuSystem.CancelContext();
+        MobileMainMenuSystem.ResetContext();
         CurrentIntent = InputIntent.Empty;
         LatestGesture = default;
         HasUnclaimedWorldUse = false;
     }
 
-    private static (bool, bool, bool, bool, bool, bool, int, bool, bool) CaptureContextKey() => (
+    private static (bool, int, Type?, bool, bool, bool, bool, bool, int, bool, bool) CaptureContextKey() => (
         Main.gameMenu,
+        Main.gameMenu ? Main.menuMode : -1,
+        Main.gameMenu ? Main.MenuUI?.CurrentState?.GetType() : null,
         Main.playerInventory,
         Main.mapFullscreen,
         TouchControlsEditorSystem.IsEditorOpen,
@@ -186,15 +188,19 @@ public sealed class TouchEngineSystem : ModSystem
                     {
                         MobileInventorySystem.ProcessTouchEvent(touchEvent, screenPos, target.Id);
                     }
+                    else if (target.Id.StartsWith("menu:", StringComparison.Ordinal))
+                    {
+                        MobileMainMenuSystem.ProcessTouchEvent(touchEvent, screenPos, target.Id);
+                    }
                     else if (target.Id.StartsWith("modui:", StringComparison.Ordinal))
                     {
                         UniversalModUiSystem.ProcessTouchEvent(touchEvent, screenPos, target.Id);
                         if (!target.Consumed && Main.gameMenu)
-                            MobileMainMenuSystem.ProcessTouchEvent(touchEvent, screenPos);
+                            MobileMainMenuSystem.ProcessTouchEvent(touchEvent, screenPos, target.Id);
                     }
                     else if (Main.gameMenu)
                     {
-                        MobileMainMenuSystem.ProcessTouchEvent(touchEvent, screenPos);
+                        MobileMainMenuSystem.ProcessTouchEvent(touchEvent, screenPos, target.Id);
                     }
                     break;
 
@@ -308,6 +314,9 @@ public sealed class TouchEngineSystem : ModSystem
 
         if (MobileInventorySystem.HitTest(pos, out string invId))
             return new TouchTarget(TouchLayer.Ui, invId, Consumed: true);
+
+        if (Main.gameMenu && MobileMainMenuSystem.HitTest(pos, out string menuId, out bool menuConsumed))
+            return new TouchTarget(TouchLayer.Ui, menuId, Consumed: menuConsumed);
 
         if (UniversalModUiSystem.HitTestExternalUi(pos, out string extId))
             return new TouchTarget(TouchLayer.Ui, extId, Consumed: false);
