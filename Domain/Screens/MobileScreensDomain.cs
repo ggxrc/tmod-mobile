@@ -14,7 +14,23 @@ public enum InventorySlotSource
     Ammo = 3,
     Chest = 4,
     Shop = 5,
-    Trash = 6
+    Trash = 6,
+    Equipment = 7
+}
+
+public enum TransferRejectReason
+{
+    None = 0,
+    NoActiveDrag = 1,
+    FingerMismatch = 2,
+    ContextChanged = 3,
+    InvalidTarget = 4,
+    SameSlot = 5,
+    CursorOccupied = 6,
+    OriginChanged = 7,
+    DestinationFull = 8,
+    FavoritedProtected = 9,
+    Cancelled = 10
 }
 
 public readonly record struct InventoryItemIdentity(
@@ -47,6 +63,160 @@ public sealed class MobileInventoryState
     public InventoryItemIdentity SelectedIdentity { get; set; }
     public int ActiveLoadoutIndex { get; set; }
     public string CraftingFilter { get; set; } = "All";
+
+    public long? DragFingerId { get; private set; }
+    public int DragContextToken { get; private set; }
+    public InventorySlotSource DragSource { get; private set; } = InventorySlotSource.None;
+    public int DragSlot { get; private set; } = -1;
+    public InventoryItemIdentity DragIdentity { get; private set; }
+    public bool IsDragging => DragFingerId.HasValue && DragSource != InventorySlotSource.None && DragSlot >= 0 && !DragIdentity.IsEmpty;
+
+    public void BeginDrag(long fingerId, int contextToken, InventorySlotSource source, int slotIndex, InventoryItemIdentity identity)
+    {
+        if (source == InventorySlotSource.None || slotIndex < 0 || identity.IsEmpty)
+        {
+            CancelDrag(fingerId);
+            return;
+        }
+
+        DragFingerId = fingerId;
+        DragContextToken = contextToken;
+        DragSource = source;
+        DragSlot = slotIndex;
+        DragIdentity = identity;
+    }
+
+    public void CancelDrag(long? fingerId = null)
+    {
+        if (!fingerId.HasValue || DragFingerId == fingerId.Value)
+        {
+            DragFingerId = null;
+            DragContextToken = 0;
+            DragSource = InventorySlotSource.None;
+            DragSlot = -1;
+            DragIdentity = default;
+        }
+    }
+
+    public bool IsSelectionCurrent(Func<InventorySlotSource, int, InventoryItemIdentity> probe)
+    {
+        if (SelectedSource == InventorySlotSource.None || SelectedSlot < 0)
+            return false;
+
+        InventoryItemIdentity current = probe(SelectedSource, SelectedSlot);
+        if (SelectedIdentity.IsEmpty)
+            return current.IsEmpty;
+
+        return current == SelectedIdentity;
+    }
+
+    public TransferRejectReason ValidateTransfer(
+        long fingerId,
+        int currentContextToken,
+        bool cursorOccupied,
+        in InventoryItemIdentity liveOrigin,
+        InventorySlotSource dstSource,
+        int dstSlot,
+        in InventoryItemIdentity liveDst,
+        int dstMaxStack,
+        bool dstAcceptsItem)
+    {
+        if (!IsDragging)
+            return TransferRejectReason.NoActiveDrag;
+
+        if (DragFingerId != fingerId)
+            return TransferRejectReason.FingerMismatch;
+
+        if (DragContextToken != currentContextToken)
+            return TransferRejectReason.ContextChanged;
+
+        if (dstSource == InventorySlotSource.None || dstSlot < 0)
+            return TransferRejectReason.InvalidTarget;
+
+        if (dstSource == DragSource && dstSlot == DragSlot)
+            return TransferRejectReason.SameSlot;
+
+        if (cursorOccupied)
+            return TransferRejectReason.CursorOccupied;
+
+        if (DragIdentity.IsEmpty || liveOrigin != DragIdentity)
+            return TransferRejectReason.OriginChanged;
+
+        if (dstSource == InventorySlotSource.Trash && DragIdentity.Favorited)
+            return TransferRejectReason.FavoritedProtected;
+
+        if (!dstAcceptsItem)
+            return TransferRejectReason.DestinationFull;
+
+        if (!liveDst.IsEmpty && liveDst.MatchesItem(DragIdentity) && liveDst.Stack >= dstMaxStack)
+            return TransferRejectReason.DestinationFull;
+
+        return TransferRejectReason.None;
+    }
+
+    public bool TryApplyConservingTransfer(
+        long fingerId,
+        int currentContextToken,
+        bool cursorOccupied,
+        InventoryItemIdentity[] slots,
+        int dstSlot,
+        int maxStack,
+        out TransferRejectReason reason)
+    {
+        if (DragSource != InventorySlotSource.MainInventory || DragSlot < 0 || DragSlot >= slots.Length)
+        {
+            reason = TransferRejectReason.InvalidTarget;
+            CancelDrag(fingerId);
+            return false;
+        }
+
+        if (dstSlot < 0 || dstSlot >= slots.Length)
+        {
+            reason = TransferRejectReason.InvalidTarget;
+            CancelDrag(fingerId);
+            return false;
+        }
+
+        InventoryItemIdentity liveOrigin = slots[DragSlot];
+        InventoryItemIdentity liveDst = slots[dstSlot];
+        reason = ValidateTransfer(
+            fingerId,
+            currentContextToken,
+            cursorOccupied,
+            liveOrigin,
+            InventorySlotSource.MainInventory,
+            dstSlot,
+            liveDst,
+            maxStack,
+            dstAcceptsItem: true);
+
+        int srcSlot = DragSlot;
+        CancelDrag(fingerId);
+        if (reason != TransferRejectReason.None)
+            return false;
+
+        if (liveDst.IsEmpty)
+        {
+            slots[dstSlot] = liveOrigin;
+            slots[srcSlot] = default;
+        }
+        else if (liveDst.MatchesItem(liveOrigin) && liveDst.Stack < maxStack)
+        {
+            int space = maxStack - liveDst.Stack;
+            int move = Math.Min(space, liveOrigin.Stack);
+            slots[dstSlot] = liveDst with { Stack = liveDst.Stack + move };
+            int rem = liveOrigin.Stack - move;
+            slots[srcSlot] = rem > 0 ? liveOrigin with { Stack = rem } : default;
+        }
+        else
+        {
+            slots[dstSlot] = liveOrigin;
+            slots[srcSlot] = liveDst;
+        }
+
+        SelectSlot(InventorySlotSource.MainInventory, dstSlot, slots[dstSlot]);
+        return true;
+    }
 
     public void SelectSlot(InventorySlotSource source, int slotIndex, InventoryItemIdentity identity)
     {

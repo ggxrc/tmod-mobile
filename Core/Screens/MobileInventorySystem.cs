@@ -36,6 +36,8 @@ public sealed class MobileInventorySystem : ModSystem
     private static PointF _downPos;
     private static PointF? _lastTouchPos;
     private static bool _dragged;
+    private static long _lastSlotTapTicks;
+    private static string _lastSlotTapTarget = string.Empty;
 
     public static bool IsActive =>
         !Main.dedServ &&
@@ -101,6 +103,7 @@ public sealed class MobileInventorySystem : ModSystem
             {
                 _lastInvContext = invCtx;
                 _contextToken++;
+                InventoryState.CancelDrag();
                 UseCommand.Cancel();
                 UseCommand.ClearPending();
             }
@@ -108,6 +111,7 @@ public sealed class MobileInventorySystem : ModSystem
         }
         else
         {
+            InventoryState.CancelDrag();
             InventoryState.ClearSelection();
             UseCommand.Cancel();
             UseCommand.ClearPending();
@@ -253,10 +257,151 @@ public sealed class MobileInventorySystem : ModSystem
         return false;
     }
 
+    private static bool TryParseSlotTarget(string targetId, out InventorySlotSource source, out int slotIndex)
+    {
+        source = InventorySlotSource.None;
+        slotIndex = -1;
+        if (string.IsNullOrEmpty(targetId) || !targetId.StartsWith("inv:slot:", StringComparison.Ordinal))
+            return false;
+
+        string[] parts = targetId.Split(':');
+        if (parts.Length == 4 &&
+            int.TryParse(parts[2], out int srcInt) &&
+            int.TryParse(parts[3], out int idx))
+        {
+            source = (InventorySlotSource)srcInt;
+            slotIndex = idx;
+            return source != InventorySlotSource.None && slotIndex >= 0;
+        }
+
+        return false;
+    }
+
+    private static bool ResolveSlotContext(
+        Player player,
+        InventorySlotSource source,
+        int slotIndex,
+        out Item[]? array,
+        out int context,
+        out int arrayIndex)
+    {
+        array = null;
+        context = ItemSlot.Context.InventoryItem;
+        arrayIndex = -1;
+
+        switch (source)
+        {
+            case InventorySlotSource.MainInventory when slotIndex >= 0 && slotIndex < 50:
+                array = player.inventory;
+                context = ItemSlot.Context.InventoryItem;
+                arrayIndex = slotIndex;
+                return true;
+            case InventorySlotSource.Coins when slotIndex >= 50 && slotIndex < 54:
+                array = player.inventory;
+                context = ItemSlot.Context.InventoryCoin;
+                arrayIndex = slotIndex;
+                return true;
+            case InventorySlotSource.Ammo when slotIndex >= 54 && slotIndex < 58:
+                array = player.inventory;
+                context = ItemSlot.Context.InventoryAmmo;
+                arrayIndex = slotIndex;
+                return true;
+            case InventorySlotSource.Equipment when slotIndex >= 0 && slotIndex < player.armor.Length:
+                array = player.armor;
+                context = slotIndex switch
+                {
+                    < 3 => ItemSlot.Context.EquipArmor,
+                    < 10 => ItemSlot.Context.EquipAccessory,
+                    < 13 => ItemSlot.Context.EquipArmorVanity,
+                    _ => ItemSlot.Context.EquipAccessoryVanity
+                };
+                arrayIndex = slotIndex;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    public static bool TryTransfer(long fingerId, InventorySlotSource dstSource, int dstSlot)
+    {
+        Player? player = Main.LocalPlayer;
+        if (player == null || !IsActive || !Main.hasFocus)
+        {
+            InventoryState.CancelDrag(fingerId);
+            return false;
+        }
+
+        InventorySlotSource srcSource = InventoryState.DragSource;
+        int srcSlot = InventoryState.DragSlot;
+        InventoryItemIdentity liveOrigin = ProbeIdentity(player, srcSource, srcSlot);
+        InventoryItemIdentity liveDst = ProbeIdentity(player, dstSource, dstSlot);
+        Item? dstItem = ResolveItem(player, dstSource, dstSlot);
+        int dstMaxStack = dstItem != null && !dstItem.IsAir ? dstItem.maxStack : 9999;
+
+        bool dstAcceptsItem = ResolveSlotContext(player, dstSource, dstSlot, out Item[]? dstArr, out int dstContext, out int dstArrIdx) &&
+                              ResolveSlotContext(player, srcSource, srcSlot, out Item[]? srcArr, out int srcContext, out int srcArrIdx);
+
+        if (dstAcceptsItem && dstSource == InventorySlotSource.Coins)
+        {
+            Item? srcItem = ResolveItem(player, srcSource, srcSlot);
+            dstAcceptsItem = srcItem != null && srcItem.IsACoin;
+        }
+        else if (dstAcceptsItem && dstSource == InventorySlotSource.Ammo)
+        {
+            Item? srcItem = ResolveItem(player, srcSource, srcSlot);
+            dstAcceptsItem = srcItem != null && srcItem.ammo > 0;
+        }
+
+        TransferRejectReason reason = InventoryState.ValidateTransfer(
+            fingerId,
+            _contextToken,
+            !Main.mouseItem.IsAir,
+            liveOrigin,
+            dstSource,
+            dstSlot,
+            liveDst,
+            dstMaxStack,
+            dstAcceptsItem);
+
+        InventoryState.CancelDrag(fingerId);
+
+        if (reason != TransferRejectReason.None)
+        {
+            _statusText = reason switch
+            {
+                TransferRejectReason.DestinationFull => "Destino cheio.",
+                TransferRejectReason.CursorOccupied => "Esvazie o cursor antes de mover.",
+                TransferRejectReason.FavoritedProtected => "Remova a estrela para descartar este item.",
+                TransferRejectReason.OriginChanged => "O item de origem mudou.",
+                _ => string.Empty
+            };
+            return false;
+        }
+
+        // Execute native ItemSlot operations once at confirmed destination.
+        ItemSlot.LeftClick(srcArr!, srcContext, srcArrIdx);
+        ItemSlot.LeftClick(dstArr!, dstContext, dstArrIdx);
+        if (!Main.mouseItem.IsAir)
+            ItemSlot.LeftClick(srcArr!, srcContext, srcArrIdx);
+
+        InventoryItemIdentity afterDst = ProbeIdentity(player, dstSource, dstSlot);
+        if (afterDst == liveDst && ProbeIdentity(player, srcSource, srcSlot) == liveOrigin)
+        {
+            _statusText = "Destino cheio.";
+            return false;
+        }
+
+        InventoryState.SelectSlot(dstSource, dstSlot, afterDst);
+        Recipe.FindRecipes();
+        _statusText = string.Empty;
+        return true;
+    }
+
     public static void ProcessTouchEvent(RawTouchEvent evt, PointF pos, string targetId)
     {
-        if (!IsActive || !HudAtlas.IsLoaded)
+        if (!IsActive || !HudAtlas.IsLoaded || !Main.hasFocus)
         {
+            InventoryState.CancelDrag(evt.FingerId);
             ResetTouchTracker();
             return;
         }
@@ -279,6 +424,12 @@ public sealed class MobileInventorySystem : ModSystem
                         InventoryState.SelectedSlot,
                         InventoryState.SelectedIdentity);
                 }
+                else if (Main.LocalPlayer != null && TryParseSlotTarget(targetId, out InventorySlotSource downSrc, out int downSlot))
+                {
+                    InventoryItemIdentity downId = ProbeIdentity(Main.LocalPlayer, downSrc, downSlot);
+                    if (!downId.IsEmpty)
+                        InventoryState.BeginDrag(evt.FingerId, _contextToken, downSrc, downSlot, downId);
+                }
                 return;
 
             case TouchPhase.Move:
@@ -297,6 +448,7 @@ public sealed class MobileInventorySystem : ModSystem
 
             case TouchPhase.Cancel:
                 UseCommand.Cancel(evt.FingerId);
+                InventoryState.CancelDrag(evt.FingerId);
                 if (_downFingerId == evt.FingerId)
                     ResetTouchTracker();
                 return;
@@ -305,6 +457,7 @@ public sealed class MobileInventorySystem : ModSystem
                 if (_downFingerId != evt.FingerId)
                 {
                     UseCommand.Cancel(evt.FingerId);
+                    InventoryState.CancelDrag(evt.FingerId);
                     return;
                 }
 
@@ -312,31 +465,57 @@ public sealed class MobileInventorySystem : ModSystem
                 string downTarget = _downTargetId;
                 ResetTouchTracker();
 
-                bool hitValid = HitTest(pos, out string currentTargetId) && currentTargetId == downTarget;
+                bool hasCurrentHit = HitTest(pos, out string currentTargetId);
+                bool hitValid = hasCurrentHit && currentTargetId == downTarget;
                 if (downTarget == "inv:act:Usar item")
                 {
+                    InventoryState.CancelDrag(evt.FingerId);
                     TryUseSelected(evt.FingerId, pos, !dragged && hitValid);
                     return;
                 }
 
-                if (dragged || string.IsNullOrEmpty(downTarget) || !hitValid)
+                if (dragged)
+                {
+                    if (hasCurrentHit &&
+                        TryParseSlotTarget(currentTargetId, out InventorySlotSource dstSrc, out int dstSlot) &&
+                        InventoryState.IsDragging)
+                    {
+                        TryTransfer(evt.FingerId, dstSrc, dstSlot);
+                    }
+                    else
+                    {
+                        InventoryState.CancelDrag(evt.FingerId);
+                    }
+                    return;
+                }
+
+                InventoryState.CancelDrag(evt.FingerId);
+
+                if (string.IsNullOrEmpty(downTarget) || !hitValid)
                     return;
 
                 MobileInventoryLayout layout = CurrentLayout ?? RefreshLayoutAndSelection();
 
-                if (currentTargetId.StartsWith("inv:slot:", StringComparison.Ordinal))
+                if (TryParseSlotTarget(currentTargetId, out var src, out int slotIndex) && Main.LocalPlayer != null)
                 {
-                    string[] parts = currentTargetId.Split(':');
-                    if (parts.Length == 4 &&
-                        int.TryParse(parts[2], out int srcInt) &&
-                        int.TryParse(parts[3], out int slotIndex) &&
-                        Main.LocalPlayer != null)
+                    long nowTicks = Environment.TickCount64;
+                    bool isDoubleTap = currentTargetId == _lastSlotTapTarget && (nowTicks - _lastSlotTapTicks) <= 320;
+                    _lastSlotTapTarget = currentTargetId;
+                    _lastSlotTapTicks = nowTicks;
+
+                    if (isDoubleTap &&
+                        ResolveSlotContext(Main.LocalPlayer, src, slotIndex, out Item[]? eqArr, out int eqCtx, out int eqIdx))
                     {
-                        var src = (InventorySlotSource)srcInt;
-                        InventoryItemIdentity identity = ProbeIdentity(Main.LocalPlayer, src, slotIndex);
-                        InventoryState.SelectSlot(src, slotIndex, identity);
-                        _statusText = string.Empty;
+                        if (src == InventorySlotSource.MainInventory)
+                            ItemSlot.SwapEquip(eqArr!, eqCtx, eqIdx);
+                        else if (src == InventorySlotSource.Equipment)
+                            ItemSlot.LeftClick(eqArr!, eqCtx, eqIdx);
+                        Recipe.FindRecipes();
                     }
+
+                    InventoryItemIdentity identity = ProbeIdentity(Main.LocalPlayer, src, slotIndex);
+                    InventoryState.SelectSlot(src, slotIndex, identity);
+                    _statusText = string.Empty;
                     return;
                 }
 
@@ -522,6 +701,21 @@ public sealed class MobileInventorySystem : ModSystem
             }
 
             DrawSelectedSummary(spriteBatch, font, player, layout, textScale);
+
+            if (_dragged && InventoryState.IsDragging && _lastTouchPos.HasValue)
+            {
+                Item? dragItem = ResolveItem(player, InventoryState.DragSource, InventoryState.DragSlot);
+                Texture2D? dragTex = dragItem != null && !dragItem.IsAir ? HudAtlas.GetItemTexture(dragItem.type) : null;
+                if (dragTex != null)
+                {
+                    int iconSize = Math.Max(28, (int)MathF.Round(40f * s));
+                    float scale = MathF.Min((float)iconSize / dragTex.Width, (float)iconSize / dragTex.Height);
+                    int w = Math.Max(1, (int)MathF.Round(dragTex.Width * scale));
+                    int h = Math.Max(1, (int)MathF.Round(dragTex.Height * scale));
+                    PointF p = _lastTouchPos.Value;
+                    spriteBatch.Draw(dragTex, new Rectangle((int)MathF.Round(p.X - w * 0.5f), (int)MathF.Round(p.Y - h * 0.5f), w, h), Color.White * 0.85f);
+                }
+            }
 
             if (_statusText.Length > 0)
             {

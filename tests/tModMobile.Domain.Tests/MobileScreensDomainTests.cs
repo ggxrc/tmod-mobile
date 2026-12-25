@@ -410,4 +410,105 @@ public class MobileScreensDomainTests
         state.BeginDown(fingerId: 13, contextToken: 1, InventorySlotSource.MainInventory, 14, potion);
         Assert.False(state.TryConfirmOnUp(13, true, 2, InventorySlotSource.MainInventory, 14, potion, true, out _));
     }
+
+    [Fact]
+    public void MobileInventoryState_TryTransfer_ValidMoveAndSwapConservesTotal()
+    {
+        var invState = new MobileInventoryState();
+        var slots = new InventoryItemIdentity[50];
+        slots[12] = new InventoryItemIdentity(ItemType: 2, Prefix: 0, Stack: 40, Favorited: false);
+        slots[15] = new InventoryItemIdentity(ItemType: 3, Prefix: 0, Stack: 15, Favorited: false);
+
+        int beforeTotal = slots[12].Stack + slots[15].Stack + slots[20].Stack;
+
+        // Move 12 -> empty 20
+        invState.BeginDrag(fingerId: 1, contextToken: 1, InventorySlotSource.MainInventory, 12, slots[12]);
+        Assert.True(invState.TryApplyConservingTransfer(1, 1, cursorOccupied: false, slots, dstSlot: 20, maxStack: 9999, out var reason1));
+        Assert.Equal(TransferRejectReason.None, reason1);
+        Assert.True(slots[12].IsEmpty);
+        Assert.Equal(40, slots[20].Stack);
+
+        // Swap 20 <-> 15
+        invState.BeginDrag(fingerId: 2, contextToken: 1, InventorySlotSource.MainInventory, 20, slots[20]);
+        Assert.True(invState.TryApplyConservingTransfer(2, 1, cursorOccupied: false, slots, dstSlot: 15, maxStack: 9999, out var reason2));
+        Assert.Equal(TransferRejectReason.None, reason2);
+        Assert.Equal(3, slots[15].ItemType == 2 ? 3 : slots[20].ItemType);
+        Assert.Equal(2, slots[15].ItemType);
+        Assert.Equal(40, slots[15].Stack);
+        Assert.Equal(15, slots[20].Stack);
+        Assert.Equal(beforeTotal, slots[12].Stack + slots[15].Stack + slots[20].Stack);
+    }
+
+    [Fact]
+    public void MobileInventoryState_TryTransfer_RejectsOccupiedCursorChangedOriginAndFullDestination()
+    {
+        var invState = new MobileInventoryState();
+        var slots = new InventoryItemIdentity[50];
+        var dirt = new InventoryItemIdentity(ItemType: 2, Prefix: 0, Stack: 25, Favorited: false);
+        var fullDirt = new InventoryItemIdentity(ItemType: 2, Prefix: 0, Stack: 9999, Favorited: false);
+        slots[10] = dirt;
+        slots[11] = fullDirt;
+
+        // Cursor occupied -> rejected, both preserved
+        invState.BeginDrag(1, 1, InventorySlotSource.MainInventory, 10, dirt);
+        Assert.False(invState.TryApplyConservingTransfer(1, 1, cursorOccupied: true, slots, 14, 9999, out var rCursor));
+        Assert.Equal(TransferRejectReason.CursorOccupied, rCursor);
+        Assert.Equal(dirt, slots[10]);
+        Assert.True(slots[14].IsEmpty);
+
+        // Destination full (same item at maxStack) -> rejected, both preserved
+        invState.BeginDrag(2, 1, InventorySlotSource.MainInventory, 10, dirt);
+        Assert.False(invState.TryApplyConservingTransfer(2, 1, cursorOccupied: false, slots, 11, 9999, out var rFull));
+        Assert.Equal(TransferRejectReason.DestinationFull, rFull);
+        Assert.Equal(dirt, slots[10]);
+        Assert.Equal(fullDirt, slots[11]);
+
+        // Origin changed during drag -> rejected
+        invState.BeginDrag(3, 1, InventorySlotSource.MainInventory, 10, dirt);
+        slots[10] = dirt with { Stack = 24 };
+        Assert.False(invState.TryApplyConservingTransfer(3, 1, cursorOccupied: false, slots, 14, 9999, out var rOrigin));
+        Assert.Equal(TransferRejectReason.OriginChanged, rOrigin);
+        Assert.Equal(24, slots[10].Stack);
+        Assert.True(slots[14].IsEmpty);
+    }
+
+    [Fact]
+    public void MobileInventoryState_CancelDrag_AndIsSelectionCurrent_BehaveDeterministically()
+    {
+        var invState = new MobileInventoryState();
+        var item = new InventoryItemIdentity(ItemType: 50, Prefix: 1, Stack: 1, Favorited: true);
+        invState.SelectSlot(InventorySlotSource.MainInventory, 12, item);
+        Assert.True(invState.IsSelectionCurrent((_, _) => item));
+        Assert.False(invState.IsSelectionCurrent((_, _) => item with { Favorited = false }));
+        Assert.False(invState.IsSelectionCurrent((_, _) => default));
+
+        invState.BeginDrag(5, 1, InventorySlotSource.MainInventory, 12, item);
+        Assert.True(invState.IsDragging);
+        invState.CancelDrag(99); // wrong finger
+        Assert.True(invState.IsDragging);
+        invState.CancelDrag(5);
+        Assert.False(invState.IsDragging);
+    }
+
+    [Fact]
+    public void MobileInventoryLayout_E51_SharedBoundarySelectsSingleSlotAndGapCancelsTransfer()
+    {
+        var vp = new ViewportSnapshot(2400f, 1080f, 1f, 1f, 0f, 0f, 1f);
+        var safe = new RectF(96f, 32.4f, 2208f, 1015.2f);
+        float s = CoordinateMapper.ComputeResponsiveScale(1080f);
+        MobileInventoryLayout layout = MobileInventoryLayout.Compute(vp, safe, s * 1.30f, s, false, false, false);
+
+        InventoryGridSlot s0 = layout.MainSlots[8];
+        InventoryGridSlot s1 = layout.MainSlots[9];
+
+        // Boundary inside s0 selects only s0
+        Assert.True(layout.HitTestGrid(new PointF(s0.Rect.Right - 0.5f, s0.Rect.Y + 10f), out var src0, out int idx0));
+        Assert.Equal(InventorySlotSource.MainInventory, src0);
+        Assert.Equal(8, idx0);
+
+        // Gap between s0 and s1 misses grid hit (cancels transfer)
+        float midGapX = (s0.Rect.Right + s1.Rect.X) * 0.5f;
+        Assert.False(layout.HitTestGrid(new PointF(midGapX, s0.Rect.Y + 10f), out _, out _));
+        Assert.True(layout.IsInsideGridArea(new PointF(midGapX, s0.Rect.Y + 10f)));
+    }
 }
