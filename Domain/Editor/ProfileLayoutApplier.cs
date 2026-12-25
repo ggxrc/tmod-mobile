@@ -99,6 +99,7 @@ public static class ProfileLayoutApplier
             Interact = ApplyCircle(baseLayout.Interact),
             SmartCursor = ApplyCircle(baseLayout.SmartCursor),
             LockOn = ApplyCircle(baseLayout.LockOn),
+            UseItem = ApplyCircle(baseLayout.UseItem),
             AimModeToggle = ApplyRect(baseLayout.AimModeToggle),
             AutoSwingToggle = ApplyRect(baseLayout.AutoSwingToggle),
             QuickHeal = ApplyRect(baseLayout.QuickHeal),
@@ -106,15 +107,27 @@ public static class ProfileLayoutApplier
             QuickBuff = ApplyRect(baseLayout.QuickBuff),
             Mount = ApplyRect(baseLayout.Mount),
             ZoomIn = ApplyRect(baseLayout.ZoomIn),
-            ZoomOut = ApplyRect(baseLayout.ZoomOut)
+            ZoomOut = ApplyRect(baseLayout.ZoomOut),
+            Backpack = ApplyRect(baseLayout.Backpack),
+            Pause = ApplyRect(baseLayout.Pause),
+            Chat = ApplyRect(baseLayout.Chat)
         };
 
+        float minTactile = 44f * s;
         float cycleW = 92f * s;
         float cycleH = 30f * s;
-        float cycleX = safeArea.X + Math.Clamp(profile.CycleProfileX, 0f, 1f) * safeArea.Width - cycleW * 0.5f;
-        float cycleY = safeArea.Y + Math.Clamp(profile.CycleProfileY, 0f, 1f) * safeArea.Height - cycleH * 0.5f;
-        var cycleRect = new RectF(cycleX, cycleY, cycleW, cycleH);
-        var cycleControl = new RectControl(HudControlId.CycleProfile, cycleRect, cycleRect, profile.ShowCycleProfileButton);
+        float cycleHitW = MathF.Max(minTactile, cycleW);
+        float cycleHitH = MathF.Max(minTactile, cycleH);
+        float cycleCx = safeArea.X + Math.Clamp(FiniteOr(profile.CycleProfileX, 0.50f), 0f, 1f) * safeArea.Width;
+        float cycleCy = safeArea.Y + Math.Clamp(FiniteOr(profile.CycleProfileY, 0.08f), 0f, 1f) * safeArea.Height;
+        if (safeArea.Width > 0f && safeArea.Height > 0f)
+        {
+            cycleCx = Math.Clamp(cycleCx, safeArea.X + cycleHitW * 0.5f, safeArea.X + safeArea.Width - cycleHitW * 0.5f);
+            cycleCy = Math.Clamp(cycleCy, safeArea.Y + cycleHitH * 0.5f, safeArea.Y + safeArea.Height - cycleHitH * 0.5f);
+        }
+        var cycleVisual = new RectF(cycleCx - cycleW * 0.5f, cycleCy - cycleH * 0.5f, cycleW, cycleH);
+        var cycleHit = new RectF(cycleCx - cycleHitW * 0.5f, cycleCy - cycleHitH * 0.5f, cycleHitW, cycleHitH);
+        var cycleControl = new RectControl(HudControlId.CycleProfile, cycleVisual, cycleHit, profile.ShowCycleProfileButton);
 
         var customButtons = new CustomButtonLayout[profile.CustomButtons.Count];
         for (int i = 0; i < profile.CustomButtons.Count; i++)
@@ -122,12 +135,19 @@ public static class ProfileLayoutApplier
             CustomKeybindButtonSpec spec = profile.CustomButtons[i];
             float btnScale = Math.Clamp(FiniteOr(spec.Scale, 1f), 0.5f, 2.5f);
             float size = 46f * s * btnScale;
+            float hitSize = MathF.Max(minTactile, size);
             float nx = Math.Clamp(FiniteOr(spec.NormalizedX, 0.5f), 0f, 1f);
             float ny = Math.Clamp(FiniteOr(spec.NormalizedY, 0.5f), 0f, 1f);
-            float cx = Math.Clamp(safeArea.X + nx * safeArea.Width, safeArea.X + size * 0.5f, safeArea.X + safeArea.Width - size * 0.5f);
-            float cy = Math.Clamp(safeArea.Y + ny * safeArea.Height, safeArea.Y + size * 0.5f, safeArea.Y + safeArea.Height - size * 0.5f);
-            var rect = new RectF(cx - size * 0.5f, cy - size * 0.5f, size, size);
-            customButtons[i] = new CustomButtonLayout(spec, rect, rect);
+            float cx = safeArea.X + nx * safeArea.Width;
+            float cy = safeArea.Y + ny * safeArea.Height;
+            if (safeArea.Width > 0f && safeArea.Height > 0f)
+            {
+                cx = Math.Clamp(cx, safeArea.X + hitSize * 0.5f, safeArea.X + safeArea.Width - hitSize * 0.5f);
+                cy = Math.Clamp(cy, safeArea.Y + hitSize * 0.5f, safeArea.Y + safeArea.Height - hitSize * 0.5f);
+            }
+            var visualRect = new RectF(cx - size * 0.5f, cy - size * 0.5f, size, size);
+            var hitRect = new RectF(cx - hitSize * 0.5f, cy - hitSize * 0.5f, hitSize, hitSize);
+            customButtons[i] = new CustomButtonLayout(spec, visualRect, hitRect);
         }
 
         return new AppliedHudLayout(applied, cycleControl, customButtons, opacities);
@@ -194,6 +214,102 @@ public static class ProfileLayoutApplier
         }
 
         return conflicts;
+    }
+
+    public static bool HasAnyConflict(
+        AppliedHudLayout applied,
+        out IReadOnlyList<(HudControlId A, HudControlId B)> builtInConflicts,
+        out HashSet<string> customConflicts)
+    {
+        var builtIn = new List<(HudControlId A, HudControlId B)>(FindConflicts(applied));
+        customConflicts = new HashSet<string>(StringComparer.Ordinal);
+        HudLayout l = applied.Layout;
+
+        var targets = new List<(HudControlId Id, string? CustomId, bool IsCircle, CircleControl Circle, RectF Rect)>
+        {
+            (l.MoveStick.Id, null, true, l.MoveStick, default),
+            (l.AimStick.Id, null, true, l.AimStick, default),
+            (l.Jump.Id, null, true, l.Jump, default),
+            (l.Grapple.Id, null, true, l.Grapple, default),
+            (l.Interact.Id, null, true, l.Interact, default),
+            (l.SmartCursor.Id, null, true, l.SmartCursor, default),
+            (l.LockOn.Id, null, true, l.LockOn, default)
+        };
+
+        if (l.UseItem.HitRadius > 0f)
+            targets.Add((l.UseItem.Id, null, true, l.UseItem, default));
+
+        void AddRectTarget(RectControl rc)
+        {
+            if (rc.IsVisible)
+                targets.Add((rc.Id, null, false, default, rc.HitRect));
+        }
+
+        AddRectTarget(l.AimModeToggle);
+        AddRectTarget(l.AutoSwingToggle);
+        AddRectTarget(l.QuickHeal);
+        AddRectTarget(l.QuickMana);
+        AddRectTarget(l.QuickBuff);
+        AddRectTarget(l.Mount);
+        AddRectTarget(l.ZoomIn);
+        AddRectTarget(l.ZoomOut);
+        AddRectTarget(l.Backpack);
+        AddRectTarget(l.Pause);
+        AddRectTarget(l.Chat);
+        AddRectTarget(l.HotbarCollapseToggle);
+        AddRectTarget(applied.CycleProfile);
+        for (int i = 0; i < l.HotbarSlots.Length; i++)
+            AddRectTarget(l.HotbarSlots[i]);
+
+        for (int i = 0; i < applied.CustomButtons.Length; i++)
+        {
+            CustomButtonLayout cb = applied.CustomButtons[i];
+            targets.Add((HudControlId.None, cb.Spec.Id, false, default, cb.HitRect));
+        }
+
+        for (int i = 0; i < targets.Count; i++)
+        {
+            var a = targets[i];
+            if (a.IsCircle && a.Circle.HitRadius <= 0f)
+                continue;
+
+            for (int j = i + 1; j < targets.Count; j++)
+            {
+                var b = targets[j];
+                if (b.IsCircle && b.Circle.HitRadius <= 0f)
+                    continue;
+
+                if (a.CustomId == null && b.CustomId == null &&
+                    a.Id != HudControlId.UseItem && b.Id != HudControlId.UseItem &&
+                    a.Id != HudControlId.Backpack && b.Id != HudControlId.Backpack &&
+                    a.Id != HudControlId.Pause && b.Id != HudControlId.Pause &&
+                    a.Id != HudControlId.Chat && b.Id != HudControlId.Chat)
+                {
+                    continue; // Already checked by FindConflicts
+                }
+
+                bool overlap = (a.IsCircle, b.IsCircle) switch
+                {
+                    (true, true) => CirclesOverlap(a.Circle, b.Circle),
+                    (true, false) => CircleRectOverlap(a.Circle, b.Rect),
+                    (false, true) => CircleRectOverlap(b.Circle, a.Rect),
+                    (false, false) => RectsOverlap(a.Rect, b.Rect)
+                };
+
+                if (!overlap)
+                    continue;
+
+                if (a.CustomId != null)
+                    customConflicts.Add(a.CustomId);
+                if (b.CustomId != null)
+                    customConflicts.Add(b.CustomId);
+                if (a.CustomId == null && b.CustomId == null)
+                    builtIn.Add((a.Id, b.Id));
+            }
+        }
+
+        builtInConflicts = builtIn;
+        return builtIn.Count > 0 || customConflicts.Count > 0;
     }
 
     private static bool CirclesOverlap(CircleControl a, CircleControl b)
