@@ -27,6 +27,9 @@ public readonly record struct PointF(float X, float Y);
 
 public readonly record struct RectF(float X, float Y, float Width, float Height)
 {
+    public float Right => X + Width;
+    public float Bottom => Y + Height;
+
     public bool Contains(float x, float y) =>
         x >= X && x < X + Width && y >= Y && y < Y + Height;
 }
