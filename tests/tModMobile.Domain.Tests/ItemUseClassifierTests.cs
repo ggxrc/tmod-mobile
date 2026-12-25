@@ -100,4 +100,19 @@ public class ItemUseClassifierTests
         Assert.Equal(AimUseMode.AimOnly, ItemUseClassifier.ResolveEffectiveMode(AimUseMode.AimOnly, sword));
         Assert.Equal(AimUseMode.AimAndUse, ItemUseClassifier.ResolveEffectiveMode(AimUseMode.AimAndUse, torch));
     }
+
+    [Fact]
+    public void EmptyItem_AlwaysResolvesToAimOnly_AndAliasesMatchBaseOrdering()
+    {
+        var empty = new ItemUseFacts(Type: 0, CreateTile: -1, CreateWall: -1, MountType: -1);
+        Assert.Equal(AimUseMode.AimOnly, ItemUseClassifier.ResolveEffectiveMode(AimUseMode.Global, empty));
+        Assert.Equal(AimUseMode.AimOnly, ItemUseClassifier.ResolveEffectiveMode(AimUseMode.AlwaysAimOnly, empty));
+        Assert.Equal(AimUseMode.AimOnly, ItemUseClassifier.ResolveEffectiveMode(AimUseMode.AlwaysAimAndUse, empty));
+
+        var sword = new ItemUseFacts(Type: 4, Damage: 25, CreateTile: -1, CreateWall: -1, MountType: -1);
+        var torch = new ItemUseFacts(Type: 8, CreateTile: 4, CreateWall: -1, MountType: -1, Consumable: true, IsTorch: true);
+        Assert.Equal(AimUseMode.AimOnly, ItemUseClassifier.ResolveEffectiveMode(AimUseMode.AlwaysAimOnly, sword));
+        Assert.Equal(AimUseMode.AimAndUse, ItemUseClassifier.ResolveEffectiveMode(AimUseMode.AlwaysAimAndUse, torch));
+        Assert.Equal(AimUseMode.AimAndUse, ItemUseClassifier.ResolveEffectiveMode(AimUseMode.Global, sword));
+    }
 }

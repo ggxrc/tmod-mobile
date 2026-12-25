@@ -233,7 +233,9 @@ public static class MobileHudRenderer
         bool isDynamic = layout.MoveMode == MovementStickMode.Dynamic;
         PointF center = active && isDynamic ? bridge.MoveStick.AnchorCenter : layout.MoveStick.Center;
 
-        float fillAlpha = active ? pressedAlpha : (isDynamic ? idleAlpha * GhostAlphaRatio : idleAlpha);
+        float ctrlIdle = ControlIdleAlpha(bridge, HudControlId.MoveStick, idleAlpha);
+        float ctrlPressed = ControlPressedAlpha(ctrlIdle);
+        float fillAlpha = active ? ctrlPressed : (isDynamic ? ctrlIdle * GhostAlphaRatio : ctrlIdle);
         float borderAlpha = isDynamic && !active
             ? MathF.Min(1.0f, fillAlpha + 0.15f)
             : MathF.Min(1.0f, fillAlpha + 0.20f);
@@ -277,7 +279,9 @@ public static class MobileHudRenderer
     {
         bool active = bridge.AimStickActive;
         bool isAimUse = bridge.EffectiveAimMode == AimUseMode.AimAndUse;
-        float fillAlpha = active ? pressedAlpha : idleAlpha;
+        float ctrlIdle = ControlIdleAlpha(bridge, HudControlId.AimStick, idleAlpha);
+        float ctrlPressed = ControlPressedAlpha(ctrlIdle);
+        float fillAlpha = active ? ctrlPressed : ctrlIdle;
         float borderAlpha = MathF.Min(1.0f, fillAlpha + 0.20f);
         float goldAlpha = MathF.Max(0.95f, borderAlpha);
 
@@ -412,11 +416,13 @@ public static class MobileHudRenderer
         float pressedAlpha,
         float microScale)
     {
-        DrawCircleGlyphButton(spriteBatch, atlas, layout.Jump, bridge.IsControlPressed(HudControlId.Jump), false, HudAtlasMap.GlyphJump, idleAlpha, pressedAlpha);
+        float jumpIdle = ControlIdleAlpha(bridge, HudControlId.Jump, idleAlpha);
+        DrawCircleGlyphButton(spriteBatch, atlas, layout.Jump, bridge.IsControlPressed(HudControlId.Jump), false, HudAtlasMap.GlyphJump, jumpIdle, ControlPressedAlpha(jumpIdle));
 
         // Grapple: show equipped/inventory hook item icon when loaded, else GlyphGrapple fallback; golden ring while dragging preview.
         bool grapplePressed = bridge.IsControlPressed(HudControlId.Grapple);
-        float grappleFill = grapplePressed ? pressedAlpha : idleAlpha;
+        float grappleIdle = ControlIdleAlpha(bridge, HudControlId.Grapple, idleAlpha);
+        float grappleFill = grapplePressed ? ControlPressedAlpha(grappleIdle) : grappleIdle;
         float grappleBorder = MathF.Min(1.0f, grappleFill + 0.20f);
         Rectangle grappleRect = ToCircleRect(layout.Grapple);
         DrawCircleBase(spriteBatch, atlas, grappleRect, grappleFill, grappleBorder, bridge.GrapplePreviewActive);
@@ -428,12 +434,14 @@ public static class MobileHudRenderer
         else
             DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.GlyphGrapple, grappleRect, 0.50f * (grapplePressed ? PressedIconScale : 1.0f), GlyphLight * grappleFill);
 
-        DrawCircleGlyphButton(spriteBatch, atlas, layout.Interact, bridge.IsControlPressed(HudControlId.Interact), false, HudAtlasMap.GlyphInteract, idleAlpha, pressedAlpha);
+        float interactIdle = ControlIdleAlpha(bridge, HudControlId.Interact, idleAlpha);
+        DrawCircleGlyphButton(spriteBatch, atlas, layout.Interact, bridge.IsControlPressed(HudControlId.Interact), false, HudAtlasMap.GlyphInteract, interactIdle, ControlPressedAlpha(interactIdle));
 
         // Smart Cursor: TextureAssets.SmartDig when loaded, else GlyphSmartCursor fallback.
         bool smartPressed = bridge.IsControlPressed(HudControlId.SmartCursor);
         bool smartActive = Main.SmartCursorIsUsed;
-        float smartFill = smartPressed ? pressedAlpha : idleAlpha;
+        float smartIdle = ControlIdleAlpha(bridge, HudControlId.SmartCursor, idleAlpha);
+        float smartFill = smartPressed ? ControlPressedAlpha(smartIdle) : smartIdle;
         float smartBorder = MathF.Min(1.0f, smartFill + 0.20f);
         Rectangle smartRect = ToCircleRect(layout.SmartCursor);
         DrawCircleBase(spriteBatch, atlas, smartRect, smartFill, smartBorder, smartActive);
@@ -455,6 +463,7 @@ public static class MobileHudRenderer
             DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.GlyphSmartCursor, smartRect, 0.52f * (smartPressed ? PressedIconScale : 1.0f), glyphTint);
         }
 
+        float lockIdle = ControlIdleAlpha(bridge, HudControlId.LockOn, idleAlpha);
         DrawCircleGlyphButton(
             spriteBatch,
             atlas,
@@ -462,25 +471,27 @@ public static class MobileHudRenderer
             bridge.IsControlPressed(HudControlId.LockOn),
             bridge.LockedNpcIndex >= 0,
             HudAtlasMap.GlyphLockOn,
-            idleAlpha,
-            pressedAlpha);
+            lockIdle,
+            ControlPressedAlpha(lockIdle));
 
         if (layout.UseItem.VisualRadius > 0f)
         {
             bool usePressed = bridge.IsControlPressed(HudControlId.UseItem);
             bool hasHeldItem = player.HeldItem != null && player.HeldItem.type > 0;
-            float useFill = usePressed ? pressedAlpha : idleAlpha;
+            float useIdle = ControlIdleAlpha(bridge, HudControlId.UseItem, idleAlpha);
+            float useFill = usePressed ? ControlPressedAlpha(useIdle) : useIdle;
             float useBorder = MathF.Min(1.0f, useFill + 0.20f);
             Rectangle useRect = ToCircleRect(layout.UseItem);
             DrawCircleBase(spriteBatch, atlas, useRect, useFill, useBorder, usePressed && hasHeldItem);
             Color useGlyphColor = hasHeldItem
                 ? GlyphLight * useFill
-                : GlyphLight * (idleAlpha * GhostAlphaRatio);
+                : GlyphLight * (useIdle * GhostAlphaRatio);
             DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.UseItem, useRect, 0.52f * (usePressed ? PressedIconScale : 1.0f), useGlyphColor);
         }
 
         // Compact mode badges ("AIM" / "USE" and "AUTO") with upper glyph + BadgePill mask.
         bool aimIsUse = bridge.EffectiveAimMode == AimUseMode.AimAndUse;
+        float aimToggleIdle = ControlIdleAlpha(bridge, HudControlId.AimModeToggle, idleAlpha);
         DrawModeToggle(
             spriteBatch,
             atlas,
@@ -491,11 +502,12 @@ public static class MobileHudRenderer
             aimIsUse ? HudAtlasMap.GlyphAimAndUse : HudAtlasMap.GlyphAimOnly,
             aimIsUse ? "USE" : "AIM",
             s,
-            idleAlpha,
-            pressedAlpha,
+            aimToggleIdle,
+            ControlPressedAlpha(aimToggleIdle),
             microScale);
 
         bool autoActive = bridge.EffectiveAutoSwing && aimIsUse;
+        float autoToggleIdle = ControlIdleAlpha(bridge, HudControlId.AutoSwingToggle, idleAlpha);
         DrawModeToggle(
             spriteBatch,
             atlas,
@@ -506,8 +518,8 @@ public static class MobileHudRenderer
             HudAtlasMap.GlyphAutoSwing,
             "AUTO",
             s,
-            idleAlpha,
-            pressedAlpha,
+            autoToggleIdle,
+            ControlPressedAlpha(autoToggleIdle),
             microScale);
     }
 
@@ -526,10 +538,11 @@ public static class MobileHudRenderer
         float unavailableAlpha = idleAlpha * GhostAlphaRatio;
 
         // 1. Quick Heal + Potion Sickness radial overlay & cached "{seconds}s".
+        float healIdle = ControlIdleAlpha(bridge, HudControlId.QuickHeal, idleAlpha);
         Item? healItem = player.QuickHeal_GetItemToUse();
         bool hasHeal = healItem != null && healItem.type > 0;
         int healType = hasHeal ? healItem!.type : ItemID.HealingPotion;
-        Rectangle healRect = DrawQuickActionButton(spriteBatch, atlas, layout.QuickHeal, bridge.IsControlPressed(HudControlId.QuickHeal), false, healType, hasHeal ? 1.0f : unavailableAlpha, s, idleAlpha, pressedAlpha);
+        Rectangle healRect = DrawQuickActionButton(spriteBatch, atlas, layout.QuickHeal, bridge.IsControlPressed(HudControlId.QuickHeal), false, healType, hasHeal ? healIdle : healIdle * GhostAlphaRatio, s, healIdle, ControlPressedAlpha(healIdle));
 
         int potionSicknessIdx = player.FindBuffIndex(BuffID.PotionSickness);
         int remaining = potionSicknessIdx >= 0 ? player.buffTime[potionSicknessIdx] : player.potionDelay;
@@ -550,10 +563,11 @@ public static class MobileHudRenderer
         }
 
         // 2. Quick Mana + subtle non-blocking Mana Sickness 4dp bottom bar.
+        float manaIdle = ControlIdleAlpha(bridge, HudControlId.QuickMana, idleAlpha);
         Item? manaItem = player.QuickMana_GetItemToUse();
         bool hasMana = manaItem != null && manaItem.type > 0;
         int manaType = hasMana ? manaItem!.type : ItemID.ManaPotion;
-        Rectangle manaRect = DrawQuickActionButton(spriteBatch, atlas, layout.QuickMana, bridge.IsControlPressed(HudControlId.QuickMana), false, manaType, hasMana ? 1.0f : unavailableAlpha, s, idleAlpha, pressedAlpha);
+        Rectangle manaRect = DrawQuickActionButton(spriteBatch, atlas, layout.QuickMana, bridge.IsControlPressed(HudControlId.QuickMana), false, manaType, hasMana ? manaIdle : manaIdle * GhostAlphaRatio, s, manaIdle, ControlPressedAlpha(manaIdle));
 
         int manaSicknessIdx = player.FindBuffIndex(BuffID.ManaSickness);
         if (manaSicknessIdx >= 0 && player.buffTime[manaSicknessIdx] > 0)
@@ -573,15 +587,17 @@ public static class MobileHudRenderer
         }
 
         // 3. Quick Buff
+        float buffIdle = ControlIdleAlpha(bridge, HudControlId.QuickBuff, idleAlpha);
         int buffItemType = FindBuffPotionItemType(player);
         bool hasBuff = buffItemType > 0;
-        DrawQuickActionButton(spriteBatch, atlas, layout.QuickBuff, bridge.IsControlPressed(HudControlId.QuickBuff), false, hasBuff ? buffItemType : ItemID.IronskinPotion, hasBuff ? 1.0f : unavailableAlpha, s, idleAlpha, pressedAlpha);
+        DrawQuickActionButton(spriteBatch, atlas, layout.QuickBuff, bridge.IsControlPressed(HudControlId.QuickBuff), false, hasBuff ? buffItemType : ItemID.IronskinPotion, hasBuff ? buffIdle : buffIdle * GhostAlphaRatio, s, buffIdle, ControlPressedAlpha(buffIdle));
 
         // 4. Mount (golden ring while mounted)
+        float mountIdle = ControlIdleAlpha(bridge, HudControlId.Mount, idleAlpha);
         Item? mountItem = player.QuickMount_GetItemToUse();
         bool hasMount = mountItem != null && mountItem.type > 0;
         int mountType = hasMount ? mountItem!.type : ItemID.SlimySaddle;
-        DrawQuickActionButton(spriteBatch, atlas, layout.Mount, bridge.IsControlPressed(HudControlId.Mount), player.mount.Active, mountType, hasMount ? 1.0f : unavailableAlpha, s, idleAlpha, pressedAlpha);
+        DrawQuickActionButton(spriteBatch, atlas, layout.Mount, bridge.IsControlPressed(HudControlId.Mount), player.mount.Active, mountType, hasMount ? mountIdle : mountIdle * GhostAlphaRatio, s, mountIdle, ControlPressedAlpha(mountIdle));
     }
 
     private static void DrawHotbar(
@@ -702,9 +718,19 @@ public static class MobileHudRenderer
         float pressedAlpha)
     {
         // Accessibility fallback labels: "Zoom In" / "Zoom Out".
-        DrawSmallGlyphButton(spriteBatch, atlas, layout.ZoomIn, bridge.IsControlPressed(HudControlId.ZoomIn), HudAtlasMap.GlyphZoomIn, idleAlpha, pressedAlpha);
-        DrawSmallGlyphButton(spriteBatch, atlas, layout.ZoomOut, bridge.IsControlPressed(HudControlId.ZoomOut), HudAtlasMap.GlyphZoomOut, idleAlpha, pressedAlpha);
+        float zoomInIdle = ControlIdleAlpha(bridge, HudControlId.ZoomIn, idleAlpha);
+        float zoomOutIdle = ControlIdleAlpha(bridge, HudControlId.ZoomOut, idleAlpha);
+        DrawSmallGlyphButton(spriteBatch, atlas, layout.ZoomIn, bridge.IsControlPressed(HudControlId.ZoomIn), HudAtlasMap.GlyphZoomIn, zoomInIdle, ControlPressedAlpha(zoomInIdle));
+        DrawSmallGlyphButton(spriteBatch, atlas, layout.ZoomOut, bridge.IsControlPressed(HudControlId.ZoomOut), HudAtlasMap.GlyphZoomOut, zoomOutIdle, ControlPressedAlpha(zoomOutIdle));
     }
+
+    private static float ControlIdleAlpha(HudRuntimeBridge bridge, HudControlId id, float globalIdle) =>
+        bridge.CurrentOpacities.TryGetValue(id, out float mult)
+            ? Math.Clamp(globalIdle * mult, 0.1f, 1.0f)
+            : globalIdle;
+
+    private static float ControlPressedAlpha(float ctrlIdle) =>
+        Math.Clamp(ctrlIdle + 0.25f, ctrlIdle, 1.0f);
 
     private static void DrawCircleGlyphButton(
         SpriteBatch spriteBatch,

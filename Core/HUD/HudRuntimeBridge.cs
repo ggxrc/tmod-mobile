@@ -502,10 +502,10 @@ public sealed class HudRuntimeBridge
                     hasAimDirection = true;
                 }
 
-                if (EffectiveAimMode == AimUseMode.AimAndUse)
+                if (EffectiveAimMode == AimUseMode.AimAndUse && heldItem != null && heldItem.type > 0)
                 {
                     useItemHeld = true;
-                    if (EffectiveAutoSwing && heldItem != null && !heldItem.autoReuse && !heldItem.channel &&
+                    if (EffectiveAutoSwing && !heldItem.autoReuse && !heldItem.channel &&
                         player.itemAnimation == 0 && player.reuseDelay == 0)
                     {
                         autoSwingPulse = true;
@@ -1098,7 +1098,9 @@ public sealed class HudRuntimeBridge
         _grappleFingerId = null;
         _grappleOffset = default;
         _grappleDragged = false;
+        _grappleFireDir = default;
         GrapplePreviewActive = false;
+        ClearOneTickPulses();
     }
 
     private void CycleLockOnTarget()

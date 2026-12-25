@@ -21,11 +21,13 @@ public static class ItemUseClassifier
 {
     public static AimUseMode ResolveEffectiveMode(AimUseMode configuredOrOverride, ItemUseFacts item)
     {
+        if (item.Type <= 0)
+            return AimUseMode.AimOnly;
+
         if (configuredOrOverride is AimUseMode.AimOnly or AimUseMode.AimAndUse)
             return configuredOrOverride;
 
-        if (item.Type <= 0 ||
-            item.IsTorch ||
+        if (item.IsTorch ||
             item.HealLife > 0 ||
             item.HealMana > 0 ||
             item.MountType >= 0 ||
