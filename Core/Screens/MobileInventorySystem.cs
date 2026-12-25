@@ -221,6 +221,51 @@ public sealed class MobileInventorySystem : ModSystem
 
         MobileInventoryLayout layout = CurrentLayout ?? RefreshLayoutAndSelection();
 
+        if (InventoryState.IsTrashConfirmOpen)
+        {
+            var modal = GetTrashModalRects();
+            if (modal.ConfirmRect.Contains((int)pos.X, (int)pos.Y))
+            {
+                targetId = "inv:modal:trash_confirm";
+                return true;
+            }
+            if (modal.CancelRect.Contains((int)pos.X, (int)pos.Y))
+            {
+                targetId = "inv:modal:trash_cancel";
+                return true;
+            }
+            if (modal.PanelRect.Contains((int)pos.X, (int)pos.Y))
+            {
+                targetId = "inv:modal:backdrop";
+                return true;
+            }
+        }
+
+        if (InventoryState.IsSplitOpen)
+        {
+            var split = GetSplitModalRects(layout);
+            if (split.SliderTrackRect.Contains((int)pos.X, (int)pos.Y))
+            {
+                targetId = "inv:modal:split_slider";
+                return true;
+            }
+            if (split.ConfirmRect.Contains((int)pos.X, (int)pos.Y))
+            {
+                targetId = "inv:modal:split_confirm";
+                return true;
+            }
+            if (split.CancelRect.Contains((int)pos.X, (int)pos.Y))
+            {
+                targetId = "inv:modal:split_cancel";
+                return true;
+            }
+            if (split.PanelRect.Contains((int)pos.X, (int)pos.Y))
+            {
+                targetId = "inv:modal:backdrop";
+                return true;
+            }
+        }
+
         foreach (var btn in BuildTopTabs(layout))
         {
             if (btn.Rect.Contains((int)pos.X, (int)pos.Y))
@@ -433,15 +478,26 @@ public sealed class MobileInventorySystem : ModSystem
                 return;
 
             case TouchPhase.Move:
-                if (_downFingerId == evt.FingerId && !_dragged)
+                if (_downFingerId == evt.FingerId)
                 {
-                    float thresh = 14f * Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
-                    float dx = pos.X - _downPos.X;
-                    float dy = pos.Y - _downPos.Y;
-                    if (dx * dx + dy * dy > thresh * thresh)
+                    if (_downTargetId == "inv:modal:split_slider" && InventoryState.IsSplitOpen)
                     {
-                        _dragged = true;
-                        UseCommand.MarkDragged(evt.FingerId);
+                        var split = GetSplitModalRects(CurrentLayout ?? RefreshLayoutAndSelection());
+                        float ratio = (pos.X - split.SliderTrackRect.X) / Math.Max(1f, split.SliderTrackRect.Width);
+                        InventoryState.UpdateSplitRatio(ratio);
+                        return;
+                    }
+
+                    if (!_dragged)
+                    {
+                        float thresh = 14f * Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+                        float dx = pos.X - _downPos.X;
+                        float dy = pos.Y - _downPos.Y;
+                        if (dx * dx + dy * dy > thresh * thresh)
+                        {
+                            _dragged = true;
+                            UseCommand.MarkDragged(evt.FingerId);
+                        }
                     }
                 }
                 return;
@@ -474,6 +530,14 @@ public sealed class MobileInventorySystem : ModSystem
                     return;
                 }
 
+                if (downTarget == "inv:modal:split_slider" && InventoryState.IsSplitOpen)
+                {
+                    var split = GetSplitModalRects(CurrentLayout ?? RefreshLayoutAndSelection());
+                    float ratio = (pos.X - split.SliderTrackRect.X) / Math.Max(1f, split.SliderTrackRect.Width);
+                    InventoryState.UpdateSplitRatio(ratio);
+                    return;
+                }
+
                 if (dragged)
                 {
                     if (hasCurrentHit &&
@@ -493,6 +557,12 @@ public sealed class MobileInventorySystem : ModSystem
 
                 if (string.IsNullOrEmpty(downTarget) || !hitValid)
                     return;
+
+                if (currentTargetId.StartsWith("inv:modal:", StringComparison.Ordinal))
+                {
+                    HandleModalTap(currentTargetId);
+                    return;
+                }
 
                 MobileInventoryLayout layout = CurrentLayout ?? RefreshLayoutAndSelection();
 
@@ -595,33 +665,39 @@ public sealed class MobileInventorySystem : ModSystem
             x += w + gap;
         }
 
-        int targetSlot = InventoryState.SelectedSlot >= 0 && InventoryState.SelectedSlot < 50
+        int targetSlot = InventoryState.SelectedSource == InventorySlotSource.MainInventory &&
+                         InventoryState.SelectedSlot >= 0 &&
+                         InventoryState.SelectedSlot < 50
             ? InventoryState.SelectedSlot
             : Math.Clamp(player.selectedItem, 0, 49);
 
         Add("Ordenar", 76, () =>
         {
             ItemSorting.SortInventory();
-            InventoryState.ReconcileSelection((src, slot) => ProbeIdentity(player, src, slot));
+            InventoryState.ReconcileAfterSort((src, slot) => ProbeIdentity(player, src, slot));
+            Recipe.FindRecipes();
             _statusText = "Ordenado";
         });
         Add("Estrela", 70, () =>
         {
-            player.inventory[targetSlot].favorited = !player.inventory[targetSlot].favorited;
-            InventoryState.ReconcileSelection((src, slot) => ProbeIdentity(player, src, slot));
-            _statusText = player.inventory[targetSlot].favorited ? "Favorito" : "Sem estrela";
+            Item item = player.inventory[targetSlot];
+            if (item == null || item.IsAir)
+                return;
+
+            item.favorited = !item.favorited;
+            InventoryItemIdentity updated = ProbeIdentity(player, InventorySlotSource.MainInventory, targetSlot);
+            InventoryState.SelectSlot(InventorySlotSource.MainInventory, targetSlot, updated);
+            _statusText = item.favorited ? "Favorito" : "Sem estrela";
         });
+        Add("Dividir", 72, () => ShowSplit(targetSlot));
         Add("Descartar", 84, () =>
         {
-            if (!MobileInventoryState.CanTrashItem(player.inventory[targetSlot].favorited))
+            InventoryItemIdentity id = ProbeIdentity(player, InventorySlotSource.MainInventory, targetSlot);
+            if (!InventoryState.RequestTrash(_contextToken, InventorySlotSource.MainInventory, targetSlot, id, out string blockMsg))
             {
-                _statusText = "Remova a estrela para descartar este item.";
-                return;
+                if (!string.IsNullOrEmpty(blockMsg))
+                    _statusText = blockMsg;
             }
-            player.trashItem = player.inventory[targetSlot].Clone();
-            player.inventory[targetSlot].TurnToAir();
-            InventoryState.ReconcileSelection((src, slot) => ProbeIdentity(player, src, slot));
-            _statusText = "Descartado";
         });
 
         if (InventoryState.ActiveTab == MobileInventoryTab.Equipment)
@@ -663,6 +739,164 @@ public sealed class MobileInventorySystem : ModSystem
         return list;
     }
 
+    public static bool ShowSplit(int? explicitSlot = null)
+    {
+        Player? player = Main.LocalPlayer;
+        if (player == null || !IsActive)
+            return false;
+
+        int slot = explicitSlot ?? (InventoryState.SelectedSource == InventorySlotSource.MainInventory &&
+                                    InventoryState.SelectedSlot >= 0 &&
+                                    InventoryState.SelectedSlot < 50
+            ? InventoryState.SelectedSlot
+            : -1);
+        if (slot < 0 || slot >= 50)
+            return false;
+
+        InventoryItemIdentity id = ProbeIdentity(player, InventorySlotSource.MainInventory, slot);
+        if (!InventoryState.OpenSplit(_contextToken, InventorySlotSource.MainInventory, slot, id, 0.5f))
+        {
+            _statusText = "Selecione uma pilha com 2 ou mais itens para dividir.";
+            return false;
+        }
+
+        _statusText = string.Empty;
+        return true;
+    }
+
+    private readonly record struct SplitModalRects(
+        Rectangle PanelRect,
+        Rectangle SliderTrackRect,
+        Rectangle ConfirmRect,
+        Rectangle CancelRect);
+
+    private readonly record struct TrashModalRects(
+        Rectangle PanelRect,
+        Rectangle ConfirmRect,
+        Rectangle CancelRect);
+
+    private static SplitModalRects GetSplitModalRects(MobileInventoryLayout layout)
+    {
+        RectF safe = TouchEngineSystem.CurrentSafeArea;
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        int w = (int)MathF.Round(MathF.Min(360f * s, safe.Width * 0.8f));
+        int h = (int)MathF.Round(132f * s);
+        int x = (int)MathF.Round(Math.Clamp(layout.ActionsRowRect.X, safe.X + 8f, safe.Right - w - 8f));
+        int y = (int)MathF.Round(Math.Clamp(layout.ActionsRowRect.Y - h - 8f, safe.Y + 8f, safe.Bottom - h - 8f));
+        int btnH = Math.Max(44, (int)MathF.Round(44f * s));
+        int pad = (int)MathF.Round(10f * s);
+        int trackRectH = Math.Max(32, (int)MathF.Round(32f * s));
+
+        var panel = new Rectangle(x, y, w, h);
+        var track = new Rectangle(x + pad, y + (int)MathF.Round(36f * s), w - pad * 2, trackRectH);
+        int btnW = (w - pad * 3) / 2;
+        var confirm = new Rectangle(x + pad, y + h - btnH - pad, btnW, btnH);
+        var cancel = new Rectangle(confirm.Right + pad, confirm.Y, btnW, btnH);
+        return new SplitModalRects(panel, track, confirm, cancel);
+    }
+
+    private static TrashModalRects GetTrashModalRects()
+    {
+        RectF safe = TouchEngineSystem.CurrentSafeArea;
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        int w = (int)MathF.Round(MathF.Min(420f * s, safe.Width * 0.85f));
+        int h = (int)MathF.Round(140f * s);
+        int x = (int)MathF.Round(safe.X + (safe.Width - w) * 0.5f);
+        int y = (int)MathF.Round(safe.Y + (safe.Height - h) * 0.5f);
+        int pad = (int)MathF.Round(12f * s);
+        int btnH = Math.Max(44, (int)MathF.Round(44f * s));
+        int btnW = (w - pad * 3) / 2;
+
+        var panel = new Rectangle(x, y, w, h);
+        var confirm = new Rectangle(x + pad, y + h - btnH - pad, btnW, btnH);
+        var cancel = new Rectangle(confirm.Right + pad, confirm.Y, btnW, btnH);
+        return new TrashModalRects(panel, confirm, cancel);
+    }
+
+    private static void HandleModalTap(string targetId)
+    {
+        Player? player = Main.LocalPlayer;
+        if (player == null)
+            return;
+
+        if (targetId == "inv:modal:split_cancel")
+        {
+            InventoryState.CancelSplit();
+            return;
+        }
+
+        if (targetId == "inv:modal:split_confirm")
+        {
+            int srcSlot = InventoryState.SplitSlot;
+            if (!InventoryState.ConfirmSplit(_contextToken, (src, slot) => ProbeIdentity(player, src, slot), out int splitAmount, out _))
+            {
+                _statusText = "O item mudou. Divisão cancelada.";
+                return;
+            }
+
+            int emptySlot = -1;
+            for (int i = 0; i < 50; i++)
+            {
+                if (i != srcSlot && (player.inventory[i] == null || player.inventory[i].IsAir))
+                {
+                    emptySlot = i;
+                    break;
+                }
+            }
+
+            if (emptySlot < 0)
+            {
+                _statusText = "Inventário cheio.";
+                return;
+            }
+
+            Item srcItem = player.inventory[srcSlot];
+            if (srcItem == null || srcItem.IsAir || srcItem.stack <= splitAmount)
+                return;
+
+            Item splitClone = srcItem.Clone();
+            splitClone.stack = splitAmount;
+            splitClone.favorited = false;
+            srcItem.stack -= splitAmount;
+            player.inventory[emptySlot] = splitClone;
+
+            InventoryState.SelectSlot(InventorySlotSource.MainInventory, emptySlot, ProbeIdentity(player, InventorySlotSource.MainInventory, emptySlot));
+            Recipe.FindRecipes();
+            _statusText = $"Dividido: {splitAmount}";
+            return;
+        }
+
+        if (targetId == "inv:modal:trash_cancel")
+        {
+            InventoryState.CancelTrash();
+            _statusText = string.Empty;
+            return;
+        }
+
+        if (targetId == "inv:modal:trash_confirm")
+        {
+            if (!InventoryState.ConfirmTrash(_contextToken, (src, slot) => ProbeIdentity(player, src, slot), out _, out int slot, out string blockMsg))
+            {
+                if (!string.IsNullOrEmpty(blockMsg))
+                    _statusText = blockMsg;
+                return;
+            }
+
+            Item item = player.inventory[slot];
+            if (item == null || item.IsAir || !MobileInventoryState.CanTrashItem(item.favorited))
+            {
+                _statusText = "Remova a estrela para descartar este item.";
+                return;
+            }
+
+            player.trashItem = item.Clone();
+            item.TurnToAir();
+            InventoryState.ClearSelection();
+            Recipe.FindRecipes();
+            _statusText = "Descartado";
+        }
+    }
+
     public static void DrawInventoryContent(SpriteBatch spriteBatch)
     {
         Texture2D? atlas = HudAtlas.Texture;
@@ -696,11 +930,50 @@ public sealed class MobileInventorySystem : ModSystem
 
             foreach (var btn in BuildActionButtons(layout))
             {
-                HudAtlas.DrawPanel(spriteBatch, btn.Rect, new Color(29, 37, 68, 240));
-                HudAtlas.DrawLabel(spriteBatch, font, btn.Label, new Vector2(btn.Rect.X + 8, btn.Rect.Y + 10), Color.White, textScale, outline: true);
+                bool isSplitDisabled = btn.Label == "Dividir" && !MobileInventoryState.CanSplitStack(InventoryState.SelectedIdentity);
+                Color panelColor = isSplitDisabled ? new Color(29, 37, 68, 120) : new Color(29, 37, 68, 240);
+                Color labelColor = isSplitDisabled ? Color.Gray : Color.White;
+                HudAtlas.DrawPanel(spriteBatch, btn.Rect, panelColor);
+                HudAtlas.DrawLabel(spriteBatch, font, btn.Label, new Vector2(btn.Rect.X + 8, btn.Rect.Y + 10), labelColor, textScale, outline: true);
             }
 
             DrawSelectedSummary(spriteBatch, font, player, layout, textScale);
+
+            if (InventoryState.IsSplitOpen)
+            {
+                var split = GetSplitModalRects(layout);
+                HudAtlas.DrawPanel(spriteBatch, split.PanelRect, new Color(22, 28, 52, 245));
+                int amt = MobileInventoryState.ComputeSplitAmount(InventoryState.SplitIdentity.Stack, InventoryState.SplitRatio);
+                int rem = Math.Max(1, InventoryState.SplitIdentity.Stack - amt);
+                HudAtlas.DrawLabel(spriteBatch, font, $"Dividir: {amt} / {rem}", new Vector2(split.PanelRect.X + 12, split.PanelRect.Y + 8), Color.White, textScale, outline: true);
+
+                var trackBar = new Rectangle(split.SliderTrackRect.X, split.SliderTrackRect.Center.Y - 4, split.SliderTrackRect.Width, 8);
+                spriteBatch.Draw(atlas, trackBar, new Rectangle(HudAtlasMap.CooldownTrack.X, HudAtlasMap.CooldownTrack.Y, HudAtlasMap.CooldownTrack.Width, HudAtlasMap.CooldownTrack.Height), Color.White);
+                int fillW = Math.Max(4, (int)MathF.Round(trackBar.Width * InventoryState.SplitRatio));
+                spriteBatch.Draw(atlas, new Rectangle(trackBar.X, trackBar.Y, fillW, trackBar.Height), new Rectangle(HudAtlasMap.CooldownFill.X, HudAtlasMap.CooldownFill.Y, HudAtlasMap.CooldownFill.Width, HudAtlasMap.CooldownFill.Height), Color.Gold);
+
+                HudAtlas.DrawPanel(spriteBatch, split.ConfirmRect, new Color(46, 110, 68, 240));
+                HudAtlas.DrawLabel(spriteBatch, font, "Confirmar", new Vector2(split.ConfirmRect.X + 12, split.ConfirmRect.Y + 10), Color.White, textScale, outline: true);
+                HudAtlas.DrawPanel(spriteBatch, split.CancelRect, new Color(60, 66, 92, 240));
+                HudAtlas.DrawLabel(spriteBatch, font, "Cancelar", new Vector2(split.CancelRect.X + 12, split.CancelRect.Y + 10), Color.White, textScale, outline: true);
+            }
+
+            if (InventoryState.IsTrashConfirmOpen)
+            {
+                var modal = GetTrashModalRects();
+                Color destructive = new(0xB5, 0x33, 0x42, 245);
+                HudAtlas.DrawPanel(spriteBatch, modal.PanelRect, new Color(26, 22, 36, 248));
+                HudAtlas.DrawGlyph(spriteBatch, HudAtlasMap.ActionTrash, new Rectangle(modal.PanelRect.X + 12, modal.PanelRect.Y + 12, 24, 24), destructive);
+                Item? trashTarget = ResolveItem(player, InventoryState.TrashSource, InventoryState.TrashSlot);
+                string itemName = trashTarget != null && !trashTarget.IsAir ? trashTarget.AffixName() : "Item";
+                string prompt = $"Descartar {InventoryState.TrashIdentity.Stack} × {itemName}?";
+                HudAtlas.DrawLabel(spriteBatch, font, prompt, new Vector2(modal.PanelRect.X + 44, modal.PanelRect.Y + 14), Color.White, textScale, outline: true);
+
+                HudAtlas.DrawPanel(spriteBatch, modal.ConfirmRect, destructive);
+                HudAtlas.DrawLabel(spriteBatch, font, "Descartar item", new Vector2(modal.ConfirmRect.X + 10, modal.ConfirmRect.Y + 10), Color.White, textScale, outline: true);
+                HudAtlas.DrawPanel(spriteBatch, modal.CancelRect, new Color(48, 56, 84, 240));
+                HudAtlas.DrawLabel(spriteBatch, font, "Manter item", new Vector2(modal.CancelRect.X + 10, modal.CancelRect.Y + 10), Color.White, textScale, outline: true);
+            }
 
             if (_dragged && InventoryState.IsDragging && _lastTouchPos.HasValue)
             {

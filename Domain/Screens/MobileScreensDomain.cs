@@ -270,13 +270,207 @@ public sealed class MobileInventoryState
 
     public static bool CanTrashItem(bool isFavorited) => !isFavorited;
 
+    public static bool CanSplitStack(in InventoryItemIdentity identity) =>
+        !identity.IsEmpty && identity.Stack > 1;
+
     public static int ComputeSplitAmount(int totalStack, float ratio)
     {
         if (totalStack <= 1)
             return totalStack;
 
-        float clamped = Math.Clamp(ratio, 0f, 1f);
+        float safeRatio = float.IsFinite(ratio) ? ratio : 0f;
+        float clamped = Math.Clamp(safeRatio, 0f, 1f);
         return Math.Clamp((int)MathF.Round(totalStack * clamped), 1, totalStack - 1);
+    }
+
+    public bool IsSplitOpen { get; private set; }
+    public InventorySlotSource SplitSource { get; private set; } = InventorySlotSource.None;
+    public int SplitSlot { get; private set; } = -1;
+    public InventoryItemIdentity SplitIdentity { get; private set; }
+    public int SplitContextToken { get; private set; }
+    public float SplitRatio { get; private set; } = 0.5f;
+
+    public bool OpenSplit(int contextToken, InventorySlotSource source, int slotIndex, in InventoryItemIdentity identity, float initialRatio = 0.5f)
+    {
+        if (source != InventorySlotSource.MainInventory || slotIndex < 0 || !CanSplitStack(identity))
+        {
+            CancelSplit();
+            return false;
+        }
+
+        CancelTrash();
+        IsSplitOpen = true;
+        SplitContextToken = contextToken;
+        SplitSource = source;
+        SplitSlot = slotIndex;
+        SplitIdentity = identity;
+        SplitRatio = float.IsFinite(initialRatio) ? Math.Clamp(initialRatio, 0f, 1f) : 0.5f;
+        return true;
+    }
+
+    public int UpdateSplitRatio(float ratio)
+    {
+        if (!IsSplitOpen)
+            return 0;
+
+        SplitRatio = float.IsFinite(ratio) ? Math.Clamp(ratio, 0f, 1f) : 0f;
+        return ComputeSplitAmount(SplitIdentity.Stack, SplitRatio);
+    }
+
+    public void CancelSplit()
+    {
+        IsSplitOpen = false;
+        SplitSource = InventorySlotSource.None;
+        SplitSlot = -1;
+        SplitIdentity = default;
+        SplitContextToken = 0;
+        SplitRatio = 0.5f;
+    }
+
+    public bool ConfirmSplit(
+        int currentContextToken,
+        Func<InventorySlotSource, int, InventoryItemIdentity> probe,
+        out int splitAmount,
+        out int remainingAmount)
+    {
+        splitAmount = 0;
+        remainingAmount = 0;
+        if (!IsSplitOpen || SplitContextToken != currentContextToken || !CanSplitStack(SplitIdentity))
+        {
+            CancelSplit();
+            return false;
+        }
+
+        InventoryItemIdentity live = probe(SplitSource, SplitSlot);
+        bool matches = live == SplitIdentity;
+        int amount = ComputeSplitAmount(SplitIdentity.Stack, SplitRatio);
+        int total = SplitIdentity.Stack;
+        CancelSplit();
+
+        if (!matches || amount < 1 || amount >= total)
+            return false;
+
+        splitAmount = amount;
+        remainingAmount = total - amount;
+        return true;
+    }
+
+    public bool IsTrashConfirmOpen { get; private set; }
+    public InventorySlotSource TrashSource { get; private set; } = InventorySlotSource.None;
+    public int TrashSlot { get; private set; } = -1;
+    public InventoryItemIdentity TrashIdentity { get; private set; }
+    public int TrashContextToken { get; private set; }
+
+    public bool RequestTrash(
+        int contextToken,
+        InventorySlotSource source,
+        int slotIndex,
+        in InventoryItemIdentity identity,
+        out string blockMessage)
+    {
+        blockMessage = string.Empty;
+        if (source != InventorySlotSource.MainInventory || slotIndex < 0 || identity.IsEmpty)
+        {
+            CancelTrash();
+            return false;
+        }
+
+        if (!CanTrashItem(identity.Favorited))
+        {
+            CancelTrash();
+            blockMessage = "Remova a estrela para descartar este item.";
+            return false;
+        }
+
+        CancelSplit();
+        IsTrashConfirmOpen = true;
+        TrashContextToken = contextToken;
+        TrashSource = source;
+        TrashSlot = slotIndex;
+        TrashIdentity = identity;
+        return true;
+    }
+
+    public void CancelTrash()
+    {
+        IsTrashConfirmOpen = false;
+        TrashSource = InventorySlotSource.None;
+        TrashSlot = -1;
+        TrashIdentity = default;
+        TrashContextToken = 0;
+    }
+
+    public bool ConfirmTrash(
+        int currentContextToken,
+        Func<InventorySlotSource, int, InventoryItemIdentity> probe,
+        out InventorySlotSource confirmedSource,
+        out int confirmedSlot,
+        out string blockMessage)
+    {
+        confirmedSource = TrashSource;
+        confirmedSlot = TrashSlot;
+        blockMessage = string.Empty;
+
+        if (!IsTrashConfirmOpen || TrashContextToken != currentContextToken || TrashIdentity.IsEmpty)
+        {
+            CancelTrash();
+            return false;
+        }
+
+        InventoryItemIdentity live = probe(TrashSource, TrashSlot);
+        InventoryItemIdentity expected = TrashIdentity;
+        CancelTrash();
+
+        if (!CanTrashItem(live.Favorited))
+        {
+            blockMessage = "Remova a estrela para descartar este item.";
+            return false;
+        }
+
+        if (live != expected)
+        {
+            blockMessage = "O item mudou. Confira a seleção.";
+            return false;
+        }
+
+        return true;
+    }
+
+    public bool ReconcileAfterSort(Func<InventorySlotSource, int, InventoryItemIdentity> probe, int mainSlotCount = 50)
+    {
+        CancelDrag();
+        CancelSplit();
+        CancelTrash();
+
+        if (SelectedSource != InventorySlotSource.MainInventory || SelectedSlot < 0 || SelectedIdentity.IsEmpty)
+        {
+            ClearSelection();
+            return false;
+        }
+
+        int matches = 0;
+        for (int i = 0; i < mainSlotCount; i++)
+        {
+            InventoryItemIdentity candidate = probe(InventorySlotSource.MainInventory, i);
+            if (SelectedIdentity.MatchesItem(candidate))
+            {
+                matches++;
+                if (matches > 1)
+                {
+                    ClearSelection();
+                    return false;
+                }
+            }
+        }
+
+        InventoryItemIdentity atSelected = probe(InventorySlotSource.MainInventory, SelectedSlot);
+        if (atSelected != SelectedIdentity)
+        {
+            ClearSelection();
+            return false;
+        }
+
+        return true;
     }
 
     public static bool ShouldCraftRepeat(long holdDurationMs, long lastCraftMs, long nowMs, long repeatIntervalMs = 120)

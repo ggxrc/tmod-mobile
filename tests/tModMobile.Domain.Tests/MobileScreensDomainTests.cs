@@ -511,4 +511,101 @@ public class MobileScreensDomainTests
         Assert.False(layout.HitTestGrid(new PointF(midGapX, s0.Rect.Y + 10f), out _, out _));
         Assert.True(layout.IsInsideGridArea(new PointF(midGapX, s0.Rect.Y + 10f)));
     }
+
+    [Fact]
+    public void SplitStack_E52_DisabledForEmptyOrUnitStack_AndHandlesExtremesAndNonFinite()
+    {
+        var invState = new MobileInventoryState();
+        var empty = default(InventoryItemIdentity);
+        var unit = new InventoryItemIdentity(ItemType: 2, Prefix: 0, Stack: 1, Favorited: false);
+        var pair = new InventoryItemIdentity(ItemType: 2, Prefix: 0, Stack: 2, Favorited: false);
+        var stack10 = new InventoryItemIdentity(ItemType: 2, Prefix: 0, Stack: 10, Favorited: false);
+
+        // E52: empty or unit stack leaves Split inactive
+        Assert.False(MobileInventoryState.CanSplitStack(empty));
+        Assert.False(MobileInventoryState.CanSplitStack(unit));
+        Assert.False(invState.OpenSplit(1, InventorySlotSource.MainInventory, 0, empty));
+        Assert.False(invState.OpenSplit(1, InventorySlotSource.MainInventory, 0, unit));
+        Assert.Equal(1, MobileInventoryState.ComputeSplitAmount(1, 0.5f));
+
+        // Extremes for 2 and 9999 + non-finite ratios
+        Assert.Equal(1, MobileInventoryState.ComputeSplitAmount(2, 0f));
+        Assert.Equal(1, MobileInventoryState.ComputeSplitAmount(2, 1f));
+        Assert.Equal(1, MobileInventoryState.ComputeSplitAmount(2, float.NaN));
+        Assert.Equal(1, MobileInventoryState.ComputeSplitAmount(2, float.PositiveInfinity));
+        Assert.Equal(1, MobileInventoryState.ComputeSplitAmount(2, float.NegativeInfinity));
+
+        Assert.Equal(1, MobileInventoryState.ComputeSplitAmount(9999, 0f));
+        Assert.Equal(9998, MobileInventoryState.ComputeSplitAmount(9999, 1f));
+        Assert.Equal(1, MobileInventoryState.ComputeSplitAmount(9999, float.NaN));
+        Assert.Equal(1, MobileInventoryState.ComputeSplitAmount(9999, float.PositiveInfinity));
+        Assert.Equal(1, MobileInventoryState.ComputeSplitAmount(9999, float.NegativeInfinity));
+
+        // Stack of 10 split into 3 and 7 conserves 10
+        Assert.True(invState.OpenSplit(1, InventorySlotSource.MainInventory, 4, pair));
+        invState.CancelSplit();
+        Assert.False(invState.IsSplitOpen);
+
+        Assert.True(invState.OpenSplit(1, InventorySlotSource.MainInventory, 4, stack10, 0.3f));
+        Assert.True(invState.ConfirmSplit(1, (_, _) => stack10, out int splitAmt, out int remAmt));
+        Assert.Equal(3, splitAmt);
+        Assert.Equal(7, remAmt);
+        Assert.Equal(10, splitAmt + remAmt);
+
+        // Item change between OpenSplit and ConfirmSplit cancels safely
+        Assert.True(invState.OpenSplit(1, InventorySlotSource.MainInventory, 4, stack10, 0.5f));
+        Assert.False(invState.ConfirmSplit(1, (_, _) => stack10 with { Stack = 9 }, out _, out _));
+    }
+
+    [Fact]
+    public void TrashConfirmation_BlocksFavoritedBeforeAndAfterConfirmation()
+    {
+        var invState = new MobileInventoryState();
+        var fav = new InventoryItemIdentity(ItemType: 50, Prefix: 0, Stack: 5, Favorited: true);
+        var normal = new InventoryItemIdentity(ItemType: 50, Prefix: 0, Stack: 5, Favorited: false);
+
+        // Blocked before confirmation
+        Assert.False(invState.RequestTrash(1, InventorySlotSource.MainInventory, 3, fav, out string msg1));
+        Assert.Equal("Remova a estrela para descartar este item.", msg1);
+        Assert.False(invState.IsTrashConfirmOpen);
+
+        // Allowed to open when unfavorited, then blocked if favorited before confirmation
+        Assert.True(invState.RequestTrash(1, InventorySlotSource.MainInventory, 3, normal, out _));
+        Assert.True(invState.IsTrashConfirmOpen);
+        Assert.False(invState.ConfirmTrash(1, (_, _) => fav, out _, out _, out string msg2));
+        Assert.Equal("Remova a estrela para descartar este item.", msg2);
+        Assert.False(invState.IsTrashConfirmOpen);
+
+        // Confirmed when still unfavorited and unchanged
+        Assert.True(invState.RequestTrash(1, InventorySlotSource.MainInventory, 3, normal, out _));
+        Assert.True(invState.ConfirmTrash(1, (_, _) => normal, out var src, out int slot, out string msg3));
+        Assert.Equal(InventorySlotSource.MainInventory, src);
+        Assert.Equal(3, slot);
+        Assert.Equal(string.Empty, msg3);
+    }
+
+    [Fact]
+    public void ReconcileAfterSort_E53_InvalidatesAmbiguousHomonymousSelectionAndCancelsTrash()
+    {
+        var invState = new MobileInventoryState();
+        var slots = new InventoryItemIdentity[50];
+        var swordA = new InventoryItemIdentity(ItemType: 4, Prefix: 0, Stack: 1, Favorited: false);
+        var swordB = new InventoryItemIdentity(ItemType: 4, Prefix: 0, Stack: 1, Favorited: false);
+        slots[5] = swordA;
+        slots[12] = swordB;
+
+        invState.SelectSlot(InventorySlotSource.MainInventory, 5, swordA);
+        Assert.True(invState.RequestTrash(1, InventorySlotSource.MainInventory, 5, swordA, out _));
+
+        // Ambiguous homonymous items -> invalidates selection and cancels pending trash
+        Assert.False(invState.ReconcileAfterSort((_, idx) => slots[idx]));
+        Assert.Equal(-1, invState.SelectedSlot);
+        Assert.False(invState.IsTrashConfirmOpen);
+
+        // Unique item staying at its slot -> preserves selection
+        slots[12] = default;
+        invState.SelectSlot(InventorySlotSource.MainInventory, 5, swordA);
+        Assert.True(invState.ReconcileAfterSort((_, idx) => slots[idx]));
+        Assert.Equal(5, invState.SelectedSlot);
+    }
 }
