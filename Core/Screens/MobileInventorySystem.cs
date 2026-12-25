@@ -404,8 +404,9 @@ public sealed class MobileInventorySystem : ModSystem
         Item? dstItem = ResolveItem(player, dstSource, dstSlot);
         int dstMaxStack = dstItem != null && !dstItem.IsAir ? dstItem.maxStack : 9999;
 
-        bool dstAcceptsItem = ResolveSlotContext(player, dstSource, dstSlot, out Item[]? dstArr, out int dstContext, out int dstArrIdx) &&
-                              ResolveSlotContext(player, srcSource, srcSlot, out Item[]? srcArr, out int srcContext, out int srcArrIdx);
+        bool hasDstCtx = ResolveSlotContext(player, dstSource, dstSlot, out Item[]? dstArr, out int dstContext, out int dstArrIdx);
+        bool hasSrcCtx = ResolveSlotContext(player, srcSource, srcSlot, out Item[]? srcArr, out int srcContext, out int srcArrIdx);
+        bool dstAcceptsItem = hasDstCtx && hasSrcCtx;
 
         if (dstAcceptsItem && dstSource == InventorySlotSource.Coins)
         {
