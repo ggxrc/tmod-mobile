@@ -57,12 +57,18 @@ public class ModUiDomainTests
     }
 
     [Fact]
-    public void WorldClickGate_SuppressesStrayMouseLeftWhenOnlyMoving()
+    public void WorldClickGate_SuppressesStrayMouseLeftWhenOnlyMovingOrTransitioning()
     {
-        Assert.True(WorldClickGate.ShouldSuppressMouseLeft(true, true, false, false, false));
-        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(true, true, true, false, false));
-        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(true, true, false, true, false));
-        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(false, true, false, false, false));
-        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(true, false, false, false, false));
+        // Moving or aiming without explicit use intent (including AimOnly or screen transitions)
+        Assert.True(WorldClickGate.ShouldSuppressMouseLeft(isTouchMode: true, useItemAuthorized: false, hasUnclaimedPrimary: false, quickTapPending: false));
+        // Explicit AimAndUse / AutoSwingPulse intent authorizes mouseLeft
+        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(isTouchMode: true, useItemAuthorized: true, hasUnclaimedPrimary: false, quickTapPending: false));
+        // Unclaimed UI/World finger or deliberate quick tap authorizes mouseLeft
+        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(isTouchMode: true, useItemAuthorized: false, hasUnclaimedPrimary: true, quickTapPending: false));
+        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(isTouchMode: true, useItemAuthorized: false, hasUnclaimedPrimary: false, quickTapPending: true));
+        // Legitimate UI click injection authorizes mouseLeft
+        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(isTouchMode: true, useItemAuthorized: false, hasUnclaimedPrimary: false, quickTapPending: false, uiClickAuthorized: true));
+        // Physical MouseKeyboard mode never suppresses physical mouse
+        Assert.False(WorldClickGate.ShouldSuppressMouseLeft(isTouchMode: false, useItemAuthorized: false, hasUnclaimedPrimary: false, quickTapPending: false));
     }
 }

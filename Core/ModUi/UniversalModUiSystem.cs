@@ -34,6 +34,19 @@ public sealed class UniversalModUiSystem : ModSystem
     private static bool _injectRightClickPulse;
     private static bool _injectLeftClickPulse;
 
+    public static bool IsUiClickAuthorized =>
+        _injectLeftClickPulse || VirtualCursor.DragLock;
+
+    public static void CancelContext()
+    {
+        _uiTouchHeld = false;
+        _cursorFingerId = null;
+        _injectRightClickPulse = false;
+        _injectLeftClickPulse = false;
+        VirtualCursor.DragLock = false;
+        GestureTranslator.OnUp(Environment.TickCount64);
+    }
+
     public override void Load()
     {
         if (Main.dedServ)

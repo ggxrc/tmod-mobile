@@ -18,6 +18,12 @@ public sealed class MobileMainMenuSystem : ModSystem
     private static float _lastY;
     private static float _lastPos;
 
+    public static void CancelContext()
+    {
+        _dragFingerId = null;
+        ScrollPhysics.SetVelocity(0f);
+    }
+
     public static void ProcessTouchEvent(RawTouchEvent evt, PointF pos)
     {
         if (!Main.gameMenu ||

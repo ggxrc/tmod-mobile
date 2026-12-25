@@ -42,6 +42,36 @@ public sealed class TouchEngineSystem : ModSystem
     public static GestureEvent LatestGesture { get; private set; }
     public static bool BridgeAvailable => Bridge.IsAvailable;
     public static GameTime LastGameTime { get; private set; } = new();
+    public static bool HasUnclaimedWorldUse { get; private set; }
+
+    private static (bool GameMenu, bool Inventory, bool Map, bool Editor, bool InGameUi, bool TouchMode, int ProfileIndex, bool WindowActive, bool AtlasLoaded) _lastContextKey;
+    private static int _contextGeneration;
+
+    public static void CancelContext()
+    {
+        _contextGeneration++;
+        Router.CancelAll();
+        DownThisTick.Clear();
+        Gestures.Reset();
+        HudBridge.Reset();
+        Injector.ReleaseAll();
+        UniversalModUiSystem.CancelContext();
+        MobileMainMenuSystem.CancelContext();
+        CurrentIntent = InputIntent.Empty;
+        LatestGesture = default;
+        HasUnclaimedWorldUse = false;
+    }
+
+    private static (bool, bool, bool, bool, bool, bool, int, bool, bool) CaptureContextKey() => (
+        Main.gameMenu,
+        Main.playerInventory,
+        Main.mapFullscreen,
+        TouchControlsEditorSystem.IsEditorOpen,
+        Main.InGameUI?.CurrentState != null,
+        ModeManager.IsTouchMode,
+        TouchControlsEditorSystem.Profiles.ActiveIndex,
+        Main.instance?.IsActive ?? true,
+        HudAtlas.IsLoaded);
 
     public override void Load()
     {
@@ -57,20 +87,14 @@ public sealed class TouchEngineSystem : ModSystem
         if (Main.dedServ)
             return;
 
-        HudBridge.Reset();
+        CancelContext();
         HudAtlas.Unload();
-        Injector.ReleaseAll();
         Bridge.Shutdown();
-        Router.Reset();
-        Gestures.Reset();
         ModeManager.Reset();
         Fallback.Reset();
         TouchBuffer.Clear();
         PointerBuffer.Clear();
         LongPressBuffer.Clear();
-        DownThisTick.Clear();
-        CurrentIntent = InputIntent.Empty;
-        LatestGesture = default;
         CurrentMode = InputMode.MouseKeyboard;
         CurrentResponsiveScale = 1f;
     }
@@ -88,16 +112,19 @@ public sealed class TouchEngineSystem : ModSystem
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
         if (!config.Enabled)
         {
-            HudBridge.Reset();
-            Injector.ReleaseAll();
+            CancelContext();
             ModeManager.Reset();
             Bridge.SetTouchMouseSuppression(false);
-            Router.Reset();
-            Gestures.Reset();
             Fallback.Reset();
             CurrentMode = InputMode.MouseKeyboard;
-            CurrentIntent = InputIntent.Empty;
             return;
+        }
+
+        var contextKey = CaptureContextKey();
+        if (contextKey != _lastContextKey)
+        {
+            _lastContextKey = contextKey;
+            CancelContext();
         }
 
         float w = Main.screenWidth;
@@ -227,6 +254,10 @@ public sealed class TouchEngineSystem : ModSystem
             if (!hasPrimary && hadQuickTap && !HudBridge.IsGameplayHudVisible && !HudBridge.SuppressWorldClick)
                 Injector.NotifyQuickTap(quickTapPos);
 
+            HasUnclaimedWorldUse =
+                (hasPrimary && primary.Owner == TouchLayer.World) ||
+                (!hasPrimary && hadQuickTap && !HudBridge.IsGameplayHudVisible && !HudBridge.SuppressWorldClick);
+
             Injector.Update(
                 hasPrimary,
                 primary.CurrentScreen,
@@ -236,13 +267,14 @@ public sealed class TouchEngineSystem : ModSystem
                 suppressRightClick: HudBridge.SuppressRightClick,
                 suppressUnclaimedMouseLeft: WorldClickGate.ShouldSuppressMouseLeft(
                     ModeManager.IsTouchMode,
-                    HudBridge.IsGameplayHudVisible,
-                    HudBridge.AimStickActive,
+                    CurrentIntent.UseItemHeld || CurrentIntent.AutoSwingPulse,
                     hasPrimary,
-                    hadQuickTap));
+                    hadQuickTap,
+                    UniversalModUiSystem.IsUiClickAuthorized));
         }
         else
         {
+            HasUnclaimedWorldUse = false;
             HudBridge.Reset();
             CurrentIntent = InputIntent.Empty;
             Injector.ReleaseAll();

@@ -6,14 +6,14 @@ public static class WorldClickGate
 {
     public static bool ShouldSuppressMouseLeft(
         bool isTouchMode,
-        bool gameplayHudVisible,
-        bool aimStickActive,
+        bool useItemAuthorized,
         bool hasUnclaimedPrimary,
-        bool quickTapPending)
+        bool quickTapPending,
+        bool uiClickAuthorized = false)
     {
-        if (!isTouchMode || !gameplayHudVisible)
+        if (!isTouchMode)
             return false;
 
-        return !aimStickActive && !hasUnclaimedPrimary && !quickTapPending;
+        return !useItemAuthorized && !hasUnclaimedPrimary && !quickTapPending && !uiClickAuthorized;
     }
 }

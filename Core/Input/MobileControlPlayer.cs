@@ -26,14 +26,17 @@ public sealed class MobileControlPlayer : ModPlayer
 
         bool canAct = !Player.frozen && !Player.stoned && !Player.webbed;
         if (!canAct)
+        {
+            Player.controlUseItem = false;
             return;
+        }
 
         if (intent.DropPlatformHeld)
             Player.controlDown = true;
 
         if (intent.UseItemHeld)
             Player.controlUseItem = true;
-        else if (TouchEngineSystem.HudBridge.IsGameplayHudVisible && !intent.AutoSwingPulse)
+        else if (!intent.AutoSwingPulse && !TouchEngineSystem.HasUnclaimedWorldUse)
             Player.controlUseItem = false;
 
         if (intent.AutoSwingPulse &&

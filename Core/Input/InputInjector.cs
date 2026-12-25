@@ -52,7 +52,10 @@ public sealed class InputInjector
 
         if (aimStickOwnsCursor)
         {
-            // Keep HudRuntimeBridge's AimAndUse / AimOnly cursor and MouseLeft state intact for Player.ItemCheck.
+            // Keep HudRuntimeBridge's AimAndUse / AimOnly cursor intact, but block stray synthetic MouseLeft in AimOnly.
+            if (suppressUnclaimedMouseLeft)
+                SetMouseLeft(pressed: false, justPressed: false);
+
             _quickTapHoldFrame = false;
             _isPressed = false;
             _pendingRelease = false;
