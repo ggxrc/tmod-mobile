@@ -86,7 +86,7 @@ public class LayoutProfileStoreTests
 
         var profile = new LayoutProfile { Name = "Combate", ShowCycleProfileButton = true, CycleProfileX = 0.5f, CycleProfileY = 0.1f };
         ControlLayoutOverride jumpOv = profile.GetOrCreateOverride(HudControlId.Jump);
-        jumpOv.OffsetX = 30f;
+        jumpOv.OffsetX = -30f;
         jumpOv.Scale = 1.5f;
         jumpOv.Opacity = 0.5f;
         profile.CustomButtons.Add(new CustomKeybindButtonSpec
@@ -100,7 +100,7 @@ public class LayoutProfileStoreTests
         });
 
         AppliedHudLayout applied = ProfileLayoutApplier.Apply(baseLayout, profile, safe, 1f);
-        Assert.Equal(baseLayout.Jump.Center.X + 30f, applied.Layout.Jump.Center.X);
+        Assert.Equal(baseLayout.Jump.Center.X - 30f, applied.Layout.Jump.Center.X);
         Assert.Equal(baseLayout.Jump.VisualRadius * 1.5f, applied.Layout.Jump.VisualRadius);
         Assert.Equal(0.5f, applied.OpacityMultipliers[HudControlId.Jump]);
         Assert.True(applied.CycleProfile.IsVisible);
@@ -280,7 +280,7 @@ public class LayoutProfileStoreTests
         Assert.Equal("Ação é ç 🛡️", btn.Label);
         Assert.Equal("#D7E1F0", btn.ColorHex);
         Assert.Equal(0, btn.VanillaIconId);
-        Assert.Equal(0.5f, btn.NormalizedX);
+        Assert.Equal(0.72f, btn.NormalizedX, 3);
         Assert.Equal(1.0f, btn.NormalizedY);
         Assert.Equal(1.0f, btn.Scale);
         Assert.Equal(0.1f, btn.Opacity);

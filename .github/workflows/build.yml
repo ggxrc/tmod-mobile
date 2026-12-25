@@ -29,6 +29,7 @@ jobs:
 
       - name: Run pure domain unit tests
         run: |
+          set -o pipefail
           dotnet test tests/tModMobile.Domain.Tests/tModMobile.Domain.Tests.csproj -c Release --verbosity normal | tee test-output.log
           python3 - <<'PY'
           import re

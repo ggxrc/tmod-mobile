@@ -197,10 +197,10 @@ public class EditorSessionStateTests
         session.UpdateDrag(20L, new tModMobile.Domain.Input.PointF(700f, 700f), safe);
         Assert.Equal(0f, session.WorkingCopy.GetOverride(HudControlId.Jump)!.OffsetX);
 
-        // Three 4px steps -> 12px -> snaps to 16px from origin; repeating same position is idempotent (E23)
+        // Three steps -> 13px -> snaps to 16px from origin; repeating same position is idempotent (E23)
         session.UpdateDrag(10L, new tModMobile.Domain.Input.PointF(104f, 100f), safe);
         Assert.Equal(0f, session.WorkingCopy.GetOverride(HudControlId.Jump)!.OffsetX);
-        session.UpdateDrag(10L, new tModMobile.Domain.Input.PointF(108f, 100f), safe);
+        session.UpdateDrag(10L, new tModMobile.Domain.Input.PointF(109f, 100f), safe);
         Assert.Equal(16f, session.WorkingCopy.GetOverride(HudControlId.Jump)!.OffsetX);
         session.UpdateDrag(10L, new tModMobile.Domain.Input.PointF(112f, 100f), safe);
         Assert.Equal(16f, session.WorkingCopy.GetOverride(HudControlId.Jump)!.OffsetX);

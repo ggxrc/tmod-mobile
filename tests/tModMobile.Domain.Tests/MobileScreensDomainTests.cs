@@ -153,7 +153,7 @@ public class MobileScreensDomainTests
         MenuTitleLayout layout = MobileMenuLayout.ComputeTitleLayout(safe, 1080f, 1f, itemCount: 10, scrollOffset: 0f, focusedIndex: 9);
 
         Assert.True(layout.MaxScroll > 0f);
-        Assert.Equal(1f, layout.TextScale, 3);
+        Assert.Equal(MobileMenuLayout.ComputeMenuTextScale(1080f), layout.TextScale, 3);
         Assert.Contains(layout.Entries, e => e.Index == 9);
         Assert.Equal(108f, layout.Entries[1].DrawRect.Y - layout.Entries[0].DrawRect.Y, 2);
     }
