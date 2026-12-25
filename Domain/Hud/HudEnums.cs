@@ -16,7 +16,8 @@ public enum AimUseMode
 public enum HotbarOrientation
 {
     Horizontal = 0,
-    Vertical = 1
+    Vertical = 1,
+    TwoColumns = 2
 }
 
 public enum GrappleMode

@@ -62,6 +62,39 @@ public static class HudLayoutBuilder
 {
     public const int HotbarSlotCount = 10;
 
+    public static int SlotIndex(int col, int row)
+    {
+        if (col < 0 || col >= 10)
+            throw new ArgumentOutOfRangeException(nameof(col));
+        if (row < 0 || row >= 5)
+            throw new ArgumentOutOfRangeException(nameof(row));
+
+        return col < 2
+            ? 2 * row + col
+            : 10 + 8 * (4 - row) + (col - 2);
+    }
+
+    public static HotbarOrientation ResolveOrientation(
+        bool hasConfigFile,
+        bool hasExplicitConfigOrientation,
+        HotbarOrientation configOrientation,
+        HotbarOrientation? profileBaseOrientation,
+        bool hasLegacyLayoutsFile)
+    {
+        if (hasExplicitConfigOrientation)
+            return Enum.IsDefined(typeof(HotbarOrientation), configOrientation)
+                ? configOrientation
+                : HotbarOrientation.TwoColumns;
+
+        if (profileBaseOrientation.HasValue && Enum.IsDefined(typeof(HotbarOrientation), profileBaseOrientation.Value))
+            return profileBaseOrientation.Value;
+
+        if (hasConfigFile || hasLegacyLayoutsFile)
+            return HotbarOrientation.Horizontal;
+
+        return HotbarOrientation.TwoColumns;
+    }
+
     public static HudLayout Build(
         ViewportSnapshot vp,
         RectF safeArea,
@@ -90,36 +123,66 @@ public static class HudLayoutBuilder
 
         int clampedSelected = Math.Clamp(selectedSlot, 0, HotbarSlotCount - 1);
 
-        // Hotbar (D-09, D-10): 48dp slot + 4dp gap (52dp pitch) anchored at (safe.X, safe.Y).
-        float slotSize = 48f * s;
-        float slotGap = 4f * s;
-        float slotPitch = 52f * s;
-        float chevronShort = 44f * s;
-        bool isVertical = hotbarOrientation == HotbarOrientation.Vertical;
-
+        // Hotbar (D-09, D-10, 06-UI-SPEC): TwoColumns 2x5 (64h + 4h gap) or legacy Horizontal/Vertical (48s + 4s gap).
         var slots = new RectControl[HotbarSlotCount];
-        for (int i = 0; i < HotbarSlotCount; i++)
-        {
-            float sx = isVertical ? safe.X : safe.X + i * slotPitch;
-            float sy = isVertical ? safe.Y + i * slotPitch : safe.Y;
-            bool visible = hotbarExpanded || i == clampedSelected;
-            // Collapsed hotbar snaps the sole visible slot to the safe origin so no empty gap floats left/top.
-            if (!hotbarExpanded && visible)
-            {
-                sx = safe.X;
-                sy = safe.Y;
-            }
-            var rect = new RectF(sx, sy, slotSize, slotSize);
-            slots[i] = new RectControl(HudControlId.HotbarSlot0 + i, rect, rect, visible);
-        }
+        RectControl hotbarCollapse;
+        bool isVertical = hotbarOrientation == HotbarOrientation.Vertical;
+        bool isTwoColumns = hotbarOrientation == HotbarOrientation.TwoColumns;
 
-        int chevronIndex = hotbarExpanded ? HotbarSlotCount : 1;
-        float chevX = isVertical ? safe.X : safe.X + (chevronIndex - 1) * slotPitch + slotSize + slotGap;
-        float chevY = isVertical ? safe.Y + (chevronIndex - 1) * slotPitch + slotSize + slotGap : safe.Y;
-        var chevRect = isVertical
-            ? new RectF(chevX, chevY, slotSize, chevronShort)
-            : new RectF(chevX, chevY, chevronShort, slotSize);
-        var hotbarCollapse = new RectControl(HudControlId.HotbarCollapseToggle, chevRect, chevRect, true);
+        if (isTwoColumns)
+        {
+            float slotSize = 64f * s;
+            float slotGap = 4f * s;
+            float slotPitch = slotSize + slotGap;
+            float chevHeight = MathF.Max(44f * s, 44f);
+            for (int col = 0; col < 2; col++)
+            {
+                for (int row = 0; row < 5; row++)
+                {
+                    int idx = SlotIndex(col, row);
+                    bool visible = hotbarExpanded || idx == clampedSelected;
+                    float sx = hotbarExpanded ? safe.X + col * slotPitch : safe.X;
+                    float sy = hotbarExpanded ? safe.Y + (4 - row) * slotPitch : safe.Y;
+                    var rect = new RectF(sx, sy, slotSize, slotSize);
+                    slots[idx] = new RectControl(HudControlId.HotbarSlot0 + idx, rect, rect, visible);
+                }
+            }
+
+            RectF chevRect = hotbarExpanded
+                ? new RectF(safe.X, safe.Y + 5f * slotPitch, slotSize, chevHeight)
+                : new RectF(safe.X + slotPitch, safe.Y, MathF.Max(44f * s, 44f), slotSize);
+            hotbarCollapse = new RectControl(HudControlId.HotbarCollapseToggle, chevRect, chevRect, true);
+        }
+        else
+        {
+            float slotSize = 48f * s;
+            float slotGap = 4f * s;
+            float slotPitch = 52f * s;
+            float chevronShort = 44f * s;
+
+            for (int i = 0; i < HotbarSlotCount; i++)
+            {
+                float sx = isVertical ? safe.X : safe.X + i * slotPitch;
+                float sy = isVertical ? safe.Y + i * slotPitch : safe.Y;
+                bool visible = hotbarExpanded || i == clampedSelected;
+                // Collapsed hotbar snaps the sole visible slot to the safe origin so no empty gap floats left/top.
+                if (!hotbarExpanded && visible)
+                {
+                    sx = safe.X;
+                    sy = safe.Y;
+                }
+                var rect = new RectF(sx, sy, slotSize, slotSize);
+                slots[i] = new RectControl(HudControlId.HotbarSlot0 + i, rect, rect, visible);
+            }
+
+            int chevronIndex = hotbarExpanded ? HotbarSlotCount : 1;
+            float chevX = isVertical ? safe.X : safe.X + (chevronIndex - 1) * slotPitch + slotSize + slotGap;
+            float chevY = isVertical ? safe.Y + (chevronIndex - 1) * slotPitch + slotSize + slotGap : safe.Y;
+            var chevRect = isVertical
+                ? new RectF(chevX, chevY, slotSize, chevronShort)
+                : new RectF(chevX, chevY, chevronShort, slotSize);
+            hotbarCollapse = new RectControl(HudControlId.HotbarCollapseToggle, chevRect, chevRect, true);
+        }
 
         // Movement stick (D-01): 168dp base (r=84), 64dp thumb (r=32), 72dp drag, 104dp fixed hit.
         var moveCenter = new PointF(safe.X + 128f * s, safeBottom - 128f * s);

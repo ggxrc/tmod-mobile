@@ -188,12 +188,13 @@ public sealed class HudRuntimeBridge
             : default;
 
         int selectedSlot = player != null ? player.selectedItem : 0;
+        HotbarOrientation effectiveOrientation = config.ResolveEffectiveOrientation(null);
         HudLayout baseLayout = HudLayoutBuilder.Build(
             vp,
             safeArea,
             scale,
             config.MovementStickMode,
-            config.HotbarOrientation,
+            effectiveOrientation,
             HotbarExpanded,
             selectedSlot,
             config.ShowZoomButtons,
@@ -306,7 +307,7 @@ public sealed class HudRuntimeBridge
                 if (!HasFingerForControl(released))
                     _pressedControls.Remove(released);
 
-                HandleHudRelease(evt.FingerId, released, evt.Phase == TouchPhase.Up);
+                HandleHudRelease(evt.FingerId, released, screenPos, evt.Phase == TouchPhase.Up);
                 break;
         }
     }
@@ -826,7 +827,7 @@ public sealed class HudRuntimeBridge
             case HudControlId.HotbarSlot7:
             case HudControlId.HotbarSlot8:
             case HudControlId.HotbarSlot9:
-                _pendingHotbarSlot = control - HudControlId.HotbarSlot0;
+                // Selection confirmed on Up inside the slot bounds.
                 break;
 
             case HudControlId.HotbarCollapseToggle:
@@ -887,10 +888,32 @@ public sealed class HudRuntimeBridge
         }
     }
 
-    private void HandleHudRelease(long fingerId, HudControlId control, bool isUp)
+    private void HandleHudRelease(long fingerId, HudControlId control, PointF screenPos, bool isUp)
     {
         switch (control)
         {
+            case HudControlId.HotbarSlot0:
+            case HudControlId.HotbarSlot1:
+            case HudControlId.HotbarSlot2:
+            case HudControlId.HotbarSlot3:
+            case HudControlId.HotbarSlot4:
+            case HudControlId.HotbarSlot5:
+            case HudControlId.HotbarSlot6:
+            case HudControlId.HotbarSlot7:
+            case HudControlId.HotbarSlot8:
+            case HudControlId.HotbarSlot9:
+                if (isUp)
+                {
+                    int idx = control - HudControlId.HotbarSlot0;
+                    if (idx >= 0 && idx < CurrentLayout.HotbarSlots.Length)
+                    {
+                        RectControl slot = CurrentLayout.HotbarSlots[idx];
+                        if (slot.IsVisible && slot.HitRect.Contains(screenPos.X, screenPos.Y))
+                            _pendingHotbarSlot = idx;
+                    }
+                }
+                break;
+
             case HudControlId.MoveStick when _moveStickFingerId == fingerId:
                 _moveStick.OnUp();
                 _moveStickFingerId = null;

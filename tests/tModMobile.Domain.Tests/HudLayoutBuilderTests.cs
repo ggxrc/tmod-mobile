@@ -262,4 +262,84 @@ public class HudLayoutBuilderTests
             Assert.Equal(160, colH);
         }
     }
+
+    [Fact]
+    public void ResolveOrientation_DistinguishesFreshInstallFromLegacyAndExplicitChoices()
+    {
+        // No config file and no legacy layouts file -> TwoColumns
+        Assert.Equal(
+            HotbarOrientation.TwoColumns,
+            HudLayoutBuilder.ResolveOrientation(
+                hasConfigFile: false,
+                hasExplicitConfigOrientation: false,
+                configOrientation: HotbarOrientation.TwoColumns,
+                profileBaseOrientation: null,
+                hasLegacyLayoutsFile: false));
+
+        // Legacy config file without HotbarOrientation field (e.g. empty {}) -> Horizontal
+        Assert.Equal(
+            HotbarOrientation.Horizontal,
+            HudLayoutBuilder.ResolveOrientation(
+                hasConfigFile: true,
+                hasExplicitConfigOrientation: false,
+                configOrientation: HotbarOrientation.TwoColumns,
+                profileBaseOrientation: null,
+                hasLegacyLayoutsFile: false));
+
+        // Legacy layouts file without config file -> Horizontal
+        Assert.Equal(
+            HotbarOrientation.Horizontal,
+            HudLayoutBuilder.ResolveOrientation(
+                hasConfigFile: false,
+                hasExplicitConfigOrientation: false,
+                configOrientation: HotbarOrientation.TwoColumns,
+                profileBaseOrientation: null,
+                hasLegacyLayoutsFile: true));
+
+        // Explicit Vertical preserved
+        Assert.Equal(
+            HotbarOrientation.Vertical,
+            HudLayoutBuilder.ResolveOrientation(
+                hasConfigFile: true,
+                hasExplicitConfigOrientation: true,
+                configOrientation: HotbarOrientation.Vertical,
+                profileBaseOrientation: null,
+                hasLegacyLayoutsFile: true));
+
+        // Reopen after saving another option (explicit field persisted) preserves TwoColumns
+        Assert.Equal(
+            HotbarOrientation.TwoColumns,
+            HudLayoutBuilder.ResolveOrientation(
+                hasConfigFile: true,
+                hasExplicitConfigOrientation: true,
+                configOrientation: HotbarOrientation.TwoColumns,
+                profileBaseOrientation: null,
+                hasLegacyLayoutsFile: false));
+    }
+
+    [Fact]
+    public void TwoColumnsHotbar_PlacesPairs01AtBottomAnd89AtTop_AndHitTestsAllTenSlots()
+    {
+        HudLayout layout = BuildAt(2400f, 1080f, orientation: HotbarOrientation.TwoColumns, hotbarExpanded: true);
+        Assert.Equal(10, layout.HotbarSlots.Length);
+        Assert.Equal(0, HudLayoutBuilder.SlotIndex(0, 0));
+        Assert.Equal(1, HudLayoutBuilder.SlotIndex(1, 0));
+        Assert.Equal(8, HudLayoutBuilder.SlotIndex(0, 4));
+        Assert.Equal(9, HudLayoutBuilder.SlotIndex(1, 4));
+
+        // Pair 8/9 is at top row; pair 0/1 is at bottom row.
+        Assert.True(layout.HotbarSlots[8].VisualRect.Y < layout.HotbarSlots[0].VisualRect.Y);
+        Assert.True(layout.HotbarSlots[9].VisualRect.Y < layout.HotbarSlots[1].VisualRect.Y);
+        Assert.Equal(layout.HotbarSlots[8].VisualRect.Y, layout.HotbarSlots[9].VisualRect.Y, 2);
+        Assert.Equal(layout.HotbarSlots[0].VisualRect.Y, layout.HotbarSlots[1].VisualRect.Y, 2);
+        Assert.True(layout.HotbarSlots[0].VisualRect.X < layout.HotbarSlots[1].VisualRect.X);
+        Assert.True(layout.HotbarSlots[8].VisualRect.X < layout.HotbarSlots[9].VisualRect.X);
+
+        for (int i = 0; i < 10; i++)
+        {
+            RectF r = layout.HotbarSlots[i].HitRect;
+            var center = new PointF(r.X + r.Width * 0.5f, r.Y + r.Height * 0.5f);
+            Assert.Equal(HudControlId.HotbarSlot0 + i, HudLayoutBuilder.HitTestGameplay(layout, center));
+        }
+    }
 }

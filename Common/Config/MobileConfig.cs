@@ -1,4 +1,10 @@
+using System;
 using System.ComponentModel;
+using System.IO;
+using System.Text.Json;
+using Newtonsoft.Json;
+using Terraria;
+using Terraria.ModLoader;
 using Terraria.ModLoader.Config;
 using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
@@ -7,6 +13,22 @@ namespace tModMobile.Common.Config;
 
 public class MobileConfig : ModConfig
 {
+    private const string LayoutsFileName = "tModMobile_layouts.json";
+
+    public static bool HadConfigFileAtLoad { get; private set; }
+
+    [Newtonsoft.Json.JsonIgnore]
+    public bool ConfigFileExistedAtLoad { get; private set; }
+
+    [Newtonsoft.Json.JsonIgnore]
+    public bool ConfigHadExplicitOrientationAtLoad { get; private set; }
+
+    [Newtonsoft.Json.JsonIgnore]
+    public bool LayoutsFileExistedAtLoad { get; private set; }
+
+    [Newtonsoft.Json.JsonIgnore]
+    public bool HasLoadedProvenance { get; private set; }
+
     public override ConfigScope Mode => ConfigScope.ClientSide;
 
     [DefaultValue(true)]
@@ -51,8 +73,9 @@ public class MobileConfig : ModConfig
     [DefaultValue(true)]
     public bool AutoSwingEnabled { get; set; } = true;
 
-    [DefaultValue(HotbarOrientation.Horizontal)]
-    public HotbarOrientation HotbarOrientation { get; set; } = HotbarOrientation.Horizontal;
+    [DefaultValue(HotbarOrientation.TwoColumns)]
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Include)]
+    public HotbarOrientation HotbarOrientation { get; set; } = HotbarOrientation.TwoColumns;
 
     [DefaultValue(GrappleMode.AimAndRelease)]
     public GrappleMode GrappleMode { get; set; } = GrappleMode.AimAndRelease;
@@ -66,12 +89,75 @@ public class MobileConfig : ModConfig
     [DefaultValue(false)]
     public bool VirtualCursorFallback { get; set; } = false;
 
+    public override void OnLoaded()
+    {
+        if (Main.dedServ)
+            return;
+
+        string configPath = Path.Combine(ConfigManager.ModConfigPath, $"{Mod.Name}_{Name}.json");
+        ConfigFileExistedAtLoad = File.Exists(configPath);
+        HadConfigFileAtLoad = ConfigFileExistedAtLoad;
+        ConfigHadExplicitOrientationAtLoad = ConfigFileExistedAtLoad && HasJsonProperty(configPath, nameof(HotbarOrientation));
+
+        string layoutsPath = Path.Combine(Main.SavePath, LayoutsFileName);
+        LayoutsFileExistedAtLoad = File.Exists(layoutsPath);
+        HasLoadedProvenance = true;
+
+        // Resolve in memory without writing to disk on load (T-06-07).
+        HotbarOrientation = ResolveEffectiveOrientation(null, LayoutsFileExistedAtLoad);
+    }
+
+    public HotbarOrientation ResolveEffectiveOrientation(
+        HotbarOrientation? profileBaseOrientation,
+        bool? layoutsFileExists = null)
+    {
+        if (!HasLoadedProvenance)
+            return HotbarOrientation;
+
+        return HudLayoutBuilder.ResolveOrientation(
+            ConfigFileExistedAtLoad,
+            ConfigHadExplicitOrientationAtLoad,
+            HotbarOrientation,
+            profileBaseOrientation,
+            layoutsFileExists ?? LayoutsFileExistedAtLoad);
+    }
+
     public override void OnChanged()
     {
+        if (HasLoadedProvenance)
+        {
+            HotbarOrientation = ResolveEffectiveOrientation(null, LayoutsFileExistedAtLoad);
+        }
+
         if (OpenTouchControlsEditor)
         {
             OpenTouchControlsEditor = false;
             Core.Editor.TouchControlsEditorSystem.OpenEditor();
         }
+    }
+
+    private static bool HasJsonProperty(string path, string propertyName)
+    {
+        try
+        {
+            string json = File.ReadAllText(path);
+            if (string.IsNullOrWhiteSpace(json))
+                return false;
+
+            using JsonDocument doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return false;
+
+            foreach (JsonProperty prop in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+        }
+
+        return false;
     }
 }
