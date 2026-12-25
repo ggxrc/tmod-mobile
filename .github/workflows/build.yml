@@ -28,7 +28,30 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Run pure domain unit tests
-        run: dotnet test tests/tModMobile.Domain.Tests/tModMobile.Domain.Tests.csproj -c Release --verbosity normal
+        run: |
+          dotnet test tests/tModMobile.Domain.Tests/tModMobile.Domain.Tests.csproj -c Release --verbosity normal | tee test-output.log
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          log = Path("test-output.log").read_text(encoding="utf-8", errors="replace")
+          passed_lines = re.findall(r"^\s*Passed\s+([^\s(]+)", log, re.MULTILINE)
+          skipped_lines = re.findall(r"^\s*Skipped\s+([^\s(]+)", log, re.MULTILINE)
+          assert not skipped_lines, f"Skipped tests are not allowed: {skipped_lines}"
+
+          counts: dict[str, int] = {}
+          for fq in passed_lines:
+              cls = fq.rsplit(".", 1)[0]
+              counts[cls] = counts.get(cls, 0) + 1
+
+          print("Passed tests per class:")
+          for cls, cnt in sorted(counts.items()):
+              print(f"  {cls}: {cnt}")
+
+          required = "tModMobile.Domain.Tests.HudLayoutBuilderTests"
+          assert counts.get(required, 0) > 0, f"Required test class {required} had 0 passed cases"
+          PY
+          rm -f test-output.log
 
       - name: Install native headless deps
         run: |
@@ -64,7 +87,7 @@ jobs:
           mkdir -p "${{ runner.temp }}/artifact"
           cp "$TMOD_FILE" "${{ runner.temp }}/artifact/$(basename "$TMOD_FILE")"
 
-      - name: Sanity-check client-side contract & buildIgnore
+      - name: Sanity-check client-side contract, atlas & .tmod contents
         run: |
           grep -qE '^side\s*=\s*Client\s*$' build.txt
           TARGETS=""
@@ -75,17 +98,105 @@ jobs:
             echo "ERROR: ModPacket found!"
             exit 1
           fi
+          if [ -n "$TARGETS" ] && grep -rn "MagicPixel" $TARGETS; then
+            echo "ERROR: TextureAssets.MagicPixel is prohibited in deliverable code!"
+            exit 1
+          fi
+
           grep -qE '^buildIgnore\s*=.*ENVIRONMENT\.md' build.txt
           grep -qE '^buildIgnore\s*=.*\.planning/\*' build.txt
           grep -qE '^buildIgnore\s*=.*\.github/\*' build.txt
           grep -qE '^buildIgnore\s*=.*tests/\*' build.txt
-          # Require scripts/* exclusion, valid 256x256 RGBA atlas, and no placeholder texture in Core/HUD/.
           grep -qE '^buildIgnore\s*=.*scripts/\*' build.txt
-          python3 -c "import struct; d=open('Assets/Textures/MobileHudAtlas.png','rb').read(); assert d[:8]==b'\x89PNG\r\n\x1a\n'; assert struct.unpack('>IIBB',d[16:26])==(256,256,8,6)"
-          if [ -d Core/HUD ] && grep -rn "MagicPixel" Core/HUD/; then
-            echo "ERROR: TextureAssets.MagicPixel is prohibited in Core/HUD/"
+          grep -qE '^buildIgnore\s*=.*\.codex-attachments/\*' build.txt
+
+          if git ls-files | grep -E '(^\.codex-attachments/|^ENVIRONMENT\.md$)'; then
+            echo "ERROR: Private artifacts tracked in git!"
             exit 1
           fi
+
+          python3 -B -c 'import scripts.generate_hud_atlas as a; a._assert_atlas_invariants(a._build_atlas_pixels()); a.check_atlas()'
+
+          TMOD_FILE=$(find "${{ runner.temp }}/artifact" -maxdepth 1 -name '*.tmod' | head -n 1)
+          test -n "$TMOD_FILE" && test -s "$TMOD_FILE"
+          TMOD_FILE="$TMOD_FILE" python3 - <<'PY'
+          import os
+          import struct
+          from pathlib import Path
+
+          def read_7bit_str(buf: bytes, pos: int) -> tuple[str, int]:
+              length = 0
+              shift = 0
+              while True:
+                  b = buf[pos]
+                  pos += 1
+                  length |= (b & 0x7F) << shift
+                  if (b & 0x80) == 0:
+                      break
+                  shift += 7
+              return buf[pos : pos + length].decode("utf-8"), pos + length
+
+          def inspect_entries(entries: list[str]) -> None:
+              forbidden_prefixes = (
+                  ".codex-attachments/",
+                  ".planning/",
+                  ".github/",
+                  "tests/",
+                  "scripts/",
+                  "screenshots/",
+                  "tmp/",
+              )
+              forbidden_exact = {"ENVIRONMENT.md", "GEMINI.md", "README.md"}
+              for entry in entries:
+                  norm = entry.replace("\\", "/")
+                  if norm in forbidden_exact or norm.startswith(forbidden_prefixes) or norm.endswith(".tmp"):
+                      raise AssertionError(f"Forbidden entry in .tmod: {norm}")
+              has_atlas = any(
+                  e.replace("\\", "/") in (
+                      "Assets/Textures/MobileHudAtlas.png",
+                      "Assets/Textures/MobileHudAtlas.rawimg",
+                  )
+                  for e in entries
+              )
+              if not has_atlas:
+                  raise AssertionError("Missing MobileHudAtlas in .tmod")
+
+          # Synthetic rejection self-test in memory
+          for bad in (
+              ".codex-attachments/ensaio/imagem.png",
+              "ENVIRONMENT.md",
+              "screenshots/capture.png",
+              "tmp/scratch.tmp",
+          ):
+              try:
+                  inspect_entries(["Assets/Textures/MobileHudAtlas.rawimg", bad])
+                  raise SystemExit(f"Expected rejection for synthetic entry: {bad}")
+              except AssertionError:
+                  pass
+
+          data = Path(os.environ["TMOD_FILE"]).read_bytes()
+          assert data[:4] == b"TMOD", f"Invalid .tmod magic: {data[:4]!r}"
+          pos = 4
+          tml_ver, pos = read_7bit_str(data, pos)
+          pos += 20 + 256 + 4  # hash + sig + dataLength
+          mod_name, pos = read_7bit_str(data, pos)
+          mod_ver, pos = read_7bit_str(data, pos)
+          file_count = struct.unpack("<i", data[pos : pos + 4])[0]
+          pos += 4
+
+          entries: list[str] = []
+          for _ in range(file_count):
+              path, pos = read_7bit_str(data, pos)
+              pos += 8  # uncompressed + compressed lengths
+              entries.append(path)
+
+          print(f".tmod {mod_name} v{mod_ver} (tML {tml_ver}): {len(entries)} entries")
+          for e in entries:
+              print(f"  - {e}")
+
+          inspect_entries(entries)
+          assert any(e.replace("\\", "/").endswith(".dll") for e in entries), "Missing compiled mod DLL in .tmod"
+          PY
 
       - name: Upload .tmod artifact
         uses: actions/upload-artifact@v4

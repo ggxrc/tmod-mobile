@@ -5,3 +5,4 @@ obj/
 *.suo
 *.tmod
 ENVIRONMENT.md
+.codex-attachments/
