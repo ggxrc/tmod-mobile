@@ -1,0 +1,821 @@
+#nullable enable
+using System;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using ReLogic.Content;
+using ReLogic.Graphics;
+using Terraria;
+using Terraria.GameContent;
+using Terraria.ID;
+using tModMobile.Common.Config;
+using tModMobile.Core.Assets;
+using tModMobile.Core.Touch;
+using tModMobile.Domain.Hud;
+using tModMobile.Domain.Input;
+
+namespace tModMobile.Core.HUD;
+
+public static class MobileHudRenderer
+{
+    private const float GrapplePreviewWorldRange = 360f;
+    private const float GrappleDotStepDp = 18f;
+    private const float GrappleDotStartOffsetDp = 24f;
+    private const float PressedIconScale = 0.94f;
+    private const float ManaSicknessBarHeightDp = 4f;
+    private const float GhostAlphaRatio = 0.54f;
+
+    // Full RGB, non-premultiplied base colors; SpriteBatch tint (`color * alpha`) handles premultiplication.
+    private static readonly Color BorderColor = new(0xD7, 0xE1, 0xF0);
+    private static readonly Color BevelDark = new(0x0A, 0x0D, 0x12);
+    private static readonly Color GlyphLight = new(0xF2, 0xF6, 0xFC);
+    private static readonly Color GoldBright = new(0xFF, 0xE0, 0x7D);
+    private static readonly Color CooldownRed = new(0xD9, 0x4A, 0x4A);
+    private static readonly Color ManaBlue = new(0x4A, 0x90, 0xE2);
+
+    public static void DrawGameplayHud(SpriteBatch spriteBatch, HudRuntimeBridge bridge, MobileConfig config)
+    {
+        if (!bridge.IsGameplayHudVisible || Main.LocalPlayer == null)
+            return;
+
+        Texture2D? atlas = HudAtlas.Texture;
+        if (atlas == null)
+        {
+            HudAtlas.LogMissingOnce();
+            return;
+        }
+
+        Player player = Main.LocalPlayer;
+        HudLayout layout = bridge.CurrentLayout;
+        ViewportSnapshot vp = TouchEngineSystem.CurrentViewport;
+        DynamicSpriteFont font = FontAssets.MouseText.Value;
+        float s = layout.Scale;
+
+        float idleAlpha = Math.Clamp(config.ControlsOpacity, 0.2f, 1.0f);
+        float pressedAlpha = Math.Clamp(idleAlpha + 0.25f, idleAlpha, 1.0f);
+        float microScale = Math.Clamp(0.70f * s, 0.45f, 2.0f);
+        float labelScale = Math.Clamp(0.80f * s, 0.45f, 2.0f);
+
+        BeginPointClamp(spriteBatch);
+        try
+        {
+            DrawMovementStick(spriteBatch, atlas, layout, bridge, idleAlpha, pressedAlpha);
+            DrawGrapplePreview(spriteBatch, atlas, player, bridge, vp, s, idleAlpha, pressedAlpha);
+            DrawLockOnReticle(spriteBatch, atlas, bridge, vp, s, idleAlpha);
+            DrawAimStick(spriteBatch, atlas, layout, bridge, idleAlpha, pressedAlpha);
+            DrawActionArc(spriteBatch, atlas, font, player, layout, bridge, s, idleAlpha, pressedAlpha, microScale);
+            DrawQuickActions(spriteBatch, atlas, font, player, layout, bridge, s, idleAlpha, pressedAlpha, labelScale);
+            DrawHotbar(spriteBatch, atlas, font, player, layout, bridge, s, idleAlpha, pressedAlpha, microScale);
+
+            if (config.ShowZoomButtons)
+                DrawZoomButtons(spriteBatch, atlas, layout, bridge, s, idleAlpha, pressedAlpha);
+        }
+        finally
+        {
+            RestoreVanillaBatch(spriteBatch);
+        }
+    }
+
+    public static void DrawFullscreenMapCloseButton(
+        SpriteBatch spriteBatch,
+        RectControl mapCloseX,
+        bool pressed,
+        MobileConfig config)
+    {
+        if (!mapCloseX.IsVisible)
+            return;
+
+        Texture2D? atlas = HudAtlas.Texture;
+        if (atlas == null)
+        {
+            HudAtlas.LogMissingOnce();
+            return;
+        }
+
+        float idleAlpha = Math.Clamp(config.ControlsOpacity, 0.2f, 1.0f);
+        float pressedAlpha = Math.Clamp(idleAlpha + 0.25f, idleAlpha, 1.0f);
+        float fillAlpha = pressed ? pressedAlpha : idleAlpha;
+        float borderAlpha = MathF.Min(1.0f, fillAlpha + 0.20f);
+        float iconScale = pressed ? PressedIconScale : 1.0f;
+
+        BeginPointClamp(spriteBatch);
+        try
+        {
+            // Accessibility fallback label: "Close Map"
+            Rectangle rect = ToRect(mapCloseX.VisualRect);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnBase, rect, Color.White * fillAlpha);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnBorder, rect, BorderColor * borderAlpha);
+            DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.GlyphMapClose, rect, 0.56f * iconScale, GlyphLight * fillAlpha);
+        }
+        finally
+        {
+            RestoreVanillaBatch(spriteBatch);
+        }
+    }
+
+    private static void BeginPointClamp(SpriteBatch spriteBatch)
+    {
+        spriteBatch.End();
+        spriteBatch.Begin(
+            SpriteSortMode.Deferred,
+            BlendState.AlphaBlend,
+            SamplerState.PointClamp,
+            DepthStencilState.None,
+            RasterizerState.CullNone,
+            null,
+            Matrix.Identity);
+    }
+
+    private static void RestoreVanillaBatch(SpriteBatch spriteBatch)
+    {
+        spriteBatch.End();
+        spriteBatch.Begin(
+            SpriteSortMode.Deferred,
+            BlendState.AlphaBlend,
+            Main.SamplerStateForCursor,
+            DepthStencilState.None,
+            RasterizerState.CullCounterClockwise,
+            null,
+            Matrix.Identity);
+    }
+
+    private static void DrawMovementStick(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        HudLayout layout,
+        HudRuntimeBridge bridge,
+        float idleAlpha,
+        float pressedAlpha)
+    {
+        bool active = bridge.MoveStick.IsActive;
+        bool isDynamic = layout.MoveMode == MovementStickMode.Dynamic;
+        PointF center = active && isDynamic ? bridge.MoveStick.AnchorCenter : layout.MoveStick.Center;
+
+        float fillAlpha = active ? pressedAlpha : (isDynamic ? idleAlpha * GhostAlphaRatio : idleAlpha);
+        float borderAlpha = isDynamic && !active
+            ? MathF.Min(1.0f, fillAlpha + 0.15f)
+            : MathF.Min(1.0f, fillAlpha + 0.20f);
+
+        Rectangle baseRect = CenteredRect(center.X, center.Y, layout.MoveStick.VisualRadius * 2f, layout.MoveStick.VisualRadius * 2f);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickBase, baseRect, Color.White * fillAlpha);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickBorder, baseRect, BorderColor * borderAlpha);
+
+        if (active || !isDynamic)
+            DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.StickCenterCross, baseRect, 0.25f, BorderColor * (fillAlpha * 0.85f));
+
+        PointF knobOffset = active ? bridge.MoveStick.CurrentKnobOffset : default;
+        Rectangle thumbRect = CenteredRect(
+            center.X + knobOffset.X,
+            center.Y + knobOffset.Y,
+            layout.MoveStickThumbRadius * 2f,
+            layout.MoveStickThumbRadius * 2f);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickThumb, thumbRect, Color.White * fillAlpha);
+    }
+
+    private static void DrawAimStick(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        HudLayout layout,
+        HudRuntimeBridge bridge,
+        float idleAlpha,
+        float pressedAlpha)
+    {
+        bool active = bridge.AimStickActive;
+        bool isAimUse = bridge.EffectiveAimMode == AimUseMode.AimAndUse;
+        float fillAlpha = active ? pressedAlpha : idleAlpha;
+        float borderAlpha = MathF.Min(1.0f, fillAlpha + 0.20f);
+        float goldAlpha = MathF.Max(0.95f, borderAlpha);
+
+        PointF center = layout.AimStick.Center;
+        Rectangle baseRect = CenteredRect(center.X, center.Y, layout.AimStick.VisualRadius * 2f, layout.AimStick.VisualRadius * 2f);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickBase, baseRect, Color.White * fillAlpha);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickBorder, baseRect, BorderColor * borderAlpha);
+        DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.StickCenterCross, baseRect, 0.25f, BorderColor * (fillAlpha * 0.85f));
+
+        PointF knobOffset = active ? bridge.AimStickOffset : default;
+        Rectangle thumbRect = CenteredRect(
+            center.X + knobOffset.X,
+            center.Y + knobOffset.Y,
+            layout.AimStickThumbRadius * 2f,
+            layout.AimStickThumbRadius * 2f);
+
+        if (isAimUse)
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickThumbGold, thumbRect, Color.White * goldAlpha);
+        else
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickThumb, thumbRect, Color.White * fillAlpha);
+    }
+
+    private static void DrawGrapplePreview(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        Player player,
+        HudRuntimeBridge bridge,
+        ViewportSnapshot vp,
+        float s,
+        float idleAlpha,
+        float pressedAlpha)
+    {
+        if (!bridge.GrapplePreviewActive || vp.ScreenWidth <= 0f || vp.ScreenHeight <= 0f)
+            return;
+
+        PointF dir = bridge.GrapplePreviewDir;
+        float dirLen = MathF.Sqrt(dir.X * dir.X + dir.Y * dir.Y);
+        if (dirLen <= 0.001f)
+            return;
+
+        dir = new PointF(dir.X / dirLen, dir.Y / dirLen);
+        PointF start = CoordinateMapper.WorldToScreen(new PointF(player.Center.X, player.Center.Y), vp);
+        PointF rawEnd = CoordinateMapper.WorldToScreen(
+            new PointF(player.Center.X + dir.X * GrapplePreviewWorldRange, player.Center.Y + dir.Y * GrapplePreviewWorldRange),
+            vp);
+        PointF end = ClampSegmentToViewport(start, rawEnd, vp.ScreenWidth, vp.ScreenHeight);
+
+        float segX = end.X - start.X;
+        float segY = end.Y - start.Y;
+        float segLen = MathF.Sqrt(segX * segX + segY * segY);
+        if (segLen <= 1f)
+            return;
+
+        float goldAlpha = MathF.Max(0.95f, MathF.Min(1.0f, pressedAlpha + 0.20f));
+        float dotSize = MathF.Max(4f, MathF.Round(6f * s));
+        float startOffset = GrappleDotStartOffsetDp * s;
+        float step = MathF.Max(8f, GrappleDotStepDp * s);
+        float invLen = 1f / segLen;
+        Color dotColor = GoldBright * MathF.Max(goldAlpha, idleAlpha);
+
+        for (float d = startOffset; d < segLen - 10f * s; d += step)
+        {
+            float px = start.X + segX * invLen * d;
+            float py = start.Y + segY * invLen * d;
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.GrapplePreviewDot, CenteredRect(px, py, dotSize, dotSize), dotColor);
+        }
+
+        float reticleSize = MathF.Max(16f, MathF.Round(24f * s));
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.GrappleReticle, CenteredRect(end.X, end.Y, reticleSize, reticleSize), Color.White * goldAlpha);
+    }
+
+    private static void DrawLockOnReticle(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        HudRuntimeBridge bridge,
+        ViewportSnapshot vp,
+        float s,
+        float idleAlpha)
+    {
+        int npcIndex = bridge.LockedNpcIndex;
+        if (npcIndex < 0 || Main.npc == null || npcIndex >= Main.npc.Length)
+            return;
+
+        NPC npc = Main.npc[npcIndex];
+        if (!npc.active || !npc.CanBeChasedBy())
+            return;
+
+        PointF screenPos = CoordinateMapper.WorldToScreen(new PointF(npc.Center.X, npc.Center.Y), vp);
+        if (screenPos.X < -48f || screenPos.Y < -48f || screenPos.X > vp.ScreenWidth + 48f || screenPos.Y > vp.ScreenHeight + 48f)
+            return;
+
+        float reticleSize = MathF.Round(48f * s);
+        float goldAlpha = MathF.Max(0.95f, MathF.Min(1.0f, idleAlpha + 0.30f));
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.LockOnReticle, CenteredRect(screenPos.X, screenPos.Y, reticleSize, reticleSize), Color.White * goldAlpha);
+    }
+
+    private static void DrawActionArc(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        DynamicSpriteFont font,
+        Player player,
+        HudLayout layout,
+        HudRuntimeBridge bridge,
+        float s,
+        float idleAlpha,
+        float pressedAlpha,
+        float microScale)
+    {
+        DrawCircleGlyphButton(spriteBatch, atlas, layout.Jump, bridge.IsControlPressed(HudControlId.Jump), false, HudAtlasMap.GlyphJump, idleAlpha, pressedAlpha);
+
+        // Grapple: show equipped/inventory hook item icon when loaded, else GlyphGrapple fallback; golden ring while dragging preview.
+        bool grapplePressed = bridge.IsControlPressed(HudControlId.Grapple);
+        float grappleFill = grapplePressed ? pressedAlpha : idleAlpha;
+        float grappleBorder = MathF.Min(1.0f, grappleFill + 0.20f);
+        Rectangle grappleRect = ToCircleRect(layout.Grapple);
+        DrawCircleBase(spriteBatch, atlas, grappleRect, grappleFill, grappleBorder, bridge.GrapplePreviewActive);
+
+        int grappleItemType = FindGrappleItemType(player);
+        Texture2D? grappleTex = grappleItemType > 0 ? HudAtlas.GetItemTexture(grappleItemType) : null;
+        if (grappleTex != null)
+            DrawItemCentered(spriteBatch, grappleTex, grappleItemType, grappleRect, s, grapplePressed ? PressedIconScale : 1.0f, 1.0f);
+        else
+            DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.GlyphGrapple, grappleRect, 0.50f * (grapplePressed ? PressedIconScale : 1.0f), GlyphLight * grappleFill);
+
+        DrawCircleGlyphButton(spriteBatch, atlas, layout.Interact, bridge.IsControlPressed(HudControlId.Interact), false, HudAtlasMap.GlyphInteract, idleAlpha, pressedAlpha);
+
+        // Smart Cursor: TextureAssets.SmartDig when loaded, else GlyphSmartCursor fallback.
+        bool smartPressed = bridge.IsControlPressed(HudControlId.SmartCursor);
+        bool smartActive = Main.SmartCursorIsUsed;
+        float smartFill = smartPressed ? pressedAlpha : idleAlpha;
+        float smartBorder = MathF.Min(1.0f, smartFill + 0.20f);
+        Rectangle smartRect = ToCircleRect(layout.SmartCursor);
+        DrawCircleBase(spriteBatch, atlas, smartRect, smartFill, smartBorder, smartActive);
+
+        Texture2D? smartDigTex = TryGetLoadedAsset(TextureAssets.SmartDig);
+        if (smartDigTex != null)
+        {
+            float iconMult = smartPressed ? PressedIconScale : 1.0f;
+            float maxSide = smartRect.Width * 0.58f * iconMult;
+            float texScale = MathF.Min(maxSide / Math.Max(1, smartDigTex.Width), maxSide / Math.Max(1, smartDigTex.Height));
+            Vector2 pos = new(smartRect.Center.X, smartRect.Center.Y);
+            Vector2 origin = new(smartDigTex.Width * 0.5f, smartDigTex.Height * 0.5f);
+            Color iconColor = smartActive ? GoldBright * MathF.Max(0.95f, smartBorder) : Color.White * smartFill;
+            spriteBatch.Draw(smartDigTex, pos, null, iconColor, 0f, origin, texScale, SpriteEffects.None, 0f);
+        }
+        else
+        {
+            Color glyphTint = smartActive ? GoldBright * MathF.Max(0.95f, smartBorder) : GlyphLight * smartFill;
+            DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.GlyphSmartCursor, smartRect, 0.52f * (smartPressed ? PressedIconScale : 1.0f), glyphTint);
+        }
+
+        DrawCircleGlyphButton(
+            spriteBatch,
+            atlas,
+            layout.LockOn,
+            bridge.IsControlPressed(HudControlId.LockOn),
+            bridge.LockedNpcIndex >= 0,
+            HudAtlasMap.GlyphLockOn,
+            idleAlpha,
+            pressedAlpha);
+
+        // Compact mode badges ("AIM" / "USE" and "AUTO") with upper glyph + BadgePill mask.
+        bool aimIsUse = bridge.EffectiveAimMode == AimUseMode.AimAndUse;
+        DrawModeToggle(
+            spriteBatch,
+            atlas,
+            font,
+            layout.AimModeToggle,
+            bridge.IsControlPressed(HudControlId.AimModeToggle),
+            aimIsUse,
+            aimIsUse ? HudAtlasMap.GlyphAimAndUse : HudAtlasMap.GlyphAimOnly,
+            aimIsUse ? "USE" : "AIM",
+            s,
+            idleAlpha,
+            pressedAlpha,
+            microScale);
+
+        bool autoActive = bridge.EffectiveAutoSwing && aimIsUse;
+        DrawModeToggle(
+            spriteBatch,
+            atlas,
+            font,
+            layout.AutoSwingToggle,
+            bridge.IsControlPressed(HudControlId.AutoSwingToggle),
+            autoActive,
+            HudAtlasMap.GlyphAutoSwing,
+            "AUTO",
+            s,
+            idleAlpha,
+            pressedAlpha,
+            microScale);
+    }
+
+    private static void DrawQuickActions(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        DynamicSpriteFont font,
+        Player player,
+        HudLayout layout,
+        HudRuntimeBridge bridge,
+        float s,
+        float idleAlpha,
+        float pressedAlpha,
+        float labelScale)
+    {
+        float unavailableAlpha = idleAlpha * GhostAlphaRatio;
+
+        // 1. Quick Heal + Potion Sickness radial overlay & cached "{seconds}s".
+        Item? healItem = player.QuickHeal_GetItemToUse();
+        bool hasHeal = healItem != null && healItem.type > 0;
+        int healType = hasHeal ? healItem!.type : ItemID.HealingPotion;
+        Rectangle healRect = DrawQuickActionButton(spriteBatch, atlas, layout.QuickHeal, bridge.IsControlPressed(HudControlId.QuickHeal), false, healType, hasHeal ? 1.0f : unavailableAlpha, s, idleAlpha, pressedAlpha);
+
+        int potionSicknessIdx = player.FindBuffIndex(BuffID.PotionSickness);
+        int remaining = potionSicknessIdx >= 0 ? player.buffTime[potionSicknessIdx] : player.potionDelay;
+        int baseline = Math.Max(player.potionDelayTime, remaining);
+        CooldownState cd = CooldownMath.Evaluate(remaining, baseline);
+        if (cd.IsActive)
+        {
+            int inset = Math.Max(2, (int)MathF.Round(2f * s));
+            Rectangle radialRect = new(
+                healRect.X + inset,
+                healRect.Y + inset,
+                Math.Max(1, healRect.Width - inset * 2),
+                Math.Max(1, healRect.Height - inset * 2));
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.GetCooldownRadial(cd.RadialFrameIndex), radialRect, CooldownRed * 0.68f);
+
+            string cdText = HudAtlas.GetCooldownString(cd.SecondsRemaining);
+            DrawFittedOutlinedText(spriteBatch, font, cdText, healRect, s, labelScale, Color.White, 4f * s);
+        }
+
+        // 2. Quick Mana + subtle non-blocking Mana Sickness 4dp bottom bar.
+        Item? manaItem = player.QuickMana_GetItemToUse();
+        bool hasMana = manaItem != null && manaItem.type > 0;
+        int manaType = hasMana ? manaItem!.type : ItemID.ManaPotion;
+        Rectangle manaRect = DrawQuickActionButton(spriteBatch, atlas, layout.QuickMana, bridge.IsControlPressed(HudControlId.QuickMana), false, manaType, hasMana ? 1.0f : unavailableAlpha, s, idleAlpha, pressedAlpha);
+
+        int manaSicknessIdx = player.FindBuffIndex(BuffID.ManaSickness);
+        if (manaSicknessIdx >= 0 && player.buffTime[manaSicknessIdx] > 0)
+        {
+            int manaRem = player.buffTime[manaSicknessIdx];
+            int manaBase = Math.Max(Player.manaSickTimeMax, manaRem);
+            float frac = Math.Clamp((float)manaRem / Math.Max(1, manaBase), 0f, 1f);
+            int barH = Math.Max(2, (int)MathF.Round(ManaSicknessBarHeightDp * s));
+            int padX = Math.Max(2, (int)MathF.Round(6f * s));
+            int trackW = Math.Max(1, manaRect.Width - padX * 2);
+            int barY = manaRect.Bottom - barH - Math.Max(1, (int)MathF.Round(4f * s));
+            Rectangle trackRect = new(manaRect.X + padX, barY, trackW, barH);
+            Rectangle fillRect = new(trackRect.X, barY, Math.Max(1, (int)MathF.Round(trackW * frac)), barH);
+
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CooldownTrack, trackRect, Color.White * 0.45f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CooldownFill, fillRect, ManaBlue * 0.45f);
+        }
+
+        // 3. Quick Buff
+        int buffItemType = FindBuffPotionItemType(player);
+        bool hasBuff = buffItemType > 0;
+        DrawQuickActionButton(spriteBatch, atlas, layout.QuickBuff, bridge.IsControlPressed(HudControlId.QuickBuff), false, hasBuff ? buffItemType : ItemID.IronskinPotion, hasBuff ? 1.0f : unavailableAlpha, s, idleAlpha, pressedAlpha);
+
+        // 4. Mount (golden ring while mounted)
+        Item? mountItem = player.QuickMount_GetItemToUse();
+        bool hasMount = mountItem != null && mountItem.type > 0;
+        int mountType = hasMount ? mountItem!.type : ItemID.SlimySaddle;
+        DrawQuickActionButton(spriteBatch, atlas, layout.Mount, bridge.IsControlPressed(HudControlId.Mount), player.mount.Active, mountType, hasMount ? 1.0f : unavailableAlpha, s, idleAlpha, pressedAlpha);
+    }
+
+    private static void DrawHotbar(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        DynamicSpriteFont font,
+        Player player,
+        HudLayout layout,
+        HudRuntimeBridge bridge,
+        float s,
+        float idleAlpha,
+        float pressedAlpha,
+        float microScale)
+    {
+        for (int i = 0; i < layout.HotbarSlots.Length; i++)
+        {
+            RectControl slot = layout.HotbarSlots[i];
+            if (!slot.IsVisible)
+                continue;
+
+            bool selected = i == player.selectedItem;
+            bool pressed = bridge.IsControlPressed(slot.Id);
+            float fillAlpha = pressed ? pressedAlpha : idleAlpha;
+            float borderAlpha = MathF.Min(1.0f, fillAlpha + 0.20f);
+            float goldAlpha = MathF.Max(0.95f, borderAlpha);
+
+            Rectangle rect = ToRect(slot.VisualRect);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlot, rect, Color.White * fillAlpha);
+            if (selected)
+                DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlotGold, rect, Color.White * goldAlpha);
+            else
+                DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlotBorder, rect, BorderColor * borderAlpha);
+
+            if (player.inventory == null || i >= player.inventory.Length)
+                continue;
+
+            Item? item = player.inventory[i];
+            if (item == null || item.type <= 0)
+                continue;
+
+            Texture2D? itemTex = HudAtlas.GetItemTexture(item.type);
+            if (itemTex != null)
+                DrawItemCentered(spriteBatch, itemTex, item.type, rect, s, pressed ? PressedIconScale : 1.0f, 1.0f);
+
+            if (item.stack > 1)
+            {
+                string stackText = HudAtlas.GetStackString(item.stack);
+                Vector2 rawSize = font.MeasureString(stackText);
+                float maxW = MathF.Max(1f, rect.Width - 6f * s);
+                float textScale = MathF.Min(microScale, maxW / MathF.Max(1f, rawSize.X));
+                Vector2 drawnSize = rawSize * textScale;
+                Vector2 pos = new(
+                    MathF.Round(rect.Right - drawnSize.X - 4f * s),
+                    MathF.Round(rect.Bottom - drawnSize.Y - 2f * s));
+                spriteBatch.DrawString(font, stackText, new Vector2(pos.X + 1f, pos.Y + 1f), BevelDark, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
+                spriteBatch.DrawString(font, stackText, pos, Color.White, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
+            }
+        }
+
+        // Collapse/Expand chevron (Accessibility fallback labels: "Collapse Hotbar" / "Expand Hotbar").
+        RectControl toggle = layout.HotbarCollapseToggle;
+        bool togglePressed = bridge.IsControlPressed(HudControlId.HotbarCollapseToggle);
+        float chevFill = togglePressed ? pressedAlpha : idleAlpha;
+        float chevBorder = MathF.Min(1.0f, chevFill + 0.20f);
+        Rectangle chevRect = ToRect(toggle.VisualRect);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnBase, chevRect, Color.White * chevFill);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnBorder, chevRect, BorderColor * chevBorder);
+
+        float chevRotation = layout.HotbarOrientation == HotbarOrientation.Vertical
+            ? (bridge.HotbarExpanded ? MathHelper.PiOver2 : -MathHelper.PiOver2)
+            : (bridge.HotbarExpanded ? 0f : MathHelper.Pi);
+        float chevScale = MathF.Round(16f * s) / 16f * (togglePressed ? PressedIconScale : 1.0f);
+        Rectangle src = ToSourceRect(HudAtlasMap.GlyphChevron);
+        spriteBatch.Draw(
+            atlas,
+            new Vector2(chevRect.Center.X, chevRect.Center.Y),
+            src,
+            GlyphLight * chevFill,
+            chevRotation,
+            new Vector2(src.Width * 0.5f, src.Height * 0.5f),
+            MathF.Max(0.5f, chevScale),
+            SpriteEffects.None,
+            0f);
+    }
+
+    private static void DrawZoomButtons(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        HudLayout layout,
+        HudRuntimeBridge bridge,
+        float s,
+        float idleAlpha,
+        float pressedAlpha)
+    {
+        // Accessibility fallback labels: "Zoom In" / "Zoom Out".
+        DrawSmallGlyphButton(spriteBatch, atlas, layout.ZoomIn, bridge.IsControlPressed(HudControlId.ZoomIn), HudAtlasMap.GlyphZoomIn, idleAlpha, pressedAlpha);
+        DrawSmallGlyphButton(spriteBatch, atlas, layout.ZoomOut, bridge.IsControlPressed(HudControlId.ZoomOut), HudAtlasMap.GlyphZoomOut, idleAlpha, pressedAlpha);
+    }
+
+    private static void DrawCircleGlyphButton(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        CircleControl ctrl,
+        bool pressed,
+        bool activeGold,
+        AtlasRect glyph,
+        float idleAlpha,
+        float pressedAlpha)
+    {
+        float fillAlpha = pressed ? pressedAlpha : idleAlpha;
+        float borderAlpha = MathF.Min(1.0f, fillAlpha + 0.20f);
+        Rectangle rect = ToCircleRect(ctrl);
+        DrawCircleBase(spriteBatch, atlas, rect, fillAlpha, borderAlpha, activeGold);
+        Color glyphColor = activeGold ? GoldBright * MathF.Max(0.95f, borderAlpha) : GlyphLight * fillAlpha;
+        DrawCenteredSprite(spriteBatch, atlas, glyph, rect, 0.50f * (pressed ? PressedIconScale : 1.0f), glyphColor);
+    }
+
+    private static void DrawSmallGlyphButton(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        RectControl ctrl,
+        bool pressed,
+        AtlasRect glyph,
+        float idleAlpha,
+        float pressedAlpha)
+    {
+        if (!ctrl.IsVisible)
+            return;
+
+        float fillAlpha = pressed ? pressedAlpha : idleAlpha;
+        float borderAlpha = MathF.Min(1.0f, fillAlpha + 0.20f);
+        Rectangle rect = ToRect(ctrl.VisualRect);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnBase, rect, Color.White * fillAlpha);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnBorder, rect, BorderColor * borderAlpha);
+        DrawCenteredSprite(spriteBatch, atlas, glyph, rect, 0.52f * (pressed ? PressedIconScale : 1.0f), GlyphLight * fillAlpha);
+    }
+
+    private static Rectangle DrawQuickActionButton(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        RectControl ctrl,
+        bool pressed,
+        bool activeGold,
+        int itemType,
+        float iconAlpha,
+        float s,
+        float idleAlpha,
+        float pressedAlpha)
+    {
+        float fillAlpha = pressed ? pressedAlpha : idleAlpha;
+        float borderAlpha = MathF.Min(1.0f, fillAlpha + 0.20f);
+        Rectangle rect = ToRect(ctrl.VisualRect);
+        DrawCircleBase(spriteBatch, atlas, rect, fillAlpha, borderAlpha, activeGold);
+
+        Texture2D? itemTex = itemType > 0 ? HudAtlas.GetItemTexture(itemType) : null;
+        if (itemTex != null)
+            DrawItemCentered(spriteBatch, itemTex, itemType, rect, s, pressed ? PressedIconScale : 1.0f, iconAlpha);
+
+        return rect;
+    }
+
+    private static void DrawCircleBase(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        Rectangle rect,
+        float fillAlpha,
+        float borderAlpha,
+        bool activeGold)
+    {
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBase, rect, Color.White * fillAlpha);
+        if (activeGold)
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnGoldRing, rect, Color.White * MathF.Max(0.95f, borderAlpha));
+        else
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBorder, rect, BorderColor * borderAlpha);
+    }
+
+    private static void DrawModeToggle(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        DynamicSpriteFont font,
+        RectControl ctrl,
+        bool pressed,
+        bool activeGold,
+        AtlasRect glyph,
+        string label,
+        float s,
+        float idleAlpha,
+        float pressedAlpha,
+        float microScale)
+    {
+        float fillAlpha = pressed ? pressedAlpha : idleAlpha;
+        float borderAlpha = MathF.Min(1.0f, fillAlpha + 0.20f);
+        float goldAlpha = MathF.Max(0.95f, borderAlpha);
+        Rectangle rect = ToRect(ctrl.VisualRect);
+
+        // Upper glyph inside 40x36dp toggle rect.
+        int glyphSize = Math.Max(10, (int)MathF.Round(14f * s * (pressed ? PressedIconScale : 1.0f)));
+        Rectangle glyphRect = new(
+            rect.Center.X - glyphSize / 2,
+            rect.Y + Math.Max(1, (int)MathF.Round(1f * s)),
+            glyphSize,
+            glyphSize);
+        DrawSpriteRect(spriteBatch, atlas, glyph, glyphRect, (activeGold ? GoldBright * goldAlpha : GlyphLight * fillAlpha));
+
+        // Lower BadgePill with exact Option A border mask or golden active overlay.
+        int pillH = Math.Clamp((int)MathF.Round(18f * s), 12, rect.Height);
+        Rectangle pillRect = new(rect.X, rect.Bottom - pillH, rect.Width, pillH);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePill, pillRect, Color.White * fillAlpha);
+        if (activeGold)
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePillGold, pillRect, Color.White * goldAlpha);
+        else
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePillBorder, pillRect, BorderColor * borderAlpha);
+
+        Vector2 rawSize = font.MeasureString(label);
+        float maxW = MathF.Max(1f, pillRect.Width - 6f * s);
+        float maxH = MathF.Max(1f, pillRect.Height - 2f * s);
+        float fitScale = MathF.Min(microScale, MathF.Min(maxW / MathF.Max(1f, rawSize.X), maxH / MathF.Max(1f, rawSize.Y)));
+        Vector2 size = rawSize * fitScale;
+        Vector2 pos = new(
+            MathF.Round(pillRect.X + (pillRect.Width - size.X) * 0.5f),
+            MathF.Round(pillRect.Y + (pillRect.Height - size.Y) * 0.5f));
+        spriteBatch.DrawString(font, label, new Vector2(pos.X + 1f, pos.Y + 1f), BevelDark, 0f, Vector2.Zero, fitScale, SpriteEffects.None, 0f);
+        spriteBatch.DrawString(font, label, pos, activeGold ? GoldBright * goldAlpha : GlyphLight * fillAlpha, 0f, Vector2.Zero, fitScale, SpriteEffects.None, 0f);
+    }
+
+    private static void DrawItemCentered(
+        SpriteBatch spriteBatch,
+        Texture2D tex,
+        int itemType,
+        Rectangle destRect,
+        float s,
+        float scaleMultiplier,
+        float alpha)
+    {
+        Rectangle frame = (Main.itemAnimations != null && itemType > 0 && itemType < Main.itemAnimations.Length && Main.itemAnimations[itemType] != null)
+            ? Main.itemAnimations[itemType].GetFrame(tex)
+            : tex.Bounds;
+
+        float maxSide = MathF.Max(8f, MathF.Min(destRect.Width, destRect.Height) - 10f * s) * scaleMultiplier;
+        float fit = MathF.Min(maxSide / Math.Max(1, frame.Width), maxSide / Math.Max(1, frame.Height));
+        Vector2 origin = new(frame.Width * 0.5f, frame.Height * 0.5f);
+        Vector2 pos = new(destRect.Center.X, destRect.Center.Y);
+        spriteBatch.Draw(tex, pos, frame, Color.White * alpha, 0f, origin, fit, SpriteEffects.None, 0f);
+    }
+
+    private static void DrawFittedOutlinedText(
+        SpriteBatch spriteBatch,
+        DynamicSpriteFont font,
+        string text,
+        Rectangle bounds,
+        float s,
+        float targetScale,
+        Color color,
+        float padPx)
+    {
+        Vector2 rawSize = font.MeasureString(text);
+        float maxW = MathF.Max(1f, bounds.Width - padPx * 2f);
+        float scale = MathF.Min(targetScale, maxW / MathF.Max(1f, rawSize.X));
+        Vector2 size = rawSize * scale;
+        Vector2 pos = new(
+            MathF.Round(bounds.X + (bounds.Width - size.X) * 0.5f),
+            MathF.Round(bounds.Y + (bounds.Height - size.Y) * 0.5f));
+        float o = MathF.Max(1f, MathF.Round(s));
+        spriteBatch.DrawString(font, text, new Vector2(pos.X - o, pos.Y), BevelDark, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+        spriteBatch.DrawString(font, text, new Vector2(pos.X + o, pos.Y), BevelDark, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+        spriteBatch.DrawString(font, text, new Vector2(pos.X, pos.Y - o), BevelDark, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+        spriteBatch.DrawString(font, text, new Vector2(pos.X, pos.Y + o), BevelDark, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+        spriteBatch.DrawString(font, text, pos, color, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+    }
+
+    private static void DrawSpriteRect(SpriteBatch spriteBatch, Texture2D atlas, AtlasRect sprite, Rectangle dest, Color color) =>
+        spriteBatch.Draw(atlas, dest, ToSourceRect(sprite), color);
+
+    private static void DrawCenteredSprite(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        AtlasRect sprite,
+        Rectangle bounds,
+        float sizeFraction,
+        Color color)
+    {
+        int size = Math.Max(4, (int)MathF.Round(MathF.Min(bounds.Width, bounds.Height) * sizeFraction));
+        Rectangle dest = new(bounds.Center.X - size / 2, bounds.Center.Y - size / 2, size, size);
+        DrawSpriteRect(spriteBatch, atlas, sprite, dest, color);
+    }
+
+    private static Texture2D? TryGetLoadedAsset(Asset<Texture2D>? asset) =>
+        asset != null && asset.IsLoaded ? asset.Value : null;
+
+    private static int FindGrappleItemType(Player player)
+    {
+        if (player.miscEquips != null && player.miscEquips.Length > 4)
+        {
+            Item? equipped = player.miscEquips[4];
+            if (equipped != null && equipped.type > 0 && equipped.shoot > 0 &&
+                equipped.shoot < Main.projHook.Length && Main.projHook[equipped.shoot])
+            {
+                return equipped.type;
+            }
+        }
+
+        if (player.inventory != null)
+        {
+            for (int i = 0; i < player.inventory.Length; i++)
+            {
+                Item? item = player.inventory[i];
+                if (item != null && item.type > 0 && item.stack > 0 && item.shoot > 0 &&
+                    item.shoot < Main.projHook.Length && Main.projHook[item.shoot])
+                {
+                    return item.type;
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    private static int FindBuffPotionItemType(Player player)
+    {
+        if (player.inventory == null)
+            return 0;
+
+        for (int i = 0; i < player.inventory.Length; i++)
+        {
+            Item? item = player.inventory[i];
+            if (item != null && item.type > 0 && item.stack > 0 && item.buffType > 0 &&
+                item.consumable && item.damage <= 0 && item.healLife <= 0 && item.healMana <= 0)
+            {
+                return item.type;
+            }
+        }
+
+        return 0;
+    }
+
+    private static PointF ClampSegmentToViewport(PointF start, PointF end, float width, float height)
+    {
+        float dx = end.X - start.X;
+        float dy = end.Y - start.Y;
+        float t = 1f;
+
+        if (dx < -0.001f && end.X < 0f)
+            t = MathF.Min(t, -start.X / dx);
+        else if (dx > 0.001f && end.X > width)
+            t = MathF.Min(t, (width - start.X) / dx);
+
+        if (dy < -0.001f && end.Y < 0f)
+            t = MathF.Min(t, -start.Y / dy);
+        else if (dy > 0.001f && end.Y > height)
+            t = MathF.Min(t, (height - start.Y) / dy);
+
+        t = Math.Clamp(t, 0f, 1f);
+        return new PointF(start.X + dx * t, start.Y + dy * t);
+    }
+
+    private static Rectangle ToSourceRect(AtlasRect r) => new(r.X, r.Y, r.Width, r.Height);
+
+    private static Rectangle ToRect(RectF r) => new(
+        (int)MathF.Round(r.X),
+        (int)MathF.Round(r.Y),
+        Math.Max(0, (int)MathF.Round(r.Width)),
+        Math.Max(0, (int)MathF.Round(r.Height)));
+
+    private static Rectangle ToCircleRect(CircleControl c) =>
+        CenteredRect(c.Center.X, c.Center.Y, c.VisualRadius * 2f, c.VisualRadius * 2f);
+
+    private static Rectangle CenteredRect(float cx, float cy, float width, float height)
+    {
+        int w = Math.Max(0, (int)MathF.Round(width));
+        int h = Math.Max(0, (int)MathF.Round(height));
+        return new Rectangle((int)MathF.Round(cx - w * 0.5f), (int)MathF.Round(cy - h * 0.5f), w, h);
+    }
+}
