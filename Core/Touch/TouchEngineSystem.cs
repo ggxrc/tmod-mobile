@@ -42,7 +42,6 @@ public sealed class TouchEngineSystem : ModSystem
     public static GestureEvent LatestGesture { get; private set; }
     public static bool BridgeAvailable => Bridge.IsAvailable;
     public static GameTime LastGameTime { get; private set; } = new();
-    public static RectF HudClaimTestRect { get; set; }
 
     public override void Load()
     {
@@ -70,7 +69,6 @@ public sealed class TouchEngineSystem : ModSystem
         PointerBuffer.Clear();
         LongPressBuffer.Clear();
         DownThisTick.Clear();
-        HudClaimTestRect = default;
         CurrentIntent = InputIntent.Empty;
         LatestGesture = default;
         CurrentMode = InputMode.MouseKeyboard;
@@ -99,7 +97,6 @@ public sealed class TouchEngineSystem : ModSystem
             Fallback.Reset();
             CurrentMode = InputMode.MouseKeyboard;
             CurrentIntent = InputIntent.Empty;
-            HudClaimTestRect = default;
             return;
         }
 
@@ -122,6 +119,7 @@ public sealed class TouchEngineSystem : ModSystem
             Fallback.Poll(TouchBuffer, Environment.TickCount64);
 
         float hudScale = CurrentResponsiveScale * Math.Clamp(config.ControlsScale, 0.75f, 1.75f);
+        CurrentMode = ModeManager.CurrentMode;
         HudBridge.UpdateLayoutAndVisibility(CurrentViewport, CurrentSafeArea, hudScale, config, ModeManager.IsTouchMode);
 
         DownThisTick.Clear();
@@ -130,48 +128,70 @@ public sealed class TouchEngineSystem : ModSystem
 
         foreach (RawTouchEvent touchEvent in TouchBuffer)
         {
+            bool wasTouchMode = ModeManager.IsTouchMode;
             ModeManager.OnTouchEvent(touchEvent);
+            if (ModeManager.IsTouchMode != wasTouchMode)
+            {
+                CurrentMode = ModeManager.CurrentMode;
+                HudBridge.UpdateLayoutAndVisibility(CurrentViewport, CurrentSafeArea, hudScale, config, ModeManager.IsTouchMode);
+            }
+
             PointF screenPos = CoordinateMapper.NormToScreen(touchEvent.NormX, touchEvent.NormY, w, h);
 
-            if (TouchControlsEditorSystem.IsEditorOpen)
-            {
-                TouchControlsEditorSystem.ProcessTouchEvent(touchEvent, screenPos);
+            if (!Router.TryRoute(touchEvent, screenPos, ResolveTouchTarget, out ActiveFinger routed))
                 continue;
+
+            TouchTarget target = routed.Target;
+            switch (target.Layer)
+            {
+                case TouchLayer.Editor:
+                    TouchControlsEditorSystem.ProcessTouchEvent(touchEvent, screenPos);
+                    break;
+
+                case TouchLayer.Ui:
+                    if (target.Id.StartsWith("inv:", StringComparison.Ordinal))
+                    {
+                        MobileInventorySystem.ProcessTouchEvent(touchEvent, screenPos, target.Id);
+                    }
+                    else if (target.Id.StartsWith("modui:", StringComparison.Ordinal))
+                    {
+                        UniversalModUiSystem.ProcessTouchEvent(touchEvent, screenPos, target.Id);
+                        if (!target.Consumed && Main.gameMenu)
+                            MobileMainMenuSystem.ProcessTouchEvent(touchEvent, screenPos);
+                    }
+                    else if (Main.gameMenu)
+                    {
+                        MobileMainMenuSystem.ProcessTouchEvent(touchEvent, screenPos);
+                    }
+                    break;
+
+                case TouchLayer.Hud:
+                case TouchLayer.Map:
+                    HudBridge.ProcessTouchEvent(touchEvent, screenPos, routed.Owner, target.ControlId, config);
+                    break;
             }
 
-            if (UniversalModUiSystem.TryProcessTouchEvent(touchEvent, screenPos))
-                continue;
-
-            if (MobileInventorySystem.TryProcessTouchEvent(touchEvent, screenPos))
-                continue;
-
-            MobileMainMenuSystem.ProcessTouchEvent(touchEvent, screenPos);
-
-            HudControlId hitControl = HudControlId.None;
-            bool isDiagClaim = false;
-            TouchLayer owner = Router.Route(
-                touchEvent,
-                screenPos,
-                pos => HudBridge.HitTest(pos, config.ShowDiagnosticOverlay, HudClaimTestRect, out hitControl, out isDiagClaim));
-
-            HudBridge.ProcessTouchEvent(touchEvent, screenPos, owner, hitControl, isDiagClaim, config);
+            HudBridge.UpdateLayoutAndVisibility(CurrentViewport, CurrentSafeArea, hudScale, config, ModeManager.IsTouchMode);
 
             bool allowWorldClick = !HudBridge.IsGameplayHudVisible && !HudBridge.SuppressWorldClick;
-            if (touchEvent.Phase == TouchPhase.Down &&
-                (owner == TouchLayer.Ui || (owner == TouchLayer.World && allowWorldClick)))
+            if (!target.Consumed)
             {
-                DownThisTick.Add(touchEvent.FingerId);
-            }
-            else if (touchEvent.Phase == TouchPhase.Up && DownThisTick.Remove(touchEvent.FingerId) && allowWorldClick)
-            {
-                hadQuickTap = true;
-                quickTapPos = screenPos;
-            }
+                if (touchEvent.Phase == TouchPhase.Down &&
+                    (routed.Owner == TouchLayer.Ui || (routed.Owner == TouchLayer.World && allowWorldClick)))
+                {
+                    DownThisTick.Add(touchEvent.FingerId);
+                }
+                else if (touchEvent.Phase == TouchPhase.Up && DownThisTick.Remove(touchEvent.FingerId) && allowWorldClick)
+                {
+                    hadQuickTap = true;
+                    quickTapPos = screenPos;
+                }
 
-            if (Gestures.Update(touchEvent, screenPos, owner, CurrentResponsiveScale, config.LongPressMs, out GestureEvent gesture))
-            {
-                LatestGesture = gesture;
-                HudBridge.OnGesture(gesture);
+                if (Gestures.Update(touchEvent, screenPos, routed.Owner, CurrentResponsiveScale, config.LongPressMs, out GestureEvent gesture))
+                {
+                    LatestGesture = gesture;
+                    HudBridge.OnGesture(gesture);
+                }
             }
         }
 
@@ -227,5 +247,36 @@ public sealed class TouchEngineSystem : ModSystem
             CurrentIntent = InputIntent.Empty;
             Injector.ReleaseAll();
         }
+    }
+
+    private static TouchTarget ResolveTouchTarget(PointF pos)
+    {
+        if (!HudAtlas.IsLoaded)
+        {
+            if (Main.mapFullscreen)
+                return new TouchTarget(TouchLayer.Map, "map:native", Consumed: true);
+
+            if (Main.gameMenu || !HudBridge.IsGameplayHudVisible)
+                return new TouchTarget(TouchLayer.Ui, "ui:native", Consumed: false);
+
+            return new TouchTarget(TouchLayer.World, "world:native", Consumed: false);
+        }
+
+        if (TouchControlsEditorSystem.IsEditorOpen)
+            return new TouchTarget(TouchLayer.Editor, "editor", Consumed: true);
+
+        if (UniversalModUiSystem.HitTest(pos, out string modUiId, out bool modUiConsumed))
+            return new TouchTarget(TouchLayer.Ui, modUiId, Consumed: modUiConsumed);
+
+        if (MobileInventorySystem.HitTest(pos, out string invId))
+            return new TouchTarget(TouchLayer.Ui, invId, Consumed: true);
+
+        if (UniversalModUiSystem.HitTestExternalUi(pos, out string extId))
+            return new TouchTarget(TouchLayer.Ui, extId, Consumed: false);
+
+        TouchLayer hudOrWorld = HudBridge.HitTest(pos, out HudControlId hudCtrl);
+        string id = hudOrWorld == TouchLayer.Hud ? $"hud:{hudCtrl}" : hudOrWorld.ToString();
+        bool consumed = hudOrWorld == TouchLayer.Hud || hudOrWorld == TouchLayer.Map;
+        return new TouchTarget(hudOrWorld, id, hudCtrl, consumed);
     }
 }

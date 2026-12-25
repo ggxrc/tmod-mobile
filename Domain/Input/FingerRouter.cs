@@ -1,7 +1,14 @@
 using System;
 using System.Collections.Generic;
+using tModMobile.Domain.Hud;
 
 namespace tModMobile.Domain.Input;
+
+public readonly record struct TouchTarget(
+    TouchLayer Layer,
+    string Id = "",
+    HudControlId ControlId = HudControlId.None,
+    bool Consumed = false);
 
 public readonly record struct ActiveFinger(
     long FingerId,
@@ -10,7 +17,8 @@ public readonly record struct ActiveFinger(
     PointF CurrentScreen,
     PointF Norm,
     double DownTimestampMs,
-    double LastTimestampMs);
+    double LastTimestampMs,
+    TouchTarget Target = default);
 
 public sealed class FingerRouter
 {
@@ -18,7 +26,11 @@ public sealed class FingerRouter
 
     public IReadOnlyCollection<ActiveFinger> ActiveFingers => _active.Values;
 
-    public TouchLayer Route(RawTouchEvent evt, PointF screenPos, Func<PointF, TouchLayer> hitTest)
+    public bool TryRoute(
+        RawTouchEvent evt,
+        PointF screenPos,
+        Func<PointF, TouchTarget> hitTest,
+        out ActiveFinger routed)
     {
         var norm = new PointF(evt.NormX, evt.NormY);
 
@@ -26,41 +38,42 @@ public sealed class FingerRouter
         {
             case TouchPhase.Down:
             {
-                TouchLayer owner = hitTest(screenPos);
-                _active[evt.FingerId] = new ActiveFinger(
+                if (_active.ContainsKey(evt.FingerId))
+                {
+                    routed = default;
+                    return false;
+                }
+
+                TouchTarget target = hitTest(screenPos);
+                routed = new ActiveFinger(
                     evt.FingerId,
-                    owner,
+                    target.Layer,
                     screenPos,
                     screenPos,
                     norm,
                     evt.TimestampMs,
-                    evt.TimestampMs);
-                return owner;
+                    evt.TimestampMs,
+                    target);
+                _active[evt.FingerId] = routed;
+                return true;
             }
 
             case TouchPhase.Move:
             {
                 if (_active.TryGetValue(evt.FingerId, out ActiveFinger existing))
                 {
-                    _active[evt.FingerId] = existing with
+                    routed = existing with
                     {
                         CurrentScreen = screenPos,
                         Norm = norm,
                         LastTimestampMs = evt.TimestampMs
                     };
-                    return existing.Owner;
+                    _active[evt.FingerId] = routed;
+                    return true;
                 }
 
-                TouchLayer owner = hitTest(screenPos);
-                _active[evt.FingerId] = new ActiveFinger(
-                    evt.FingerId,
-                    owner,
-                    screenPos,
-                    screenPos,
-                    norm,
-                    evt.TimestampMs,
-                    evt.TimestampMs);
-                return owner;
+                routed = default;
+                return false;
             }
 
             case TouchPhase.Up:
@@ -68,11 +81,28 @@ public sealed class FingerRouter
             default:
             {
                 if (_active.Remove(evt.FingerId, out ActiveFinger removed))
-                    return removed.Owner;
+                {
+                    routed = removed with
+                    {
+                        CurrentScreen = screenPos,
+                        Norm = norm,
+                        LastTimestampMs = evt.TimestampMs
+                    };
+                    return true;
+                }
 
-                return TouchLayer.World;
+                routed = default;
+                return false;
             }
         }
+    }
+
+    public TouchLayer Route(RawTouchEvent evt, PointF screenPos, Func<PointF, TouchLayer> hitTest)
+    {
+        if (TryRoute(evt, screenPos, p => new TouchTarget(hitTest(p)), out ActiveFinger routed))
+            return routed.Owner;
+
+        return TouchLayer.World;
     }
 
     public bool HasClaimedLayer(TouchLayer layer)
@@ -93,6 +123,9 @@ public sealed class FingerRouter
 
         foreach (ActiveFinger candidate in _active.Values)
         {
+            if (candidate.Target.Consumed)
+                continue;
+
             if (candidate.Owner != TouchLayer.Ui && candidate.Owner != TouchLayer.World)
                 continue;
 
@@ -108,5 +141,7 @@ public sealed class FingerRouter
         return found;
     }
 
-    public void Reset() => _active.Clear();
+    public void CancelAll() => _active.Clear();
+
+    public void Reset() => CancelAll();
 }

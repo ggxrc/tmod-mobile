@@ -55,16 +55,17 @@ public sealed class MobileInventorySystem : ModSystem
             InterfaceScaleType.None));
     }
 
-    public static bool TryProcessTouchEvent(RawTouchEvent evt, PointF pos)
+    public static bool HitTest(PointF pos, out string targetId)
     {
-        if (!IsActive || evt.Phase != TouchPhase.Down)
+        targetId = string.Empty;
+        if (!IsActive)
             return false;
 
         foreach (var btn in BuildTopTabs())
         {
             if (btn.Rect.Contains((int)pos.X, (int)pos.Y))
             {
-                btn.OnClick();
+                targetId = $"inv:tab:{btn.Label}";
                 return true;
             }
         }
@@ -73,12 +74,39 @@ public sealed class MobileInventorySystem : ModSystem
         {
             if (btn.Rect.Contains((int)pos.X, (int)pos.Y))
             {
-                btn.OnClick();
+                targetId = $"inv:act:{btn.Label}";
                 return true;
             }
         }
 
         return false;
+    }
+
+    public static void ProcessTouchEvent(RawTouchEvent evt, PointF pos, string targetId)
+    {
+        if (!IsActive || evt.Phase != TouchPhase.Up)
+            return;
+
+        if (!HitTest(pos, out string currentTargetId) || currentTargetId != targetId)
+            return;
+
+        foreach (var btn in BuildTopTabs())
+        {
+            if ($"inv:tab:{btn.Label}" == targetId)
+            {
+                btn.OnClick();
+                return;
+            }
+        }
+
+        foreach (var btn in BuildActionButtons())
+        {
+            if ($"inv:act:{btn.Label}" == targetId)
+            {
+                btn.OnClick();
+                return;
+            }
+        }
     }
 
     private static List<(string Label, Rectangle Rect, Action OnClick)> BuildTopTabs()

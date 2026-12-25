@@ -17,7 +17,6 @@ namespace tModMobile.Core.HUD;
 public sealed class HudRuntimeBridge
 {
     private readonly Dictionary<long, HudControlId> _fingerControls = new();
-    private readonly HashSet<long> _diagClaimFingers = new();
     private readonly HashSet<HudControlId> _pressedControls = new();
     private readonly Dictionary<long, PointF> _mapFingers = new();
     private readonly MovementStickLogic _moveStick = new();
@@ -92,15 +91,12 @@ public sealed class HudRuntimeBridge
 
     public bool IsGameplayHudVisible { get; private set; }
     public bool HotbarExpanded { get; private set; } = true;
-    public bool HasAnyHudClaim => _fingerControls.Count > 0 || _diagClaimFingers.Count > 0;
+    public bool HasAnyHudClaim => _fingerControls.Count > 0;
 
     public bool HasUiBlockingClaim
     {
         get
         {
-            if (_diagClaimFingers.Count > 0)
-                return true;
-
             foreach (HudControlId id in _fingerControls.Values)
             {
                 if (IsUiBlockingControl(id))
@@ -169,9 +165,6 @@ public sealed class HudRuntimeBridge
             _lastConfigAutoSwing = config.AutoSwingEnabled;
         }
 
-        if (!config.ShowDiagnosticOverlay)
-            _diagClaimFingers.Clear();
-
         Player? player = !Main.gameMenu ? Main.LocalPlayer : null;
         var ctx = new HudVisibilityContext(
             ModEnabled: config.Enabled,
@@ -218,13 +211,9 @@ public sealed class HudRuntimeBridge
 
     public TouchLayer HitTest(
         PointF screenPos,
-        bool diagOverlayVisible,
-        RectF hudClaimTestRect,
-        out HudControlId control,
-        out bool isDiagClaim)
+        out HudControlId control)
     {
         control = HudControlId.None;
-        isDiagClaim = false;
 
         if (Main.mapFullscreen)
         {
@@ -262,13 +251,6 @@ public sealed class HudRuntimeBridge
                 return TouchLayer.Map;
         }
 
-        if (diagOverlayVisible && hudClaimTestRect.Width > 0f && hudClaimTestRect.Height > 0f &&
-            hudClaimTestRect.Contains(screenPos.X, screenPos.Y))
-        {
-            isDiagClaim = true;
-            return TouchLayer.Hud;
-        }
-
         return Main.gameMenu ? TouchLayer.Ui : TouchLayer.World;
     }
 
@@ -277,7 +259,6 @@ public sealed class HudRuntimeBridge
         PointF screenPos,
         TouchLayer owner,
         HudControlId hitControl,
-        bool isDiagClaim,
         MobileConfig config)
     {
         if (owner == TouchLayer.Map)
@@ -292,12 +273,6 @@ public sealed class HudRuntimeBridge
         switch (evt.Phase)
         {
             case TouchPhase.Down:
-                if (isDiagClaim)
-                {
-                    _diagClaimFingers.Add(evt.FingerId);
-                    return;
-                }
-
                 if (hitControl == HudControlId.None)
                 {
                     int customIdx = ProfileLayoutApplier.HitTestCustomButton(CurrentCustomButtons, screenPos);
@@ -317,9 +292,6 @@ public sealed class HudRuntimeBridge
                 break;
 
             case TouchPhase.Move:
-                if (_diagClaimFingers.Contains(evt.FingerId))
-                    return;
-
                 if (_fingerControls.TryGetValue(evt.FingerId, out HudControlId activeCtrl))
                     HandleHudMove(evt.FingerId, activeCtrl, screenPos);
                 break;
@@ -327,7 +299,6 @@ public sealed class HudRuntimeBridge
             case TouchPhase.Up:
             case TouchPhase.Cancel:
             default:
-                _diagClaimFingers.Remove(evt.FingerId);
                 _fingerCustomButtons.Remove(evt.FingerId);
                 if (!_fingerControls.Remove(evt.FingerId, out HudControlId released))
                     return;
@@ -689,7 +660,6 @@ public sealed class HudRuntimeBridge
             ReleaseInjectedMouse();
 
         _fingerControls.Clear();
-        _diagClaimFingers.Clear();
         _pressedControls.Clear();
         _mapFingers.Clear();
         _moveStick.Reset();

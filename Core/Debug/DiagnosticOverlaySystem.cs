@@ -31,7 +31,6 @@ public sealed class DiagnosticOverlaySystem : ModSystem
             return;
 
         On_Main.DrawMenu -= DrawMenuPostfix;
-        TouchEngineSystem.HudClaimTestRect = default;
     }
 
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
@@ -45,10 +44,7 @@ public sealed class DiagnosticOverlaySystem : ModSystem
             {
                 MobileConfig config = ModContent.GetInstance<MobileConfig>();
                 if (!config.Enabled || !config.ShowDiagnosticOverlay)
-                {
-                    TouchEngineSystem.HudClaimTestRect = default;
                     return true;
-                }
 
                 DrawOverlay(Main.spriteBatch, uiScaled: true);
                 return true;
@@ -65,10 +61,7 @@ public sealed class DiagnosticOverlaySystem : ModSystem
 
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
         if (!config.Enabled || !config.ShowDiagnosticOverlay)
-        {
-            TouchEngineSystem.HudClaimTestRect = default;
             return;
-        }
 
         bool begun = false;
         try
@@ -91,8 +84,6 @@ public sealed class DiagnosticOverlaySystem : ModSystem
 
     private static void DrawOverlay(SpriteBatch spriteBatch, bool uiScaled)
     {
-        TouchEngineSystem.HudClaimTestRect = default;
-
         ViewportSnapshot vp = TouchEngineSystem.CurrentViewport;
         if (vp.ScreenWidth <= 0f || vp.ScreenHeight <= 0f)
             return;

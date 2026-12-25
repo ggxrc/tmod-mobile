@@ -100,67 +100,135 @@ public sealed class UniversalModUiSystem : ModSystem
             TrySetSdlTextInput(transition.Value);
     }
 
-    public static bool TryProcessTouchEvent(RawTouchEvent evt, PointF pos)
+    public static bool HitTest(PointF pos, out string targetId, out bool isConsumed)
     {
+        targetId = string.Empty;
+        isConsumed = false;
+
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
         if (!config.Enabled || TouchEngineSystem.CurrentMode != InputMode.Touch)
             return false;
 
-        // 1. Top-docked Mirror Bar Confirm / Cancel buttons
-        if (ImeDebouncer.MirrorBarVisible && evt.Phase == TouchPhase.Down)
+        // 1. Own UI: Top-docked Mirror Bar Confirm / Cancel buttons
+        if (ImeDebouncer.MirrorBarVisible)
         {
             var (confirm, cancel) = GetMirrorBarButtons();
             if (confirm.Contains((int)pos.X, (int)pos.Y))
             {
-                Main.drawingPlayerChat = false;
-                Main.editSign = false;
-                Main.editChest = false;
-                ImeDebouncer.Update(false, Environment.TickCount64 + 300);
-                TrySetSdlTextInput(false);
+                targetId = "modui:ime_confirm";
+                isConsumed = true;
                 return true;
             }
             if (cancel.Contains((int)pos.X, (int)pos.Y))
             {
-                Main.chatText = string.Empty;
-                Main.drawingPlayerChat = false;
-                Main.editSign = false;
-                Main.editChest = false;
-                ImeDebouncer.Update(false, Environment.TickCount64 + 300);
-                TrySetSdlTextInput(false);
+                targetId = "modui:ime_cancel";
+                isConsumed = true;
                 return true;
             }
         }
 
-        // 2. Manual KB toggle button when UI/Menu is open
-        if (!TouchEngineSystem.HudBridge.IsGameplayHudVisible && evt.Phase == TouchPhase.Down)
+        // 2. Own UI: Manual KB toggle button when UI/Menu is open
+        if (!TouchEngineSystem.HudBridge.IsGameplayHudVisible)
         {
             Rectangle kbRect = GetManualKbButtonRect();
             if (kbRect.Contains((int)pos.X, (int)pos.Y))
             {
-                ToggleVirtualKeyboardManual();
+                targetId = "modui:kb_toggle";
+                isConsumed = true;
                 return true;
             }
         }
 
-        // 3. Virtual Cursor pad & drag-to-glide
+        // 3. Own UI: Virtual Cursor pad & drag-to-glide
         if (config.VirtualCursorFallback)
+        {
+            foreach (var btn in GetVirtualCursorPadButtons())
+            {
+                if (btn.Rect.Contains((int)pos.X, (int)pos.Y))
+                {
+                    targetId = $"modui:vc_btn:{btn.Label}";
+                    isConsumed = true;
+                    return true;
+                }
+            }
+
+            targetId = "modui:vc_glide";
+            isConsumed = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    public static bool HitTestExternalUi(PointF pos, out string targetId)
+    {
+        MobileConfig config = ModContent.GetInstance<MobileConfig>();
+        if (config.Enabled &&
+            TouchEngineSystem.CurrentMode == InputMode.Touch &&
+            !TouchEngineSystem.HudBridge.IsGameplayHudVisible &&
+            !Main.mapFullscreen)
+        {
+            targetId = "modui:gesture";
+            return true;
+        }
+
+        targetId = string.Empty;
+        return false;
+    }
+
+    public static void ProcessTouchEvent(RawTouchEvent evt, PointF pos, string targetId)
+    {
+        MobileConfig config = ModContent.GetInstance<MobileConfig>();
+        if (!config.Enabled || TouchEngineSystem.CurrentMode != InputMode.Touch)
+            return;
+
+        if (targetId == "modui:ime_confirm" || targetId == "modui:ime_cancel")
+        {
+            if (evt.Phase != TouchPhase.Up || !HitTest(pos, out string currentId, out _) || currentId != targetId)
+                return;
+
+            if (targetId == "modui:ime_cancel")
+                Main.chatText = string.Empty;
+
+            Main.drawingPlayerChat = false;
+            Main.editSign = false;
+            Main.editChest = false;
+            ImeDebouncer.Update(false, Environment.TickCount64 + 300);
+            TrySetSdlTextInput(false);
+            return;
+        }
+
+        if (targetId == "modui:kb_toggle")
+        {
+            if (evt.Phase == TouchPhase.Up && HitTest(pos, out string currentId, out _) && currentId == targetId)
+                ToggleVirtualKeyboardManual();
+            return;
+        }
+
+        if (targetId.StartsWith("modui:vc_btn:", StringComparison.Ordinal))
+        {
+            if (evt.Phase != TouchPhase.Up || !HitTest(pos, out string currentId, out _) || currentId != targetId)
+                return;
+
+            foreach (var btn in GetVirtualCursorPadButtons())
+            {
+                if ($"modui:vc_btn:{btn.Label}" == targetId)
+                {
+                    btn.OnClick();
+                    return;
+                }
+            }
+            return;
+        }
+
+        if (targetId == "modui:vc_glide")
         {
             if (evt.Phase == TouchPhase.Down)
             {
-                foreach (var btn in GetVirtualCursorPadButtons())
-                {
-                    if (btn.Rect.Contains((int)pos.X, (int)pos.Y))
-                    {
-                        btn.OnClick();
-                        return true;
-                    }
-                }
-
                 _cursorFingerId = evt.FingerId;
                 _cursorLastPos = pos;
-                return true;
             }
-            if (evt.Phase == TouchPhase.Move && _cursorFingerId == evt.FingerId)
+            else if (evt.Phase == TouchPhase.Move && _cursorFingerId == evt.FingerId)
             {
                 VirtualCursor.MoveBy(pos.X - _cursorLastPos.X, pos.Y - _cursorLastPos.Y, Main.screenWidth, Main.screenHeight);
                 _cursorLastPos = pos;
@@ -168,17 +236,15 @@ public sealed class UniversalModUiSystem : ModSystem
                 Main.mouseY = (int)VirtualCursor.Y;
                 PlayerInput.MouseX = Main.mouseX;
                 PlayerInput.MouseY = Main.mouseY;
-                return true;
             }
-            if ((evt.Phase == TouchPhase.Up || evt.Phase == TouchPhase.Cancel) && _cursorFingerId == evt.FingerId)
+            else if ((evt.Phase == TouchPhase.Up || evt.Phase == TouchPhase.Cancel) && _cursorFingerId == evt.FingerId)
             {
                 _cursorFingerId = null;
-                return true;
             }
+            return;
         }
 
-        // 4. Universal UI gesture translator when gameplay HUD is hidden
-        if (!TouchEngineSystem.HudBridge.IsGameplayHudVisible && !Main.mapFullscreen)
+        if (targetId == "modui:gesture")
         {
             long now = Environment.TickCount64;
             switch (evt.Phase)
@@ -200,7 +266,8 @@ public sealed class UniversalModUiSystem : ModSystem
                 case TouchPhase.Cancel:
                     _uiTouchHeld = false;
                     ModUiGestureResult up = GestureTranslator.OnUp(now);
-                    if (up.Action == ModUiActionKind.LeftClick || up.Action == ModUiActionKind.DoubleClick)
+                    if (evt.Phase == TouchPhase.Up &&
+                        (up.Action == ModUiActionKind.LeftClick || up.Action == ModUiActionKind.DoubleClick))
                     {
                         Main.mouseX = (int)pos.X;
                         Main.mouseY = (int)pos.Y;
@@ -211,8 +278,6 @@ public sealed class UniversalModUiSystem : ModSystem
                     break;
             }
         }
-
-        return false;
     }
 
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
