@@ -10,6 +10,7 @@ using tModMobile.Core.Editor;
 using tModMobile.Core.HUD;
 using tModMobile.Core.Input;
 using tModMobile.Core.ModUi;
+using tModMobile.Core.Screens;
 using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
 using InputMode = tModMobile.Domain.Input.InputMode;
@@ -140,6 +141,11 @@ public sealed class TouchEngineSystem : ModSystem
 
             if (UniversalModUiSystem.TryProcessTouchEvent(touchEvent, screenPos))
                 continue;
+
+            if (MobileInventorySystem.TryProcessTouchEvent(touchEvent, screenPos))
+                continue;
+
+            MobileMainMenuSystem.ProcessTouchEvent(touchEvent, screenPos);
 
             HudControlId hitControl = HudControlId.None;
             bool isDiagClaim = false;
