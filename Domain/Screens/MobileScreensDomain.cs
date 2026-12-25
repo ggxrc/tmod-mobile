@@ -52,7 +52,8 @@ public enum MobileInventoryTab
     Equipment = 2,
     Housing = 3,
     Bestiary = 4,
-    Journey = 5
+    Journey = 5,
+    Players = 6
 }
 
 public sealed class MobileInventoryState
@@ -63,6 +64,39 @@ public sealed class MobileInventoryState
     public InventoryItemIdentity SelectedIdentity { get; set; }
     public int ActiveLoadoutIndex { get; set; }
     public string CraftingFilter { get; set; } = "All";
+
+    public static bool IsTabAvailable(MobileInventoryTab tab, bool isJourneyMode, bool isMultiplayer) => tab switch
+    {
+        MobileInventoryTab.Journey => isJourneyMode,
+        MobileInventoryTab.Players => isMultiplayer,
+        _ => true
+    };
+
+    public bool TryOpenTab(
+        MobileInventoryTab tab,
+        bool isJourneyMode,
+        bool isMultiplayer,
+        Func<InventorySlotSource, int, InventoryItemIdentity> probe)
+    {
+        if (!IsTabAvailable(tab, isJourneyMode, isMultiplayer))
+            return false;
+
+        CancelDrag();
+        CancelSplit();
+        CancelTrash();
+        ActiveTab = tab;
+        ReconcileSelection(probe);
+        return true;
+    }
+
+    public bool TrySwitchLoadout(int loadoutIndex)
+    {
+        if (loadoutIndex < 0 || loadoutIndex > 2)
+            return false;
+
+        ActiveLoadoutIndex = loadoutIndex;
+        return true;
+    }
 
     public long? DragFingerId { get; private set; }
     public int DragContextToken { get; private set; }

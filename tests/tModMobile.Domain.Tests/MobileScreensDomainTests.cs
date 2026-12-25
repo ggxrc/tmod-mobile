@@ -608,4 +608,46 @@ public class MobileScreensDomainTests
         Assert.True(invState.ReconcileAfterSort((_, idx) => slots[idx]));
         Assert.Equal(5, invState.SelectedSlot);
     }
+
+    [Fact]
+    public void MobileInventoryState_OpenTab_FiltersContextAndPreservesOnlyValidSelection()
+    {
+        var invState = new MobileInventoryState();
+        var item = new InventoryItemIdentity(ItemType: 100, Prefix: 0, Stack: 2, Favorited: false);
+        invState.SelectSlot(InventorySlotSource.MainInventory, 7, item);
+
+        // Journey and Players unavailable when flags are false
+        Assert.False(MobileInventoryState.IsTabAvailable(MobileInventoryTab.Journey, isJourneyMode: false, isMultiplayer: false));
+        Assert.False(MobileInventoryState.IsTabAvailable(MobileInventoryTab.Players, isJourneyMode: false, isMultiplayer: false));
+        Assert.False(invState.TryOpenTab(MobileInventoryTab.Journey, false, false, (_, _) => item));
+        Assert.False(invState.TryOpenTab(MobileInventoryTab.Players, false, false, (_, _) => item));
+        Assert.Equal(MobileInventoryTab.Inventory, invState.ActiveTab);
+
+        // Switch to Equipment and back while item is unchanged -> selection preserved
+        Assert.True(invState.TryOpenTab(MobileInventoryTab.Equipment, false, false, (_, _) => item));
+        Assert.Equal(MobileInventoryTab.Equipment, invState.ActiveTab);
+        Assert.True(invState.TryOpenTab(MobileInventoryTab.Inventory, false, false, (_, _) => item));
+        Assert.Equal(7, invState.SelectedSlot);
+
+        // Switch to Bestiary and back when item changed -> selection cleared
+        Assert.True(invState.TryOpenTab(MobileInventoryTab.Bestiary, true, true, (_, _) => item));
+        Assert.True(invState.TryOpenTab(MobileInventoryTab.Inventory, true, true, (_, _) => default));
+        Assert.Equal(-1, invState.SelectedSlot);
+    }
+
+    [Fact]
+    public void MobileInventoryState_TrySwitchLoadout_ResolvesIndices0To2()
+    {
+        var invState = new MobileInventoryState();
+        Assert.True(invState.TrySwitchLoadout(0));
+        Assert.Equal(0, invState.ActiveLoadoutIndex);
+        Assert.True(invState.TrySwitchLoadout(1));
+        Assert.Equal(1, invState.ActiveLoadoutIndex);
+        Assert.True(invState.TrySwitchLoadout(2));
+        Assert.Equal(2, invState.ActiveLoadoutIndex);
+
+        Assert.False(invState.TrySwitchLoadout(-1));
+        Assert.False(invState.TrySwitchLoadout(3));
+        Assert.Equal(2, invState.ActiveLoadoutIndex);
+    }
 }

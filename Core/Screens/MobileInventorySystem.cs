@@ -38,6 +38,8 @@ public sealed class MobileInventorySystem : ModSystem
     private static bool _dragged;
     private static long _lastSlotTapTicks;
     private static string _lastSlotTapTarget = string.Empty;
+    private static bool _housingQueryActive;
+    private static int _housingNpcWhoAmI = -1;
 
     public static bool IsActive =>
         !Main.dedServ &&
@@ -209,6 +211,7 @@ public sealed class MobileInventorySystem : ModSystem
             InventorySlotSource.MainInventory when slotIndex >= 0 && slotIndex < 50 => player.inventory[slotIndex],
             InventorySlotSource.Coins when slotIndex >= 50 && slotIndex < 54 => player.inventory[slotIndex],
             InventorySlotSource.Ammo when slotIndex >= 54 && slotIndex < 58 => player.inventory[slotIndex],
+            InventorySlotSource.Equipment when slotIndex >= 0 && slotIndex < player.armor.Length => player.armor[slotIndex],
             _ => null
         };
     }
@@ -297,6 +300,24 @@ public sealed class MobileInventorySystem : ModSystem
                 targetId = "inv:gap";
                 return true;
             }
+        }
+        else if (InventoryState.ActiveTab == MobileInventoryTab.Equipment)
+        {
+            foreach (InventoryGridSlot eqSlot in BuildEquipmentSlots(layout))
+            {
+                if (eqSlot.Rect.Contains(pos.X, pos.Y))
+                {
+                    targetId = $"inv:slot:{(int)eqSlot.Source}:{eqSlot.SlotIndex}";
+                    return true;
+                }
+            }
+        }
+        else if (InventoryState.ActiveTab == MobileInventoryTab.Housing &&
+                 (_housingQueryActive || _housingNpcWhoAmI >= 0) &&
+                 layout.WorldVisibleBottomRect.Contains(pos.X, pos.Y))
+        {
+            targetId = "inv:housing:world";
+            return true;
         }
 
         return false;
@@ -566,6 +587,24 @@ public sealed class MobileInventorySystem : ModSystem
 
                 MobileInventoryLayout layout = CurrentLayout ?? RefreshLayoutAndSelection();
 
+                if (currentTargetId == "inv:housing:world")
+                {
+                    int tileX = (int)MathF.Floor((Main.screenPosition.X + pos.X) / 16f);
+                    int tileY = (int)MathF.Floor((Main.screenPosition.Y + pos.Y) / 16f);
+                    if (_housingQueryActive)
+                    {
+                        WorldGen.StartRoomCheck(tileX, tileY);
+                        _statusText = "Moradia verificada.";
+                    }
+                    else if (_housingNpcWhoAmI >= 0 && _housingNpcWhoAmI < Main.npc.Length && Main.npc[_housingNpcWhoAmI].active)
+                    {
+                        WorldGen.moveRoom(tileX, tileY, _housingNpcWhoAmI);
+                        _statusText = $"{Main.npc[_housingNpcWhoAmI].GivenOrTypeName} atribuído.";
+                        _housingNpcWhoAmI = -1;
+                    }
+                    return;
+                }
+
                 if (TryParseSlotTarget(currentTargetId, out var src, out int slotIndex) && Main.LocalPlayer != null)
                 {
                     long nowTicks = Environment.TickCount64;
@@ -618,6 +657,65 @@ public sealed class MobileInventorySystem : ModSystem
         _dragged = false;
     }
 
+    public static bool OpenTab(MobileInventoryTab tab)
+    {
+        Player? player = Main.LocalPlayer;
+        if (player == null || !IsActive)
+            return false;
+
+        bool isJourney = player.difficulty == 3;
+        bool isMultiplayer = Main.netMode != 0;
+        if (!InventoryState.TryOpenTab(tab, isJourney, isMultiplayer, (src, slot) => ProbeIdentity(player, src, slot)))
+            return false;
+
+        _housingQueryActive = false;
+        _housingNpcWhoAmI = -1;
+
+        switch (tab)
+        {
+            case MobileInventoryTab.Equipment:
+                Main.EquipPage = 0;
+                break;
+            case MobileInventoryTab.Housing:
+                Main.EquipPage = 1;
+                break;
+            case MobileInventoryTab.Bestiary:
+                IngameFancyUI.OpenUIState(Main.BestiaryUI);
+                break;
+            case MobileInventoryTab.Journey:
+                Main.CreativeMenu.ToggleMenu();
+                break;
+            case MobileInventoryTab.Players:
+                Main.EquipPage = 2;
+                break;
+        }
+
+        return true;
+    }
+
+    private static List<InventoryGridSlot> BuildEquipmentSlots(MobileInventoryLayout layout)
+    {
+        var result = new List<InventoryGridSlot>(8);
+        RectF sec = layout.SecondaryPanelRect;
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        float size = MathF.Max(44f, layout.Grid.CellSize * 0.85f);
+        float gap = MathF.Max(4f, layout.Grid.Gap);
+        float startX = sec.X > 0 ? sec.X : TouchEngineSystem.CurrentSafeArea.X + 8f;
+        float startY = (sec.Y > 0 ? sec.Y : TouchEngineSystem.CurrentSafeArea.Y + 8f) + MathF.Max(48f, 52f * s);
+
+        // Armor (0..2) on left column, Accessories (3..7) on right column
+        for (int i = 0; i < 8; i++)
+        {
+            int col = i < 3 ? 0 : 1;
+            int row = i < 3 ? i : i - 3;
+            float x = startX + col * (size + gap);
+            float y = startY + row * (size + gap);
+            result.Add(new InventoryGridSlot(InventorySlotSource.Equipment, i, col, row, new RectF(x, y, size, size)));
+        }
+
+        return result;
+    }
+
     private static List<(string Label, Rectangle Rect, Action OnClick)> BuildTopTabs(MobileInventoryLayout layout)
     {
         RectF sec = layout.SecondaryPanelRect;
@@ -636,13 +734,17 @@ public sealed class MobileInventorySystem : ModSystem
             x += w + gap;
         }
 
-        Add("Mochila", 74, () => InventoryState.ActiveTab = MobileInventoryTab.Inventory);
-        Add("Criação", 74, () => InventoryState.ActiveTab = MobileInventoryTab.Crafting);
-        Add("Equip", 64, () => { InventoryState.ActiveTab = MobileInventoryTab.Equipment; Main.EquipPage = 0; });
-        Add("Moradia", 76, () => { InventoryState.ActiveTab = MobileInventoryTab.Housing; Main.EquipPage = 1; });
-        Add("Bestiário", 82, () => { InventoryState.ActiveTab = MobileInventoryTab.Bestiary; IngameFancyUI.OpenUIState(Main.BestiaryUI); });
+        if (InventoryState.ActiveTab != MobileInventoryTab.Inventory)
+            Add("Voltar", 68, () => OpenTab(MobileInventoryTab.Inventory));
+        Add("Mochila", 74, () => OpenTab(MobileInventoryTab.Inventory));
+        Add("Criação", 74, () => OpenTab(MobileInventoryTab.Crafting));
+        Add("Equip", 64, () => OpenTab(MobileInventoryTab.Equipment));
+        Add("Moradia", 76, () => OpenTab(MobileInventoryTab.Housing));
+        Add("Bestiário", 82, () => OpenTab(MobileInventoryTab.Bestiary));
         if (Main.LocalPlayer?.difficulty == 3)
-            Add("Jornada", 76, () => { InventoryState.ActiveTab = MobileInventoryTab.Journey; Main.CreativeMenu.ToggleMenu(); });
+            Add("Jornada", 76, () => OpenTab(MobileInventoryTab.Journey));
+        if (Main.netMode != 0)
+            Add("Jogadores", 86, () => OpenTab(MobileInventoryTab.Players));
 
         return list;
     }
@@ -705,7 +807,46 @@ public sealed class MobileInventorySystem : ModSystem
             for (int i = 0; i < 3; i++)
             {
                 int idx = i;
-                Add($"Conj {i + 1}", 64, () => player.TrySwitchingLoadout(idx));
+                Add($"Conj {i + 1}", 64, () =>
+                {
+                    if (!InventoryState.TrySwitchLoadout(idx))
+                        return;
+
+                    player.TrySwitchingLoadout(idx);
+                    InventoryState.ReconcileSelection((src, slot) => ProbeIdentity(player, src, slot));
+                    _statusText = $"Conjunto {idx + 1} ativo";
+                });
+            }
+        }
+
+        if (InventoryState.ActiveTab == MobileInventoryTab.Housing)
+        {
+            Add("Verificar moradia", 136, () =>
+            {
+                _housingQueryActive = true;
+                _housingNpcWhoAmI = -1;
+                _statusText = "Toque em um aposento para verificar.";
+            });
+
+            int addedNpcs = 0;
+            for (int i = 0; i < Main.maxNPCs && addedNpcs < 4; i++)
+            {
+                NPC npc = Main.npc[i];
+                if (npc == null || !npc.active || !npc.townNPC)
+                    continue;
+
+                int who = i;
+                string npcLabel = npc.GivenOrTypeName;
+                if (npcLabel.Length > 8)
+                    npcLabel = npcLabel[..8];
+
+                Add(npcLabel, 78, () =>
+                {
+                    _housingQueryActive = false;
+                    _housingNpcWhoAmI = who;
+                    _statusText = $"Toque em um aposento para {npc.GivenOrTypeName}.";
+                });
+                addedNpcs++;
             }
         }
 
@@ -920,6 +1061,10 @@ public sealed class MobileInventorySystem : ModSystem
                 DrawSlotGroup(spriteBatch, atlas, font, player, layout.MainSlots, stackScale);
                 DrawSlotGroup(spriteBatch, atlas, font, player, layout.CoinSlots, stackScale);
                 DrawSlotGroup(spriteBatch, atlas, font, player, layout.AmmoSlots, stackScale);
+            }
+            else if (InventoryState.ActiveTab == MobileInventoryTab.Equipment)
+            {
+                DrawSlotGroup(spriteBatch, atlas, font, player, BuildEquipmentSlots(layout), stackScale);
             }
 
             foreach (var btn in BuildTopTabs(layout))
