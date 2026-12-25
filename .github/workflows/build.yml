@@ -79,6 +79,13 @@ jobs:
           grep -qE '^buildIgnore\s*=.*\.planning/\*' build.txt
           grep -qE '^buildIgnore\s*=.*\.github/\*' build.txt
           grep -qE '^buildIgnore\s*=.*tests/\*' build.txt
+          # Require scripts/* exclusion, valid 256x256 RGBA atlas, and no placeholder texture in Core/HUD/.
+          grep -qE '^buildIgnore\s*=.*scripts/\*' build.txt
+          python3 -c "import struct; d=open('Assets/Textures/MobileHudAtlas.png','rb').read(); assert d[:8]==b'\x89PNG\r\n\x1a\n'; assert struct.unpack('>IIBB',d[16:26])==(256,256,8,6)"
+          if [ -d Core/HUD ] && grep -rn "MagicPixel" Core/HUD/; then
+            echo "ERROR: TextureAssets.MagicPixel is prohibited in Core/HUD/"
+            exit 1
+          fi
 
       - name: Upload .tmod artifact
         uses: actions/upload-artifact@v4
