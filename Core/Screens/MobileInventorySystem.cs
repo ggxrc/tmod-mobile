@@ -114,6 +114,7 @@ public sealed class MobileInventorySystem : ModSystem
                 UseCommand.Cancel();
                 UseCommand.ClearPending();
                 CraftHold.Stop();
+                TradeGuard.Reset();
             }
             InventoryState.ReconcileSelection((src, slot) => ProbeIdentity(player, src, slot));
         }
@@ -124,6 +125,7 @@ public sealed class MobileInventorySystem : ModSystem
             UseCommand.Cancel();
             UseCommand.ClearPending();
             CraftHold.Stop();
+            TradeGuard.Reset();
         }
 
         return layout;
@@ -232,6 +234,16 @@ public sealed class MobileInventorySystem : ModSystem
         {
             Item[]? chestItems = ResolveChestItems(player);
             return chestItems != null && slotIndex >= 0 && slotIndex < chestItems.Length ? chestItems[slotIndex] : null;
+        }
+
+        if (source == InventorySlotSource.Shop)
+        {
+            if (Main.npcShop > 0 && Main.npcShop < Main.instance.shop.Length)
+            {
+                Item[]? shopItems = Main.instance.shop[Main.npcShop]?.item;
+                return shopItems != null && slotIndex >= 0 && slotIndex < shopItems.Length ? shopItems[slotIndex] : null;
+            }
+            return null;
         }
 
         return source switch
@@ -456,6 +468,19 @@ public sealed class MobileInventorySystem : ModSystem
                     return true;
                 }
                 return false;
+            case InventorySlotSource.Shop:
+                if (Main.npcShop > 0 && Main.npcShop < Main.instance.shop.Length)
+                {
+                    Item[]? shopItems = Main.instance.shop[Main.npcShop]?.item;
+                    if (shopItems != null && slotIndex >= 0 && slotIndex < shopItems.Length)
+                    {
+                        array = shopItems;
+                        context = ItemSlot.Context.ShopItem;
+                        arrayIndex = slotIndex;
+                        return true;
+                    }
+                }
+                return false;
             default:
                 return false;
         }
@@ -657,6 +682,7 @@ public sealed class MobileInventorySystem : ModSystem
             case TouchPhase.Cancel:
                 UseCommand.Cancel(evt.FingerId);
                 CraftHold.Cancel(evt.FingerId);
+                TradeGuard.Reset();
                 InventoryState.CancelDrag(evt.FingerId);
                 if (_downFingerId == evt.FingerId)
                     ResetTouchTracker();
@@ -1033,11 +1059,12 @@ public sealed class MobileInventorySystem : ModSystem
 
         if (Main.npcShop > 0)
         {
-            Add("Comprar", 78, () =>
-            {
-                int price = player.inventory[targetSlot].value;
-                _statusText = TradeGuard.RequiresSecondTap(targetSlot, price) ? "Toque novamente!" : "Confirmado";
-            });
+            if (InventoryState.SelectedSource == InventorySlotSource.Shop && !InventoryState.SelectedIdentity.IsEmpty)
+                Add("Comprar item", 120, () => TryTrade(TradeOperation.Buy));
+            else if (InventoryState.SelectedSource == InventorySlotSource.MainInventory &&
+                     !InventoryState.SelectedIdentity.IsEmpty &&
+                     !InventoryState.SelectedIdentity.Favorited)
+                Add("Vender item", 116, () => TryTrade(TradeOperation.Sell));
         }
 
         if (InventoryUseCommand.CanOfferUseSelected(
@@ -1236,6 +1263,11 @@ public sealed class MobileInventorySystem : ModSystem
                 DrawSlotGroup(spriteBatch, atlas, font, player, layout.AmmoSlots, stackScale);
                 if (player.chest != -1 && layout.ChestSlots.Count > 0)
                     DrawSlotGroup(spriteBatch, atlas, font, player, layout.ChestSlots, stackScale);
+                else if (Main.npcShop > 0 && layout.ShopSlots.Count > 0)
+                {
+                    DrawSlotGroup(spriteBatch, atlas, font, player, layout.ShopSlots, stackScale);
+                    DrawShopStatus(spriteBatch, font, player, layout, textScale);
+                }
             }
             else if (InventoryState.ActiveTab == MobileInventoryTab.Equipment)
             {
@@ -1755,5 +1787,247 @@ public sealed class MobileInventorySystem : ModSystem
 
         HudAtlas.DrawPanel(spriteBatch, ui.CraftButtonRect, canCraft ? new Color(46, 110, 68, 240) : new Color(29, 37, 68, 120));
         HudAtlas.DrawLabel(spriteBatch, font, "Fabricar", new Vector2(ui.CraftButtonRect.X + 16, ui.CraftButtonRect.Y + 10), canCraft ? Color.White : Color.Gray, textScale, outline: true);
+    }
+
+    public static bool TryTrade(TradeOperation operation)
+    {
+        Player? player = Main.LocalPlayer;
+        if (player == null || !IsActive || !Main.hasFocus || Main.npcShop <= 0 || Main.npcShop >= Main.instance.shop.Length)
+        {
+            TradeGuard.Reset();
+            return false;
+        }
+
+        if (!Main.mouseItem.IsAir)
+        {
+            TradeGuard.Reset();
+            _statusText = "Esvazie o cursor antes de negociar.";
+            return false;
+        }
+
+        Chest? shop = Main.instance.shop[Main.npcShop];
+        if (shop == null)
+        {
+            TradeGuard.Reset();
+            return false;
+        }
+
+        int slot = InventoryState.SelectedSlot;
+        if (operation == TradeOperation.Buy)
+        {
+            if (InventoryState.SelectedSource != InventorySlotSource.Shop || slot < 0 || slot >= shop.item.Length)
+            {
+                TradeGuard.Reset();
+                return false;
+            }
+
+            Item shopItem = shop.item[slot];
+            if (shopItem == null || shopItem.IsAir || shopItem.type <= 0)
+            {
+                TradeGuard.Reset();
+                return false;
+            }
+
+            // Unknown/custom currency: delegate to native ItemSlot handling without custom debit.
+            if (shopItem.shopSpecialCurrency != -1)
+            {
+                TradeGuard.Reset();
+                ItemSlot.LeftClick(shop.item, ItemSlot.Context.ShopItem, slot);
+                if (!Main.mouseItem.IsAir)
+                {
+                    Item leftover = player.GetItem(Main.myPlayer, Main.mouseItem, GetItemSettings.InventoryUIToInventorySettings);
+                    Main.mouseItem = leftover ?? new Item();
+                }
+                InventoryState.ReconcileSelection((s, i) => ProbeIdentity(player, s, i));
+                Recipe.FindRecipes();
+                return true;
+            }
+
+            player.GetItemExpectedPrice(shopItem, out _, out long unitBuyCopper);
+            const int qty = 1;
+            if (!HighValueTradeGuard.TryComputeTotalPriceCopper(unitBuyCopper, qty, out long totalCopper))
+            {
+                TradeGuard.Reset();
+                _statusText = "Valor inválido.";
+                return false;
+            }
+
+            bool canAfford = player.CanAfford(totalCopper);
+            bool hasSpace = player.ItemSpace(shopItem).CanTakeItemToPersonalInventory;
+            var selection = new TradeSelection(
+                player.talkNPC,
+                _contextToken,
+                TradeOperation.Buy,
+                slot,
+                ProbeIdentity(player, InventorySlotSource.Shop, slot),
+                qty,
+                -1,
+                totalCopper);
+
+            TradeGuardResult result = TradeGuard.EvaluateTap(selection, canAfford, hasSpace);
+            if (result == TradeGuardResult.Rejected)
+            {
+                _statusText = !canAfford
+                    ? "Moedas insuficientes."
+                    : "Sem espaço no destino. Libere um espaço e tente novamente.";
+                return false;
+            }
+
+            if (result == TradeGuardResult.ArmedNeedsSecondTap)
+            {
+                _statusText = $"Comprar {qty} × {shopItem.AffixName()} por {FormatCoins(totalCopper)}? Toque em Comprar item novamente.";
+                return false;
+            }
+
+            ItemSlot.LeftClick(shop.item, ItemSlot.Context.ShopItem, slot);
+            if (!Main.mouseItem.IsAir)
+            {
+                Item leftover = player.GetItem(Main.myPlayer, Main.mouseItem, GetItemSettings.InventoryUIToInventorySettings);
+                Main.mouseItem = leftover ?? new Item();
+            }
+            InventoryState.ReconcileSelection((s, i) => ProbeIdentity(player, s, i));
+            Recipe.FindRecipes();
+            _statusText = $"Comprado: {shopItem.AffixName()}";
+            return true;
+        }
+        else
+        {
+            if (InventoryState.SelectedSource != InventorySlotSource.MainInventory || slot < 0 || slot >= 50)
+            {
+                TradeGuard.Reset();
+                return false;
+            }
+
+            Item invItem = player.inventory[slot];
+            if (invItem == null || invItem.IsAir || invItem.type <= 0 || invItem.favorited)
+            {
+                TradeGuard.Reset();
+                return false;
+            }
+
+            player.GetItemExpectedPrice(invItem, out long unitSellCopper, out _);
+            int qty = invItem.stack;
+            if (!HighValueTradeGuard.TryComputeTotalPriceCopper(unitSellCopper, qty, out long totalCopper))
+            {
+                TradeGuard.Reset();
+                _statusText = "Valor inválido.";
+                return false;
+            }
+
+            int targetShopSlot = 0;
+            for (int i = 0; i < shop.item.Length; i++)
+            {
+                if (shop.item[i] == null || shop.item[i].IsAir)
+                {
+                    targetShopSlot = i;
+                    break;
+                }
+            }
+
+            var selection = new TradeSelection(
+                player.talkNPC,
+                _contextToken,
+                TradeOperation.Sell,
+                slot,
+                ProbeIdentity(player, InventorySlotSource.MainInventory, slot),
+                qty,
+                -1,
+                totalCopper);
+
+            TradeGuardResult result = TradeGuard.EvaluateTap(selection, hasSufficientFunds: true, hasDestinationSpace: true);
+            if (result == TradeGuardResult.Rejected)
+                return false;
+
+            if (result == TradeGuardResult.ArmedNeedsSecondTap)
+            {
+                _statusText = $"Vender {qty} × {invItem.AffixName()} por {FormatCoins(totalCopper)}? Toque em Vender item novamente.";
+                return false;
+            }
+
+            InventoryItemIdentity before = ProbeIdentity(player, InventorySlotSource.MainInventory, slot);
+            ItemSlot.LeftClick(player.inventory, ItemSlot.Context.InventoryItem, slot);
+            ItemSlot.LeftClick(shop.item, ItemSlot.Context.ShopItem, targetShopSlot);
+            if (!Main.mouseItem.IsAir)
+                ItemSlot.LeftClick(player.inventory, ItemSlot.Context.InventoryItem, slot);
+
+            InventoryItemIdentity after = ProbeIdentity(player, InventorySlotSource.MainInventory, slot);
+            InventoryState.ReconcileSelection((s, i) => ProbeIdentity(player, s, i));
+            Recipe.FindRecipes();
+
+            if (after == before)
+            {
+                _statusText = "O item ou o preço mudou. Confira a seleção e tente novamente.";
+                return false;
+            }
+
+            _statusText = $"Vendido: {qty} × {invItem.Name}";
+            return true;
+        }
+    }
+
+    private static void DrawShopStatus(
+        SpriteBatch spriteBatch,
+        DynamicSpriteFont font,
+        Player player,
+        MobileInventoryLayout layout,
+        float textScale)
+    {
+        if (layout.ShopSlots.Count == 0)
+            return;
+
+        long balance = Utils.CoinsCount(out bool overflow, player.inventory, 58, 57, 56, 55, 54);
+        string balanceText = overflow ? "Saldo: 999+ Platina" : $"Saldo: {FormatCoins(balance)}";
+
+        string priceText = string.Empty;
+        if (InventoryState.SelectedSource == InventorySlotSource.Shop)
+        {
+            Item? shopItem = ResolveItem(player, InventorySlotSource.Shop, InventoryState.SelectedSlot);
+            if (shopItem != null && !shopItem.IsAir)
+            {
+                if (shopItem.shopSpecialCurrency != -1)
+                {
+                    priceText = "Preço: moeda especial";
+                }
+                else
+                {
+                    player.GetItemExpectedPrice(shopItem, out _, out long buyCopper);
+                    priceText = $"Preço: {FormatCoins(buyCopper)}";
+                }
+            }
+        }
+        else if (InventoryState.SelectedSource == InventorySlotSource.MainInventory)
+        {
+            Item? invItem = ResolveItem(player, InventorySlotSource.MainInventory, InventoryState.SelectedSlot);
+            if (invItem != null && !invItem.IsAir)
+            {
+                player.GetItemExpectedPrice(invItem, out long sellCopper, out _);
+                if (HighValueTradeGuard.TryComputeTotalPriceCopper(sellCopper, invItem.stack, out long totalSell))
+                    priceText = $"Venda ({invItem.stack}): {FormatCoins(totalSell)}";
+            }
+        }
+
+        float x = layout.ShopSlots[0].Rect.X;
+        float y = layout.ShopSlots[^1].Rect.Bottom + 6f;
+        HudAtlas.DrawLabel(spriteBatch, font, balanceText, new Vector2(x, y), new Color(0xF5, 0xC5, 0x42), textScale, outline: true);
+        if (priceText.Length > 0)
+            HudAtlas.DrawLabel(spriteBatch, font, priceText, new Vector2(x, y + font.LineSpacing * textScale + 2f), Color.White, textScale, outline: true);
+    }
+
+    private static string FormatCoins(long copperTotal)
+    {
+        if (copperTotal <= 0)
+            return "0 Cobre";
+
+        long plat = copperTotal / 1000000;
+        long gold = (copperTotal / 10000) % 100;
+        long silver = (copperTotal / 100) % 100;
+        long copper = copperTotal % 100;
+
+        var parts = new List<string>(4);
+        if (plat > 0) parts.Add($"{plat}p");
+        if (gold > 0) parts.Add($"{gold}o");
+        if (silver > 0) parts.Add($"{silver}pr");
+        if (copper > 0) parts.Add($"{copper}c");
+        return string.Join(" ", parts);
     }
 }

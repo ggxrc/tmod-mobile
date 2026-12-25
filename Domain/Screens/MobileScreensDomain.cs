@@ -648,30 +648,104 @@ public sealed class CraftingHoldState
     }
 }
 
+public enum TradeOperation
+{
+    Buy = 0,
+    Sell = 1
+}
+
+public enum TradeGuardResult
+{
+    Rejected = 0,
+    ExecuteNow = 1,
+    ArmedNeedsSecondTap = 2
+}
+
+public readonly record struct TradeSelection(
+    int VendorId,
+    int ContextToken,
+    TradeOperation Operation,
+    int SlotIndex,
+    InventoryItemIdentity Item,
+    int Quantity,
+    int CurrencyId,
+    long TotalPriceCopper)
+{
+    public bool IsValid =>
+        ContextToken > 0 &&
+        SlotIndex >= 0 &&
+        !Item.IsEmpty &&
+        Quantity > 0 &&
+        TotalPriceCopper >= 0;
+}
+
 public sealed class HighValueTradeGuard
 {
-    public int ThresholdCopper { get; set; } = 10000; // 1 Gold default
-    private int _armedSlot = -1;
+    public long ThresholdCopper { get; set; } = 10000; // 1 Gold default
+    public TradeSelection? ArmedSelection { get; private set; }
+    public bool IsArmed => ArmedSelection.HasValue;
 
-    public bool RequiresSecondTap(int slotIndex, int priceCopper)
+    public static bool TryComputeTotalPriceCopper(long unitPriceCopper, int quantity, out long totalCopper)
     {
-        if (priceCopper < ThresholdCopper)
+        totalCopper = 0;
+        if (unitPriceCopper < 0 || quantity <= 0)
+            return false;
+
+        try
         {
-            _armedSlot = -1;
+            totalCopper = checked(unitPriceCopper * quantity);
+            return true;
+        }
+        catch (OverflowException)
+        {
+            totalCopper = 0;
             return false;
         }
-
-        if (_armedSlot == slotIndex)
-        {
-            _armedSlot = -1;
-            return false;
-        }
-
-        _armedSlot = slotIndex;
-        return true;
     }
 
-    public void Reset() => _armedSlot = -1;
+    public TradeGuardResult EvaluateTap(
+        in TradeSelection selection,
+        bool hasSufficientFunds,
+        bool hasDestinationSpace)
+    {
+        if (!selection.IsValid || !hasSufficientFunds || !hasDestinationSpace)
+        {
+            Reset();
+            return TradeGuardResult.Rejected;
+        }
+
+        if (selection.TotalPriceCopper < ThresholdCopper)
+        {
+            Reset();
+            return TradeGuardResult.ExecuteNow;
+        }
+
+        if (ArmedSelection.HasValue && ArmedSelection.Value == selection)
+        {
+            Reset();
+            return TradeGuardResult.ExecuteNow;
+        }
+
+        ArmedSelection = selection;
+        return TradeGuardResult.ArmedNeedsSecondTap;
+    }
+
+    public bool Revalidate(
+        in TradeSelection currentSelection,
+        bool hasSufficientFunds,
+        bool hasDestinationSpace)
+    {
+        bool ok = ArmedSelection.HasValue &&
+            ArmedSelection.Value == currentSelection &&
+            currentSelection.IsValid &&
+            hasSufficientFunds &&
+            hasDestinationSpace;
+
+        Reset();
+        return ok;
+    }
+
+    public void Reset() => ArmedSelection = null;
 }
 
 public sealed class InertialScrollPhysics

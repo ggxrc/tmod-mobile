@@ -25,12 +25,60 @@ public class MobileScreensDomainTests
     }
 
     [Fact]
-    public void HighValueTradeGuard_RequiresSecondTapOnlyAboveThreshold()
+    public void HighValueTradeGuard_Thresholds9999_10000_10001_AndRevalidatesFullOffer()
     {
         var guard = new HighValueTradeGuard { ThresholdCopper = 10000 };
-        Assert.False(guard.RequiresSecondTap(slotIndex: 0, priceCopper: 500));
-        Assert.True(guard.RequiresSecondTap(slotIndex: 2, priceCopper: 25000));
-        Assert.False(guard.RequiresSecondTap(slotIndex: 2, priceCopper: 25000));
+        var sword = new InventoryItemIdentity(ItemType: 4, Prefix: 0, Stack: 1, Favorited: false);
+
+        // 9,999 copper -> executes immediately on first tap (both Buy and Sell)
+        var buy9999 = new TradeSelection(VendorId: 1, ContextToken: 10, TradeOperation.Buy, SlotIndex: 0, sword, Quantity: 1, CurrencyId: -1, TotalPriceCopper: 9999);
+        Assert.Equal(TradeGuardResult.ExecuteNow, guard.EvaluateTap(buy9999, hasSufficientFunds: true, hasDestinationSpace: true));
+
+        var sell9999 = buy9999 with { Operation = TradeOperation.Sell };
+        Assert.Equal(TradeGuardResult.ExecuteNow, guard.EvaluateTap(sell9999, hasSufficientFunds: true, hasDestinationSpace: true));
+
+        // 10,000 and 10,001 copper -> arms on first tap, executes on second identical tap
+        var buy10000 = buy9999 with { TotalPriceCopper = 10000 };
+        Assert.Equal(TradeGuardResult.ArmedNeedsSecondTap, guard.EvaluateTap(buy10000, true, true));
+        Assert.True(guard.IsArmed);
+        Assert.Equal(TradeGuardResult.ExecuteNow, guard.EvaluateTap(buy10000, true, true));
+        Assert.False(guard.IsArmed);
+
+        var sell10001 = sell9999 with { TotalPriceCopper = 10001 };
+        Assert.Equal(TradeGuardResult.ArmedNeedsSecondTap, guard.EvaluateTap(sell10001, true, true));
+        Assert.True(guard.Revalidate(sell10001, hasSufficientFunds: true, hasDestinationSpace: true));
+        Assert.False(guard.IsArmed);
+
+        // Varying any single field between taps disarms and does NOT execute
+        TradeSelection[] mutations =
+        {
+            buy10000 with { VendorId = 2 },
+            buy10000 with { ContextToken = 11 },
+            buy10000 with { Operation = TradeOperation.Sell },
+            buy10000 with { SlotIndex = 1 },
+            buy10000 with { Item = sword with { ItemType = 5 } },
+            buy10000 with { Quantity = 2 },
+            buy10000 with { CurrencyId = 71 },
+            buy10000 with { TotalPriceCopper = 9998 }, // even a price drop disarms!
+            buy10000 with { TotalPriceCopper = 12000 }
+        };
+
+        foreach (TradeSelection mutated in mutations)
+        {
+            Assert.Equal(TradeGuardResult.ArmedNeedsSecondTap, guard.EvaluateTap(buy10000, true, true));
+            Assert.False(guard.Revalidate(mutated, true, true));
+            Assert.False(guard.IsArmed);
+        }
+
+        // Insufficient funds, destination full, overflow, and Reset never transact
+        Assert.Equal(TradeGuardResult.Rejected, guard.EvaluateTap(buy10000, hasSufficientFunds: false, hasDestinationSpace: true));
+        Assert.Equal(TradeGuardResult.Rejected, guard.EvaluateTap(buy10000, hasSufficientFunds: true, hasDestinationSpace: false));
+        Assert.False(HighValueTradeGuard.TryComputeTotalPriceCopper(long.MaxValue / 2, 3, out _));
+
+        Assert.Equal(TradeGuardResult.ArmedNeedsSecondTap, guard.EvaluateTap(buy10000, true, true));
+        guard.Reset();
+        Assert.False(guard.IsArmed);
+        Assert.False(guard.Revalidate(buy10000, true, true));
     }
 
     [Fact]
