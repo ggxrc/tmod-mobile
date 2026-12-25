@@ -211,3 +211,26 @@ ASVS 4.0.3, nível 1 como referência. V5 para entradas e V4 para limites de atu
 
 - **Implementação** — arquivos e trechos locais citados acima, inspecionados diretamente em 25/12/2026. [VERIFIED: inspeção local e testes do atlas]
 - **API e integração** — fontes oficiais fixadas na tag e documentação da instalação, vinculadas em cada seção. Confiança **MEDIUM** para comportamento externo, segundo classificação com verificação oficial. Cobertura de execução do menu **LOW** até validar A1. [CITED: [tModLoader v2026.10.3.1](https://github.com/tModLoader/tModLoader/tree/v2026.10.3.1/patches/tModLoader/Terraria), classificação GSD]
+
+## Evidência visual complementar de 25/12/2026
+
+Seis imagens distintas de 1280×576 e uma gravação de 1068×480 com 49,79 s fornecidas pelo usuário. A tela inicial mostra Mobile 1.4.6.2 build 1771. O usuário confirmou o uso dessa interface no alvo atual do mod. Os tempos abaixo identificam amostras da gravação. Não medem a duração de um toque. Posições são estimativas antes de recorte, escala e área segura. A imagem e o som da gravação ficam fora da distribuição.
+
+| Ref. | Fonte | Observação verificável |
+|---|---|---|
+| F1 | Título | Seis ações em coluna, aproximadamente 57 px entre centros. Letras claras contornadas sobre o fundo do jogo. Conservar ações extras, tema e versão reais do tML. |
+| F2, F4 | Configurações, personagem | Painel de x ≈ 362 a 869 e y ≈ 69 a 544, cabeçalho sobre a borda, fundo escurecido. Nove ícones de categorias em F2. Em F4, retrato e atributos na ficha, Jogar à direita, Voltar e Novo embaixo. Não fixar a quantidade de categorias nem copiar dados de personagem. |
+| F3 | Editor | Painel no alto de x ≈ 362 a 869, y ≈ 6 a 193. Três guias, seleção, edição, retorno e movimento. Instrução abaixo e prévia livre na parte inferior. |
+| F5 | Geração | Mensagem da etapa central, barra dupla aproximadamente entre 21% e 76% da largura, dica abaixo. Exibir somente progresso disponível. |
+| F6 | Jogo | Centros dos analógicos perto de (175,474) e (1055,474), diâmetro externo ≈ 118 px, centro ≈ 56 px. Barra superior esquerda em duas colunas de cinco (passo ≈ 48 px). Vida, mana e ações no alto à direita. Botões de uso rápido perto da mão esquerda. O centro visual do conjunto está em x ≈ 615. Não impor o deslocamento ao aparelho se os recortes forem diferentes. |
+| V1 | 00:00–00:03,55 | Rótulo de inventário, deslocamento do analógico esquerdo, salto e retorno ao repouso. |
+| V2 | 00:04,55–00:07,55 | Grade de 10 colunas × 5 linhas no alto esquerdo (x ≈ 40–436, y ≈ 1–198 no vídeo), moedas e munição ao lado. Grupo da direita com abas, ações abaixo. O destaque amarelo e a descrição próxima acompanham dois itens diferentes. Usar e estrela abaixo. O mundo e os analógicos continuam visíveis, alguns botões esmaecem. |
+| V3 | 00:08,55–00:12,55 | Alojamento com ponto de interrogação, Jogadores e retorno ao inventário com a seleção anterior. Mostrar somente ações suportadas pelo contexto e pelo cliente. |
+| V4 | 00:13,64–00:14,60 e 00:23,35–00:24,60 | Pausa central com seis linhas, ícones à esquerda, realce claro de contorno dourado no toque. Continuar, Controles, Configurações, Conquistas, Bestiário e Salvar e Sair. |
+| V5 | 00:15,85–00:18,35 | Alternância entre Personaliz. e Avançado muda a linha do meio e a prévia. Voltar e Mover permanecem disponíveis. |
+| V6 | 00:19,60–00:22,73 | Categorias em uma linha e conteúdo por aba. Valores e setas à direita, controles ligados em verde e desligados em vermelho com texto. Voltar fixo. |
+| V7 | 00:25,85–00:35,40 | Troca de item, dois analógicos deslocados simultaneamente, realce amarelo de uso e aviso de trava de alvo aos 30,40 s. Zoom no mundo sem ampliar a interface. |
+| V8 | 00:36,36–00:39,15 | Mapa em tela cheia, dois níveis de zoom e retorno ao jogo. Sem analógicos no mapa. Preservar marcadores, ações superiores e controles de zoom. |
+| V9 | 00:40,40–00:49,79 | Chat translúcido à direita, campo embaixo. IME nativo aparece aos 42,56 s. Um envio aos 45,76 s, teclado fechado aos 46,82 s. Chat recolhido com linha breve e salto destacado aos 47,88 s. |
+
+Amostragem visual cobre as mudanças de estado. Não confirma a ordem lógica dos dez slots, a origem exata de cada gesto nem interações de loja, baú, criação de personagem ou telas de mods. Nessas lacunas, usar requisitos e validar no RAL. O círculo numérico da margem direita é de origem incerta e não fundamenta um controle novo.
