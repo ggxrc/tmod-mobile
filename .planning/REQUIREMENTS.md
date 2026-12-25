@@ -9,8 +9,8 @@ Requirements for initial release. Each maps to exactly one roadmap phase.
 
 ### Build, CI & Client Compatibility
 
-- [ ] **BUILD-01**: GitHub Actions (`ubuntu-latest`) compiles the mod (`net8.0`, `side = Client`), runs xUnit unit tests for pure domain logic, and packages a valid `.tmod` artifact for `tModLoader 1.4.4.9+2026.10.3.1` with zero local `.NET SDK` installed on the Android dev device.
-- [ ] **BUILD-02**: `build.txt` (`buildIgnore`) excludes `ENVIRONMENT.md`, `.planning/*`, `.github/*`, and `tests/*` so `.tmod` artifacts stay clean, and the mod remains strictly `side = Client` (players can join any vanilla or modded multiplayer server without server-side installation).
+- [x] **BUILD-01**: GitHub Actions (`ubuntu-latest`) compiles the mod (`net8.0`, `side = Client`), runs xUnit unit tests for pure domain logic, and packages a valid `.tmod` artifact for `tModLoader 1.4.4.9+2026.10.3.1` with zero local `.NET SDK` installed on the Android dev device.
+- [x] **BUILD-02**: `build.txt` (`buildIgnore`) excludes `ENVIRONMENT.md`, `.planning/*`, `.github/*`, and `tests/*` so `.tmod` artifacts stay clean, and the mod remains strictly `side = Client` (players can join any vanilla or modded multiplayer server without server-side installation).
 
 ### Native Multi-Touch Input Engine
 
@@ -18,7 +18,7 @@ Requirements for initial release. Each maps to exactly one roadmap phase.
 - [ ] **INPT-02**: In Touch Mode, mod suppresses duplicate SDL2 synthetic mouse events (`SDL_HINT_TOUCH_MOUSE_EVENTS = "0"`, restored on `Unload()` and Mouse/KB mode) and enforces per-`fingerId` ownership arbitration (`Editor > UI > HUD > Map > World`) so HUD touches never leak clicks into the world.
 - [ ] **INPT-03**: Coordinate conversions (`Normalized 0..1 → Screen → UI → World`) are centralized in a unit-tested `CoordinateMapper` respecting High DPI, RALauncher `renderscale`, `Main.UIScale`, camera zoom, and inverted gravity (`gravDir == -1`), with configurable safe-area/notch padding for `2400x1080`.
 - [ ] **INPT-04**: User can switch automatically (upon detecting finger touch vs physical mouse/keyboard input) or manually between **Touch** and **Mouse/Keyboard** modes, cleanly replacing RALauncher's external touch overlay when Touch Mode is active.
-- [ ] **INPT-05**: User can toggle an optional Input Diagnostic Overlay (off by default in `ModConfig`) displaying active finger IDs, coordinates, current input mode, and owning layer for on-device verification.
+- [x] **INPT-05**: User can toggle an optional Input Diagnostic Overlay (off by default in `ModConfig`) displaying active finger IDs, coordinates, current input mode, and owning layer for on-device verification.
 
 ### Terraria Mobile 1.4.4 Gameplay HUD & Controls
 
@@ -53,7 +53,7 @@ Requirements for initial release. Each maps to exactly one roadmap phase.
 
 ### Authorial Pixel-Art Visuals
 
-- [ ] **VISL-01**: All HUD, editor, cursor, and mobile screen visuals use an original Terraria-style **authorial pixel-art UI atlas** (9-slice panels, joysticks, action icons, virtual cursor, long-press ring) rendered with `SamplerState.PointClamp` plus vanilla runtime `TextureAssets` icons — zero placeholder `MagicPixel` rectangles and zero ripped copyrighted Mobile APK assets.
+- [x] **VISL-01**: All HUD, editor, cursor, and mobile screen visuals use an original Terraria-style **authorial pixel-art UI atlas** (9-slice panels, joysticks, action icons, virtual cursor, long-press ring) rendered with `SamplerState.PointClamp` plus vanilla runtime `TextureAssets` icons — zero placeholder `MagicPixel` rectangles and zero ripped copyrighted Mobile APK assets.
 
 ## v2 Requirements
 
@@ -88,13 +88,13 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| BUILD-01 | Phase 1 | Pending |
-| BUILD-02 | Phase 1 | Pending |
+| BUILD-01 | Phase 1 | Complete |
+| BUILD-02 | Phase 1 | Complete |
 | INPT-01 | Phase 1 | Pending |
 | INPT-02 | Phase 1 | Pending |
 | INPT-03 | Phase 1 | Pending |
 | INPT-04 | Phase 1 | Pending |
-| INPT-05 | Phase 1 | Pending |
+| INPT-05 | Phase 1 | Complete |
 | HUD-01 | Phase 2 | Pending |
 | HUD-02 | Phase 2 | Pending |
 | HUD-03 | Phase 2 | Pending |
@@ -102,7 +102,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | HUD-05 | Phase 2 | Pending |
 | HUD-06 | Phase 2 | Pending |
 | HUD-07 | Phase 2 | Pending |
-| VISL-01 | Phase 2 | Pending |
+| VISL-01 | Phase 2 | Complete |
 | EDIT-01 | Phase 3 | Pending |
 | EDIT-02 | Phase 3 | Pending |
 | EDIT-03 | Phase 3 | Pending |

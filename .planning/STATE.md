@@ -3,12 +3,12 @@ gsd_state_version: "1.0"
 milestone: v2026.10.3.1
 current_phase: 06
 current_phase_name: Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)
-status: waiting_for_user
-stopped_at: Phase 06 UI-SPEC approved
-last_updated: "2026-12-25T21:22:34.588Z"
+status: executing
+stopped_at: Completed 06-01-PLAN.md
+last_updated: "2026-12-25T21:33:52.576Z"
 last_activity: 2026-12-25
-last_activity_desc: Phases 3, 4, and 5 functional architecture committed and pushed to CI
-state_head: 3d149be2447449df9ccd2c12be2b73b6057a9df5
+last_activity_desc: Phase 06 execution started
+state_head: d5f8123ec694f78e8a8541f9feb51ab882a9101b
 progress:
   total_phases: 6
   completed_phases: 5
@@ -23,14 +23,14 @@ progress:
 See: [.planning/PROJECT.md](file:///root/repo/tmod-mobile/.planning/PROJECT.md) (updated 2026-12-24)
 
 **Core value:** A player on a phone or touchscreen device can play tModLoader end-to-end — from title screens and Mod Browser through combat, bosses, inventory, crafting, and complex modded UIs — with authentic Terraria Mobile responsiveness and zero blocked or unusable interfaces.
-**Current focus:** Phase 06 — Final Visual Design & Terraria Mobile 1.4.4 Polish (awaiting user reference screenshots/photos)
+**Current focus:** Phase 06 — Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)
 
 ## Current Position
 
-Phase: 06 (Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)) — READY TO EXECUTE
-Plan: 0 of TBD
-Status: Paused before Phase 6 (Phases 1–5 functional architecture complete)
-Last activity: 2026-12-25 — Phases 3, 4, and 5 functional architecture committed and pushed to CI
+Phase: 06 (Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)) — EXECUTING
+Plan: 2 of 13
+Status: Ready to execute
+Last activity: 2026-12-25 — Phase 06 execution started
 
 Progress: [████████░░] 83%
 
@@ -52,6 +52,11 @@ Progress: [████████░░] 83%
 | 5. Faithful Mobile Inventory, Containers & Menus | 0 | - | - |
 
 *Updated after each plan completion*
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 06 P01 | 4 min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -66,6 +71,7 @@ Recent decisions affecting current work:
 - [Init]: Strict 4-layer architecture (`Native Input Bridge` → `Pure Domain Core` → `Terraria Runtime Adapter` → `UI & Presentation Layer`)
 - [Init]: Authorial pixel-art UI atlas (`SamplerState.PointClamp`) + vanilla runtime `TextureAssets` (zero ripped APK assets, zero `MagicPixel` placeholders)
 - [Roadmap]: 5 vertical-slice `mvp` phases, every phase shipping a CI-compiled `.tmod` testable live on RALauncher `SM-A736B`
+- [Phase 06]: 06-01: Atlas mantido em 256x256 com 64 recortes, HoldRing reutilizando CooldownRadial_0..7 e diagnóstico passivo sem HudClaimTestRect.
 
 ### Pending Todos
 
@@ -79,6 +85,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-25T20:22:48.924Z
-Stopped at: Phase 06 UI-SPEC approved
-Resume file: .planning/phases/06-final-visual-design-terraria-mobile-1-4-4-polish-v1-close-ou/06-UI-SPEC.md
+Last session: 2026-12-25T21:33:50.201Z
+Stopped at: Completed 06-01-PLAN.md
+Resume file: None
