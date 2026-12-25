@@ -45,8 +45,7 @@ public sealed class DiagnosticOverlaySystem : ModSystem
             "tModMobile: Diagnostic Overlay",
             () =>
             {
-                MobileConfig config = ModContent.GetInstance<MobileConfig>();
-                if (!config.Enabled || !config.ShowDiagnosticOverlay)
+                if (ModContent.GetInstance<MobileConfig>() is not { Enabled: true, ShowDiagnosticOverlay: true })
                     return true;
 
                 DrawOverlay(Main.spriteBatch, uiScaled: true);
@@ -62,8 +61,7 @@ public sealed class DiagnosticOverlaySystem : ModSystem
         if (Main.dedServ)
             return;
 
-        MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (!config.Enabled)
+        if (ModContent.GetInstance<MobileConfig>() is not { Enabled: true } config)
             return;
 
         bool begun = false;

@@ -238,8 +238,8 @@ public static class HudLayoutBuilder
             gsLeft = MathF.Max(gsLeft, minTactile / 60f);
 
             float leftHalfW = 144f * gsLeft + 40f * gsLeft;
-            float moveX = Math.Clamp(safe.X + MathF.Max(208f * gsLeft, leftHalfW), safe.X + leftHalfW, safeRight - leftHalfW);
-            float moveY = Math.Clamp(safeBottom - MathF.Max(120f * gsLeft, 114f * gsLeft), safe.Y + 136f * gsLeft, safeBottom - 114f * gsLeft);
+            float moveX = SafeClamp(safe.X + MathF.Max(208f * gsLeft, leftHalfW), safe.X + leftHalfW, safeRight - leftHalfW);
+            float moveY = SafeClamp(safeBottom - MathF.Max(120f * gsLeft, 114f * gsLeft), safe.Y + 136f * gsLeft, safeBottom - 114f * gsLeft);
             if (moveY - 136f * gsLeft < hotbarBottom + 4f && safe.Width > 2f * slotPitch + 2f * leftHalfW + 8f)
             {
                 // Shift right of the 2x5 hotbar if vertical headroom is tight on small screens.
@@ -271,8 +271,8 @@ public static class HudLayoutBuilder
             gsRight = MathF.Max(gsRight, minTactile / 60f);
 
             float rightHalfW = 144f * gsRight + 40f * gsRight;
-            float aimX = Math.Clamp(safeRight - MathF.Max(208f * gsRight, rightHalfW), safe.X + rightHalfW, safeRight - rightHalfW);
-            float aimY = Math.Clamp(safeBottom - MathF.Max(120f * gsRight, 114f * gsRight), safe.Y + 136f * gsRight, safeBottom - 114f * gsRight);
+            float aimX = SafeClamp(safeRight - MathF.Max(208f * gsRight, rightHalfW), safe.X + rightHalfW, safeRight - rightHalfW);
+            float aimY = SafeClamp(safeBottom - MathF.Max(120f * gsRight, 114f * gsRight), safe.Y + 136f * gsRight, safeBottom - 114f * gsRight);
             var aimCenter2 = new PointF(aimX, aimY);
             var aimStick2 = new CircleControl(HudControlId.AimStick, aimCenter2, 84f * gsRight, MathF.Max(minTactile * 0.5f, 96f * gsRight));
 
@@ -287,8 +287,8 @@ public static class HudLayoutBuilder
             float leftClusterRight = moveCenter2.X + colDxL + topR2;
             float rightClusterLeft = aimCenter2.X - colDxR - topR2R;
             float zoomY2 = safeBottom - zoomSize2;
-            float zoomOutX2 = Math.Clamp(leftClusterRight + 8f * baseScale, leftClusterRight + 4f, MathF.Max(leftClusterRight + 4f, centerX2 - zoomSize2 - 4f));
-            float zoomInX2 = Math.Clamp(rightClusterLeft - zoomSize2 - 8f * baseScale, MathF.Min(centerX2 + 4f, rightClusterLeft - zoomSize2 - 4f), rightClusterLeft - zoomSize2 - 4f);
+            float zoomOutX2 = SafeClamp(leftClusterRight + 8f * baseScale, leftClusterRight + 4f, MathF.Max(leftClusterRight + 4f, centerX2 - zoomSize2 - 4f));
+            float zoomInX2 = SafeClamp(rightClusterLeft - zoomSize2 - 8f * baseScale, MathF.Min(centerX2 + 4f, rightClusterLeft - zoomSize2 - 4f), rightClusterLeft - zoomSize2 - 4f);
             var zoomOut2 = SquareControl(HudControlId.ZoomOut, zoomOutX2, zoomY2, zoomSize2, showZoomButtons);
             var zoomIn2 = SquareControl(HudControlId.ZoomIn, zoomInX2, zoomY2, zoomSize2, showZoomButtons);
 
@@ -321,7 +321,7 @@ public static class HudLayoutBuilder
             float chatRightBound = hasMinimap2
                 ? minimapRect.X - 8f * baseScale
                 : safeRight;
-            float chatX2 = Math.Clamp(chatRightBound - sideBtnSize2, safe.X, safeRight - sideBtnSize2);
+            float chatX2 = SafeClamp(chatRightBound - sideBtnSize2, safe.X, safeRight - sideBtnSize2);
             float chatY2 = safe.Y;
             var chat2 = SquareControl(HudControlId.Chat, chatX2, chatY2, sideBtnSize2);
 
@@ -413,8 +413,8 @@ public static class HudLayoutBuilder
         // Movement stick (D-01): 168dp base (r=84), 64dp thumb (r=32), 72dp drag, 104dp fixed hit.
         float movePad = MathF.Max(128f * s, 104f * s);
         var moveCenter = new PointF(
-            Math.Clamp(safe.X + movePad, safe.X + 104f * s, safeRight - 104f * s),
-            Math.Clamp(safeBottom - movePad, safe.Y + 104f * s, safeBottom - 104f * s));
+            SafeClamp(safe.X + movePad, safe.X + 104f * s, safeRight - 104f * s),
+            SafeClamp(safeBottom - movePad, safe.Y + 104f * s, safeBottom - 104f * s));
         var moveStick = new CircleControl(HudControlId.MoveStick, moveCenter, 84f * s, 104f * s);
         float zoneLeft = isVertical ? safe.X + 56f * s : safe.X;
         float zoneRight = MathF.Max(zoneLeft, screenW * 0.45f);
@@ -428,8 +428,8 @@ public static class HudLayoutBuilder
         if (290f * arcS > maxArcW || 240f * arcS > maxArcH)
             arcS = MathF.Max(minTactile / 44f, MathF.Min(maxArcW / 290f, maxArcH / 240f));
 
-        float ax = Math.Clamp(safeRight - 180f * arcS, safe.X + 138f * arcS, safeRight - 144f * arcS);
-        float ay = Math.Clamp(safeBottom - 108f * arcS, safe.Y + 134f * arcS, safeBottom - 92f * arcS);
+        float ax = SafeClamp(safeRight - 180f * arcS, safe.X + 138f * arcS, safeRight - 144f * arcS);
+        float ay = SafeClamp(safeBottom - 108f * arcS, safe.Y + 134f * arcS, safeBottom - 92f * arcS);
         var aimStick = new CircleControl(HudControlId.AimStick, new PointF(ax, ay), 72f * arcS, MathF.Max(minTactile * 0.5f, 80f * arcS));
         var jump = new CircleControl(HudControlId.Jump, new PointF(ax + 108f * arcS, ay + 56f * arcS), 32f * arcS, MathF.Max(minTactile * 0.5f, 36f * arcS));
         var grapple = new CircleControl(HudControlId.Grapple, new PointF(ax - 104f * arcS, ay - 68f * arcS), 30f * arcS, MathF.Max(minTactile * 0.5f, 34f * arcS));
@@ -595,6 +595,9 @@ public static class HudLayoutBuilder
 
         return new RectF(minX, minY, maxX - minX, maxY - minY).Contains(pos.X, pos.Y);
     }
+
+    private static float SafeClamp(float value, float min, float max) =>
+        min <= max ? Math.Clamp(value, min, max) : (min + max) * 0.5f;
 
     private static bool ContainsHit(RectControl ctrl, PointF pos) =>
         ctrl.IsVisible && ctrl.HitRect.Contains(pos.X, pos.Y);

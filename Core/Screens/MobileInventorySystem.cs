@@ -1122,8 +1122,8 @@ public sealed class MobileInventorySystem : ModSystem
         float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
         int w = (int)MathF.Round(MathF.Min(360f * s, safe.Width * 0.8f));
         int h = (int)MathF.Round(132f * s);
-        int x = (int)MathF.Round(Math.Clamp(layout.ActionsRowRect.X, safe.X + 8f, safe.Right - w - 8f));
-        int y = (int)MathF.Round(Math.Clamp(layout.ActionsRowRect.Y - h - 8f, safe.Y + 8f, safe.Bottom - h - 8f));
+        int x = (int)MathF.Round(Math.Clamp(layout.ActionsRowRect.X, safe.X + 8f, MathF.Max(safe.X + 8f, safe.Right - w - 8f)));
+        int y = (int)MathF.Round(Math.Clamp(layout.ActionsRowRect.Y - h - 8f, safe.Y + 8f, MathF.Max(safe.Y + 8f, safe.Bottom - h - 8f)));
         int btnH = Math.Max(44, (int)MathF.Round(44f * s));
         int pad = (int)MathF.Round(10f * s);
         int trackRectH = Math.Max(32, (int)MathF.Round(32f * s));

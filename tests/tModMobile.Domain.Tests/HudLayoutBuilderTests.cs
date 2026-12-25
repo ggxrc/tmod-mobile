@@ -584,4 +584,73 @@ public class HudLayoutBuilderTests
         Assert.False(horiz.Chat.IsVisible);
         Assert.Equal(0f, horiz.UseItem.HitRadius);
     }
+
+    [Fact]
+    public void Build_AndProfileApply_DoNotThrow_OnDefaultOrTinySafeArea()
+    {
+        var profile = new LayoutProfile
+        {
+            Name = "Regression",
+            BaseOrientation = HotbarOrientation.TwoColumns,
+            CustomButtons =
+            {
+                new CustomKeybindButtonSpec
+                {
+                    Id = "custom_1",
+                    KeybindName = "TestMod/Ability",
+                    Label = "Ab",
+                    NormalizedX = 0.5f,
+                    NormalizedY = 0.5f,
+                    Scale = 1.5f
+                }
+            }
+        };
+
+        var tinyVp = new ViewportSnapshot(80f, 60f, 1f, 1f, 0f, 0f, 1f);
+        var tinySafe = new RectF(4f, 4f, 72f, 52f);
+
+        foreach (HotbarOrientation orientation in Enum.GetValues<HotbarOrientation>())
+        {
+            foreach (bool expanded in new[] { false, true })
+            {
+                HudLayout defaultLayout = HudLayoutBuilder.Build(
+                    default,
+                    default,
+                    1f,
+                    MovementStickMode.Dynamic,
+                    orientation,
+                    expanded,
+                    0,
+                    true,
+                    default);
+
+                Assert.True(float.IsFinite(defaultLayout.MoveStick.Center.X));
+                Assert.True(float.IsFinite(defaultLayout.MoveStick.Center.Y));
+                Assert.True(float.IsFinite(defaultLayout.AimStick.Center.X));
+                Assert.True(float.IsFinite(defaultLayout.AimStick.Center.Y));
+
+                AppliedHudLayout appliedDefault = ProfileLayoutApplier.Apply(defaultLayout, profile, default, 1f);
+                _ = ProfileLayoutApplier.FindConflicts(appliedDefault);
+
+                HudLayout tinyLayout = HudLayoutBuilder.Build(
+                    tinyVp,
+                    tinySafe,
+                    1.5f,
+                    MovementStickMode.Dynamic,
+                    orientation,
+                    expanded,
+                    0,
+                    true,
+                    default);
+
+                Assert.True(float.IsFinite(tinyLayout.MoveStick.Center.X));
+                Assert.True(float.IsFinite(tinyLayout.MoveStick.Center.Y));
+                Assert.True(float.IsFinite(tinyLayout.AimStick.Center.X));
+                Assert.True(float.IsFinite(tinyLayout.AimStick.Center.Y));
+
+                AppliedHudLayout appliedTiny = ProfileLayoutApplier.Apply(tinyLayout, profile, tinySafe, 1.5f);
+                _ = ProfileLayoutApplier.FindConflicts(appliedTiny);
+            }
+        }
+    }
 }

@@ -54,7 +54,7 @@ public sealed class MobileMainMenuSystem : ModSystem
     public static bool IsActive =>
         !Main.dedServ &&
         Main.gameMenu &&
-        ModContent.GetInstance<MobileConfig>().Enabled &&
+        ModContent.GetInstance<MobileConfig>()?.Enabled == true &&
         TouchEngineSystem.CurrentMode == InputMode.Touch &&
         HudAtlas.IsLoaded;
 
@@ -62,7 +62,7 @@ public sealed class MobileMainMenuSystem : ModSystem
         !Main.dedServ &&
         !Main.gameMenu &&
         Main.ingameOptionsWindow &&
-        ModContent.GetInstance<MobileConfig>().Enabled &&
+        ModContent.GetInstance<MobileConfig>()?.Enabled == true &&
         TouchEngineSystem.CurrentMode == InputMode.Touch &&
         HudAtlas.IsLoaded;
 

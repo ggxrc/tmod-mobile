@@ -1086,7 +1086,8 @@ public static class MobileHudRenderer
         DrawSpriteRect(spriteBatch, atlas, glyph, glyphRect, (activeGold ? GoldBright * goldAlpha : GlyphLight * fillAlpha));
 
         // Lower BadgePill with exact Option A border mask or golden active overlay.
-        int pillH = Math.Clamp((int)MathF.Round(18f * s), 12, rect.Height);
+        int maxPillH = Math.Max(0, rect.Height);
+        int pillH = Math.Clamp((int)MathF.Round(18f * s), Math.Min(12, maxPillH), maxPillH);
         Rectangle pillRect = new(rect.X, rect.Bottom - pillH, rect.Width, pillH);
         DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePill, pillRect, Color.White * fillAlpha);
         if (activeGold)

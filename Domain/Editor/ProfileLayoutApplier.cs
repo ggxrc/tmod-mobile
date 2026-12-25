@@ -36,8 +36,8 @@ public static class ProfileLayoutApplier
                 return c;
 
             float r = MathF.Min(c.HitRadius, MathF.Min(safeArea.Width, safeArea.Height) * 0.5f);
-            float cx = Math.Clamp(c.Center.X, safeArea.X + r, safeArea.X + safeArea.Width - r);
-            float cy = Math.Clamp(c.Center.Y, safeArea.Y + r, safeArea.Y + safeArea.Height - r);
+            float cx = SafeClamp(c.Center.X, safeArea.X + r, safeArea.X + safeArea.Width - r);
+            float cy = SafeClamp(c.Center.Y, safeArea.Y + r, safeArea.Y + safeArea.Height - r);
             return new CircleControl(c.Id, new PointF(cx, cy), MathF.Min(c.VisualRadius, r), r);
         }
 
@@ -50,8 +50,8 @@ public static class ProfileLayoutApplier
             {
                 float w = MathF.Min(box.Width, safeArea.Width);
                 float h = MathF.Min(box.Height, safeArea.Height);
-                float x = Math.Clamp(box.X, safeArea.X, safeArea.X + safeArea.Width - w);
-                float y = Math.Clamp(box.Y, safeArea.Y, safeArea.Y + safeArea.Height - h);
+                float x = SafeClamp(box.X, safeArea.X, safeArea.X + safeArea.Width - w);
+                float y = SafeClamp(box.Y, safeArea.Y, safeArea.Y + safeArea.Height - h);
                 return new RectF(x, y, w, h);
             }
 
@@ -122,8 +122,8 @@ public static class ProfileLayoutApplier
         float cycleCy = safeArea.Y + Math.Clamp(FiniteOr(profile.CycleProfileY, 0.08f), 0f, 1f) * safeArea.Height;
         if (safeArea.Width > 0f && safeArea.Height > 0f)
         {
-            cycleCx = Math.Clamp(cycleCx, safeArea.X + cycleHitW * 0.5f, safeArea.X + safeArea.Width - cycleHitW * 0.5f);
-            cycleCy = Math.Clamp(cycleCy, safeArea.Y + cycleHitH * 0.5f, safeArea.Y + safeArea.Height - cycleHitH * 0.5f);
+            cycleCx = SafeClamp(cycleCx, safeArea.X + cycleHitW * 0.5f, safeArea.X + safeArea.Width - cycleHitW * 0.5f);
+            cycleCy = SafeClamp(cycleCy, safeArea.Y + cycleHitH * 0.5f, safeArea.Y + safeArea.Height - cycleHitH * 0.5f);
         }
         var cycleVisual = new RectF(cycleCx - cycleW * 0.5f, cycleCy - cycleH * 0.5f, cycleW, cycleH);
         var cycleHit = new RectF(cycleCx - cycleHitW * 0.5f, cycleCy - cycleHitH * 0.5f, cycleHitW, cycleHitH);
@@ -142,8 +142,8 @@ public static class ProfileLayoutApplier
             float cy = safeArea.Y + ny * safeArea.Height;
             if (safeArea.Width > 0f && safeArea.Height > 0f)
             {
-                cx = Math.Clamp(cx, safeArea.X + hitSize * 0.5f, safeArea.X + safeArea.Width - hitSize * 0.5f);
-                cy = Math.Clamp(cy, safeArea.Y + hitSize * 0.5f, safeArea.Y + safeArea.Height - hitSize * 0.5f);
+                cx = SafeClamp(cx, safeArea.X + hitSize * 0.5f, safeArea.X + safeArea.Width - hitSize * 0.5f);
+                cy = SafeClamp(cy, safeArea.Y + hitSize * 0.5f, safeArea.Y + safeArea.Height - hitSize * 0.5f);
             }
             var visualRect = new RectF(cx - size * 0.5f, cy - size * 0.5f, size, size);
             var hitRect = new RectF(cx - hitSize * 0.5f, cy - hitSize * 0.5f, hitSize, hitSize);
@@ -322,12 +322,15 @@ public static class ProfileLayoutApplier
 
     private static bool CircleRectOverlap(CircleControl c, RectF r)
     {
-        float cx = Math.Clamp(c.Center.X, r.X, r.X + r.Width);
-        float cy = Math.Clamp(c.Center.Y, r.Y, r.Y + r.Height);
+        float cx = SafeClamp(c.Center.X, r.X, r.X + r.Width);
+        float cy = SafeClamp(c.Center.Y, r.Y, r.Y + r.Height);
         float dx = c.Center.X - cx;
         float dy = c.Center.Y - cy;
         return dx * dx + dy * dy < c.HitRadius * c.HitRadius - 0.01f;
     }
+
+    private static float SafeClamp(float value, float min, float max) =>
+        min <= max ? Math.Clamp(value, min, max) : (min + max) * 0.5f;
 
     private static bool RectsOverlap(RectF a, RectF b) =>
         a.X < b.X + b.Width - 0.01f && a.X + a.Width > b.X + 0.01f &&
