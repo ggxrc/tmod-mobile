@@ -1,14 +1,24 @@
 #nullable enable
 using System;
 using tModMobile.Domain.Hud;
+using tModMobile.Domain.Input;
 
 namespace tModMobile.Domain.Editor;
+
+public enum EditorTab
+{
+    Simple = 0,
+    Advanced = 1,
+    Custom = 2
+}
 
 public sealed class EditorSessionState
 {
     public bool IsOpen { get; private set; }
+    public EditorTab ActiveTab { get; private set; } = EditorTab.Simple;
     public HudControlId SelectedControl { get; set; } = HudControlId.None;
     public string? SelectedCustomButtonId { get; set; }
+    public long? ActiveDragFingerId => _dragFingerId;
     public LayoutProfileCollection WorkingProfiles { get; private set; } = LayoutProfileStore.CreateDefaultCollection();
     public int ActiveIndex
     {
@@ -28,13 +38,30 @@ public sealed class EditorSessionState
     private HudControlId _dragControl = HudControlId.None;
     private float _accumulatedOffsetX;
     private float _accumulatedOffsetY;
+    private long? _dragFingerId;
+    private PointF _dragStartPos;
+    private float _dragOriginOffsetX;
+    private float _dragOriginOffsetY;
+    private float _dragOriginNormX;
+    private float _dragOriginNormY;
 
     public void Open(LayoutProfileCollection activeCollection)
     {
         _originalSnapshot = activeCollection.Clone();
         WorkingProfiles = activeCollection.Clone();
+        ActiveTab = EditorTab.Simple;
         ClearSelection();
         IsOpen = true;
+    }
+
+    public void SetTab(EditorTab tab)
+    {
+        if (!IsOpen)
+            return;
+
+        ActiveTab = tab;
+        _dragFingerId = null;
+        _dragControl = HudControlId.None;
     }
 
     public void Open(LayoutProfile activeProfile)
@@ -148,6 +175,104 @@ public sealed class EditorSessionState
         ClearSelection();
     }
 
+    public void BeginDrag(long fingerId, PointF startPos)
+    {
+        if (!IsOpen || _dragFingerId.HasValue)
+            return;
+
+        if (!float.IsFinite(startPos.X) || !float.IsFinite(startPos.Y))
+            return;
+
+        if (SelectedCustomButtonId != null)
+        {
+            CustomKeybindButtonSpec? spec = WorkingCopy.CustomButtons.Find(b => b.Id == SelectedCustomButtonId);
+            if (spec == null)
+                return;
+
+            _dragFingerId = fingerId;
+            _dragStartPos = startPos;
+            _dragOriginNormX = float.IsFinite(spec.NormalizedX) ? spec.NormalizedX : 0.5f;
+            _dragOriginNormY = float.IsFinite(spec.NormalizedY) ? spec.NormalizedY : 0.5f;
+            return;
+        }
+
+        if (SelectedControl == HudControlId.CycleProfile)
+        {
+            _dragFingerId = fingerId;
+            _dragStartPos = startPos;
+            _dragOriginNormX = float.IsFinite(WorkingCopy.CycleProfileX) ? WorkingCopy.CycleProfileX : 0.5f;
+            _dragOriginNormY = float.IsFinite(WorkingCopy.CycleProfileY) ? WorkingCopy.CycleProfileY : 0.08f;
+            return;
+        }
+
+        if (SelectedControl != HudControlId.None)
+        {
+            ControlLayoutOverride ov = WorkingCopy.GetOrCreateOverride(SelectedControl);
+            _dragFingerId = fingerId;
+            _dragControl = SelectedControl;
+            _dragStartPos = startPos;
+            _dragOriginOffsetX = float.IsFinite(ov.OffsetX) ? ov.OffsetX : 0f;
+            _dragOriginOffsetY = float.IsFinite(ov.OffsetY) ? ov.OffsetY : 0f;
+            _accumulatedOffsetX = _dragOriginOffsetX;
+            _accumulatedOffsetY = _dragOriginOffsetY;
+        }
+    }
+
+    public void UpdateDrag(long fingerId, PointF currentPos, RectF safeArea)
+    {
+        if (!IsOpen || _dragFingerId != fingerId)
+            return;
+
+        if (!float.IsFinite(currentPos.X) || !float.IsFinite(currentPos.Y))
+            return;
+
+        float totalDx = currentPos.X - _dragStartPos.X;
+        float totalDy = currentPos.Y - _dragStartPos.Y;
+
+        if (SelectedCustomButtonId != null)
+        {
+            CustomKeybindButtonSpec? spec = WorkingCopy.CustomButtons.Find(b => b.Id == SelectedCustomButtonId);
+            if (spec != null && safeArea.Width > 0f && safeArea.Height > 0f)
+            {
+                float snappedDx = Snap(totalDx, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
+                float snappedDy = Snap(totalDy, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
+                spec.NormalizedX = Math.Clamp(_dragOriginNormX + snappedDx / safeArea.Width, 0f, 1f);
+                spec.NormalizedY = Math.Clamp(_dragOriginNormY + snappedDy / safeArea.Height, 0f, 1f);
+            }
+            return;
+        }
+
+        if (SelectedControl == HudControlId.CycleProfile)
+        {
+            if (safeArea.Width > 0f && safeArea.Height > 0f)
+            {
+                float snappedDx = Snap(totalDx, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
+                float snappedDy = Snap(totalDy, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
+                WorkingCopy.CycleProfileX = Math.Clamp(_dragOriginNormX + snappedDx / safeArea.Width, 0f, 1f);
+                WorkingCopy.CycleProfileY = Math.Clamp(_dragOriginNormY + snappedDy / safeArea.Height, 0f, 1f);
+            }
+            return;
+        }
+
+        if (SelectedControl != HudControlId.None)
+        {
+            ControlLayoutOverride ov = WorkingCopy.GetOrCreateOverride(SelectedControl);
+            _accumulatedOffsetX = _dragOriginOffsetX + totalDx;
+            _accumulatedOffsetY = _dragOriginOffsetY + totalDy;
+            ov.OffsetX = Snap(_accumulatedOffsetX, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
+            ov.OffsetY = Snap(_accumulatedOffsetY, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
+        }
+    }
+
+    public void EndDrag(long fingerId)
+    {
+        if (_dragFingerId != fingerId)
+            return;
+
+        _dragFingerId = null;
+        _dragControl = HudControlId.None;
+    }
+
     public void BeginControlDrag()
     {
         if (!IsOpen || SelectedControl == HudControlId.None)
@@ -164,6 +289,7 @@ public sealed class EditorSessionState
 
     public void EndControlDrag()
     {
+        _dragFingerId = null;
         _dragControl = HudControlId.None;
     }
 
@@ -199,6 +325,7 @@ public sealed class EditorSessionState
         SelectedControl = HudControlId.None;
         SelectedCustomButtonId = null;
         _dragControl = HudControlId.None;
+        _dragFingerId = null;
     }
 
     public void SetSelectedScale(float scale)

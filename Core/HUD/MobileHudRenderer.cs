@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using ReLogic.Content;
@@ -199,21 +200,219 @@ public static class MobileHudRenderer
             DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePill, rect, Color.White * idleAlpha);
             DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePillBorder, rect, BorderColor * MathF.Min(1f, idleAlpha + 0.2f));
             string name = TouchControlsEditorSystem.ActiveProfileForHud.Name;
-            spriteBatch.DrawString(font, name, new Vector2(rect.X + 8, rect.Y + 6), GlyphLight, 0f, Vector2.Zero, labelScale * 0.85f, SpriteEffects.None, 0f);
+            HudAtlas.DrawLabel(spriteBatch, font, name, new Vector2(rect.X + 8, rect.Y + 6), GlyphLight, labelScale * 0.85f, outline: true);
         }
 
         CustomButtonLayout[] custom = bridge.CurrentCustomButtons;
         for (int i = 0; i < custom.Length; i++)
+            DrawCustomButton(spriteBatch, atlas, font, custom[i], labelScale, isSelected: false, isConflicting: false);
+    }
+
+    private static void DrawCustomButton(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        DynamicSpriteFont font,
+        CustomButtonLayout btn,
+        float labelScale,
+        bool isSelected,
+        bool isConflicting)
+    {
+        CustomKeybindButtonSpec spec = btn.Spec;
+        Rectangle rect = ToRect(btn.VisualRect);
+        bool available = ModKeybindBridge.IsKeybindAvailable(spec.ModName, spec.KeybindName);
+        float baseAlpha = Math.Clamp(float.IsFinite(spec.Opacity) ? spec.Opacity : 0.85f, 0.1f, 1.0f);
+        float alpha = available ? baseAlpha : baseAlpha * GhostAlphaRatio;
+
+        Color border = BorderColor;
+        if (LayoutProfileStore.TryParseHexColor(spec.ColorHex, out byte r, out byte g, out byte b))
+            border = new Color(r, g, b);
+
+        if (isConflicting)
+            border = CooldownRed;
+        else if (isSelected)
+            border = GoldAccent;
+
+        float borderAlpha = (isSelected || isConflicting) ? 1.0f : MathF.Min(1f, alpha + 0.2f);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBase, rect, Color.White * alpha);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBorder, rect, border * borderAlpha);
+        if (isSelected)
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnGoldRing, rect, Color.White);
+
+        int itemCount = TextureAssets.Item?.Length ?? 0;
+        Texture2D? itemTex = LayoutProfileStore.IsValidVanillaIconId(spec.VanillaIconId, itemCount)
+            ? HudAtlas.GetItemTexture(spec.VanillaIconId)
+            : null;
+        if (itemTex != null)
         {
-            CustomKeybindButtonSpec spec = custom[i].Spec;
-            Rectangle rect = ToRect(custom[i].VisualRect);
-            float alpha = Math.Clamp(spec.Opacity, 0.1f, 1.0f);
-            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBase, rect, Color.White * alpha);
-            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBorder, rect, BorderColor * MathF.Min(1f, alpha + 0.2f));
-            string label = string.IsNullOrEmpty(spec.Label) ? spec.KeybindName : spec.Label;
-            if (label.Length > 6)
-                label = label.Substring(0, 6);
-            spriteBatch.DrawString(font, label, new Vector2(rect.X + 6, rect.Y + rect.Height * 0.35f), GlyphLight, 0f, Vector2.Zero, labelScale * 0.75f, SpriteEffects.None, 0f);
+            DrawItemCentered(spriteBatch, itemTex, spec.VanillaIconId, rect, Math.Max(0.75f, labelScale), 1.0f, alpha);
+            return;
+        }
+
+        string label = string.IsNullOrEmpty(spec.Label) ? spec.KeybindName : spec.Label;
+        Vector2 measured = font.MeasureString(label) * (labelScale * 0.72f);
+        float tx = rect.X + (rect.Width - measured.X) * 0.5f;
+        float ty = rect.Y + (rect.Height - measured.Y) * 0.5f;
+        HudAtlas.DrawLabel(spriteBatch, font, label, new Vector2(tx, ty), GlyphLight * alpha, labelScale * 0.72f, outline: true);
+    }
+
+    public static void DrawPreview(
+        SpriteBatch spriteBatch,
+        AppliedHudLayout applied,
+        MobileConfig config,
+        HudControlId selectedControl = HudControlId.None,
+        string? selectedCustomId = null,
+        IReadOnlyList<(HudControlId A, HudControlId B)>? builtInConflicts = null,
+        IReadOnlySet<string>? customConflicts = null,
+        EditorTab tab = EditorTab.Custom)
+    {
+        Texture2D? atlas = HudAtlas.Texture;
+        DynamicSpriteFont? font = FontAssets.MouseText?.Value;
+        if (atlas == null || font == null)
+        {
+            if (atlas == null)
+                HudAtlas.LogMissingOnce();
+            return;
+        }
+
+        HudLayout layout = applied.Layout;
+        float s = layout.Scale;
+        float globalIdle = Math.Clamp(config.ControlsOpacity, 0.2f, 1.0f);
+        float labelScale = Math.Clamp(0.80f * s, 0.45f, 2.0f);
+
+        bool IsConflicting(HudControlId id)
+        {
+            if (builtInConflicts == null)
+                return false;
+            for (int i = 0; i < builtInConflicts.Count; i++)
+            {
+                if (builtInConflicts[i].A == id || builtInConflicts[i].B == id)
+                    return true;
+            }
+            return false;
+        }
+
+        float AlphaFor(HudControlId id) =>
+            applied.OpacityMultipliers.TryGetValue(id, out float mult)
+                ? Math.Clamp(globalIdle * mult, 0.1f, 1.0f)
+                : globalIdle;
+
+        void DrawPreviewCircle(CircleControl ctrl, AtlasRect glyph)
+        {
+            if (ctrl.VisualRadius <= 0f)
+                return;
+            bool sel = selectedControl == ctrl.Id;
+            bool conf = IsConflicting(ctrl.Id);
+            float a = AlphaFor(ctrl.Id);
+            Rectangle rect = ToCircleRect(ctrl);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBase, rect, Color.White * a);
+            Color bCol = conf ? CooldownRed : (sel ? GoldAccent : BorderColor);
+            float bAlpha = (sel || conf) ? 1f : MathF.Min(1f, a + 0.2f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBorder, rect, bCol * bAlpha);
+            if (sel)
+                DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnGoldRing, rect, Color.White);
+            DrawCenteredSprite(spriteBatch, atlas, glyph, rect, 0.50f, (sel ? GoldBright : GlyphLight) * a);
+        }
+
+        void DrawPreviewSmall(RectControl ctrl, AtlasRect glyph)
+        {
+            if (!ctrl.IsVisible)
+                return;
+            bool sel = selectedControl == ctrl.Id;
+            bool conf = IsConflicting(ctrl.Id);
+            float a = AlphaFor(ctrl.Id);
+            Rectangle rect = ToRect(ctrl.VisualRect);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnBase, rect, Color.White * a);
+            Color bCol = conf ? CooldownRed : (sel ? GoldAccent : BorderColor);
+            float bAlpha = (sel || conf) ? 1f : MathF.Min(1f, a + 0.2f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnBorder, rect, bCol * bAlpha);
+            if (sel)
+                DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnGoldRing, rect, Color.White);
+            DrawCenteredSprite(spriteBatch, atlas, glyph, rect, 0.52f, (sel ? GoldBright : GlyphLight) * a);
+        }
+
+        void DrawPreviewStick(CircleControl stick, float thumbRadius)
+        {
+            if (stick.VisualRadius <= 0f)
+                return;
+            bool sel = selectedControl == stick.Id;
+            bool conf = IsConflicting(stick.Id);
+            float a = AlphaFor(stick.Id);
+            Rectangle baseRect = CenteredRect(stick.Center.X, stick.Center.Y, stick.VisualRadius * 2f, stick.VisualRadius * 2f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickBase, baseRect, Color.White * a);
+            Color bCol = conf ? CooldownRed : (sel ? GoldAccent : BorderColor);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.JoystickBorder, baseRect, bCol * ((sel || conf) ? 1f : MathF.Min(1f, a + 0.2f)));
+            DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.StickCenterCross, baseRect, 0.25f, BorderColor * (a * 0.85f));
+            Rectangle thumbRect = CenteredRect(stick.Center.X, stick.Center.Y, thumbRadius * 2f, thumbRadius * 2f);
+            DrawSpriteRect(spriteBatch, atlas, sel ? HudAtlasMap.JoystickThumbGold : HudAtlasMap.JoystickThumb, thumbRect, Color.White * a);
+        }
+
+        // Basics (Simple, Advanced, Custom)
+        DrawPreviewStick(layout.MoveStick, layout.MoveStickThumbRadius);
+        DrawPreviewStick(layout.AimStick, layout.AimStickThumbRadius);
+        DrawPreviewCircle(layout.Jump, HudAtlasMap.GlyphJump);
+        DrawPreviewCircle(layout.Grapple, HudAtlasMap.GlyphGrapple);
+        DrawPreviewCircle(layout.Interact, HudAtlasMap.GlyphInteract);
+        DrawPreviewCircle(layout.QuickHeal.IsVisible ? new CircleControl(HudControlId.QuickHeal, layout.QuickHeal.VisualRect.Center, layout.QuickHeal.VisualRect.Width * 0.5f, layout.QuickHeal.HitRect.Width * 0.5f) : default, HudAtlasMap.ActionRestock);
+        DrawPreviewCircle(layout.QuickMana.IsVisible ? new CircleControl(HudControlId.QuickMana, layout.QuickMana.VisualRect.Center, layout.QuickMana.VisualRect.Width * 0.5f, layout.QuickMana.HitRect.Width * 0.5f) : default, HudAtlasMap.ActionRestock);
+        DrawPreviewCircle(layout.QuickBuff.IsVisible ? new CircleControl(HudControlId.QuickBuff, layout.QuickBuff.VisualRect.Center, layout.QuickBuff.VisualRect.Width * 0.5f, layout.QuickBuff.HitRect.Width * 0.5f) : default, HudAtlasMap.ActionRestock);
+        DrawPreviewCircle(layout.Mount.IsVisible ? new CircleControl(HudControlId.Mount, layout.Mount.VisualRect.Center, layout.Mount.VisualRect.Width * 0.5f, layout.Mount.HitRect.Width * 0.5f) : default, HudAtlasMap.GlyphJump);
+        DrawPreviewSmall(layout.Backpack, HudAtlasMap.Backpack);
+        DrawPreviewSmall(layout.Pause, HudAtlasMap.Pause);
+        DrawPreviewSmall(layout.Chat, HudAtlasMap.Chat);
+
+        for (int i = 0; i < layout.HotbarSlots.Length; i++)
+        {
+            RectControl slot = layout.HotbarSlots[i];
+            if (!slot.IsVisible)
+                continue;
+            Rectangle sr = ToRect(slot.VisualRect);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlot, sr, Color.White * globalIdle);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlotBorder, sr, BorderColor * MathF.Min(1f, globalIdle + 0.2f));
+        }
+
+        // Advanced & Custom: toggles, gestures & secondary actions
+        if (tab != EditorTab.Simple)
+        {
+            DrawPreviewCircle(layout.SmartCursor, HudAtlasMap.GlyphSmartCursor);
+            DrawPreviewCircle(layout.LockOn, HudAtlasMap.GlyphLockOn);
+            DrawPreviewCircle(layout.UseItem, HudAtlasMap.UseItem);
+            if (layout.AimModeToggle.IsVisible)
+            {
+                DrawPreviewCircle(new CircleControl(HudControlId.AimModeToggle, layout.AimModeToggle.VisualRect.Center, layout.AimModeToggle.VisualRect.Width * 0.5f, layout.AimModeToggle.HitRect.Width * 0.5f), HudAtlasMap.GlyphAimOnly);
+            }
+            if (layout.AutoSwingToggle.IsVisible)
+            {
+                DrawPreviewCircle(new CircleControl(HudControlId.AutoSwingToggle, layout.AutoSwingToggle.VisualRect.Center, layout.AutoSwingToggle.VisualRect.Width * 0.5f, layout.AutoSwingToggle.HitRect.Width * 0.5f), HudAtlasMap.GlyphAutoSwing);
+            }
+            if (config.ShowZoomButtons)
+            {
+                DrawPreviewSmall(layout.ZoomIn, HudAtlasMap.GlyphZoomIn);
+                DrawPreviewSmall(layout.ZoomOut, HudAtlasMap.GlyphZoomOut);
+            }
+        }
+
+        // Custom: CycleProfile + CustomButtons
+        if (tab == EditorTab.Custom)
+        {
+            RectControl cycle = applied.CycleProfile;
+            if (cycle.IsVisible)
+            {
+                bool sel = selectedControl == HudControlId.CycleProfile;
+                bool conf = IsConflicting(HudControlId.CycleProfile);
+                Rectangle cr = ToRect(cycle.VisualRect);
+                DrawSpriteRect(spriteBatch, atlas, sel ? HudAtlasMap.BadgePillGold : HudAtlasMap.BadgePill, cr, Color.White * globalIdle);
+                Color bCol = conf ? CooldownRed : (sel ? GoldAccent : BorderColor);
+                DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePillBorder, cr, bCol * ((sel || conf) ? 1f : MathF.Min(1f, globalIdle + 0.2f)));
+                HudAtlas.DrawLabel(spriteBatch, font, TouchControlsEditorSystem.ActiveProfileForHud.Name, new Vector2(cr.X + 8, cr.Y + 6), GlyphLight, labelScale * 0.85f, outline: true);
+            }
+
+            for (int i = 0; i < applied.CustomButtons.Length; i++)
+            {
+                CustomButtonLayout cb = applied.CustomButtons[i];
+                bool sel = string.Equals(selectedCustomId, cb.Spec.Id, StringComparison.Ordinal);
+                bool conf = customConflicts != null && customConflicts.Contains(cb.Spec.Id);
+                DrawCustomButton(spriteBatch, atlas, font, cb, labelScale, sel, conf);
+            }
         }
     }
 

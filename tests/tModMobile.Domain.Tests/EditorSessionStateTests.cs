@@ -158,4 +158,63 @@ public class EditorSessionStateTests
         Assert.Null(secondApply);
         Assert.False(session.IsOpen);
     }
+
+    [Fact]
+    public void SetTab_ChangesOnlyActiveTab_AndBackLeavesSessionIntact()
+    {
+        LayoutProfileCollection col = LayoutProfileStore.CreateDefaultCollection();
+        var session = new EditorSessionState();
+        session.Open(col);
+        Assert.Equal(EditorTab.Simple, session.ActiveTab);
+
+        session.SelectedControl = HudControlId.Jump;
+        session.NudgeSelectedControl(32f, 0f);
+        session.SetTab(EditorTab.Advanced);
+        Assert.Equal(EditorTab.Advanced, session.ActiveTab);
+        Assert.Equal(32f, session.WorkingCopy.GetOverride(HudControlId.Jump)!.OffsetX);
+
+        session.SetTab(EditorTab.Custom);
+        Assert.Equal(EditorTab.Custom, session.ActiveTab);
+
+        LayoutProfileCollection? cancelled = session.CancelCollection();
+        Assert.NotNull(cancelled);
+        Assert.Null(cancelled!.ActiveProfile.GetOverride(HudControlId.Jump));
+    }
+
+    [Fact]
+    public void BeginUpdateEndDrag_IsIdempotentOnSamePosition_AccumulatesBeforeGridSnap_AndEnforcesSingleFinger()
+    {
+        var profile = new LayoutProfile { Name = "Combate", SnapToGrid = true, GridSizePx = 16 };
+        var session = new EditorSessionState();
+        session.Open(profile);
+        var safe = new tModMobile.Domain.Input.RectF(96f, 32f, 2208f, 1015f);
+
+        session.SelectedControl = HudControlId.Jump;
+        session.BeginDrag(10L, new tModMobile.Domain.Input.PointF(100f, 100f));
+
+        // E24: second finger cannot hijack active drag
+        session.BeginDrag(20L, new tModMobile.Domain.Input.PointF(500f, 500f));
+        session.UpdateDrag(20L, new tModMobile.Domain.Input.PointF(700f, 700f), safe);
+        Assert.Equal(0f, session.WorkingCopy.GetOverride(HudControlId.Jump)!.OffsetX);
+
+        // Three 4px steps -> 12px -> snaps to 16px from origin; repeating same position is idempotent (E23)
+        session.UpdateDrag(10L, new tModMobile.Domain.Input.PointF(104f, 100f), safe);
+        Assert.Equal(0f, session.WorkingCopy.GetOverride(HudControlId.Jump)!.OffsetX);
+        session.UpdateDrag(10L, new tModMobile.Domain.Input.PointF(108f, 100f), safe);
+        Assert.Equal(16f, session.WorkingCopy.GetOverride(HudControlId.Jump)!.OffsetX);
+        session.UpdateDrag(10L, new tModMobile.Domain.Input.PointF(112f, 100f), safe);
+        Assert.Equal(16f, session.WorkingCopy.GetOverride(HudControlId.Jump)!.OffsetX);
+        session.UpdateDrag(10L, new tModMobile.Domain.Input.PointF(112f, 100f), safe);
+        Assert.Equal(16f, session.WorkingCopy.GetOverride(HudControlId.Jump)!.OffsetX);
+
+        session.EndDrag(20L);
+        Assert.Equal(10L, session.ActiveDragFingerId);
+        session.EndDrag(10L);
+        Assert.Null(session.ActiveDragFingerId);
+
+        // T-06-21: Cancel restores pre-drag position
+        LayoutProfile? restored = session.Cancel();
+        Assert.NotNull(restored);
+        Assert.Null(restored!.GetOverride(HudControlId.Jump));
+    }
 }
