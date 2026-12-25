@@ -357,18 +357,62 @@ public static class LayoutProfileStore
             }
 
             foreach (CustomKeybindButtonSpec btn in profile.CustomButtons)
-            {
-                btn.NormalizedX = Math.Clamp(FiniteOr(btn.NormalizedX, 0.72f), 0f, 1f);
-                btn.NormalizedY = Math.Clamp(FiniteOr(btn.NormalizedY, 0.35f), 0f, 1f);
-                btn.Scale = Math.Clamp(FiniteOr(btn.Scale, 1.0f), 0.5f, 2.5f);
-                btn.Opacity = Math.Clamp(FiniteOr(btn.Opacity, 0.85f), 0.1f, 1.0f);
-                btn.Label ??= string.Empty;
-                btn.ModName ??= string.Empty;
-                btn.KeybindName ??= string.Empty;
-                btn.ColorHex = string.IsNullOrWhiteSpace(btn.ColorHex) ? "#D7E1F0" : btn.ColorHex.Trim();
-                if (string.IsNullOrWhiteSpace(btn.Id))
-                    btn.Id = Guid.NewGuid().ToString("N");
-            }
+                NormalizeCustomButton(btn);
         }
+    }
+
+    public static void NormalizeCustomButton(CustomKeybindButtonSpec btn)
+    {
+        static float FiniteOr(float value, float fallback) => float.IsFinite(value) ? value : fallback;
+
+        btn.NormalizedX = Math.Clamp(FiniteOr(btn.NormalizedX, 0.72f), 0f, 1f);
+        btn.NormalizedY = Math.Clamp(FiniteOr(btn.NormalizedY, 0.35f), 0f, 1f);
+        btn.Scale = Math.Clamp(FiniteOr(btn.Scale, 1.0f), 0.5f, 2.5f);
+        btn.Opacity = Math.Clamp(FiniteOr(btn.Opacity, 0.85f), 0.1f, 1.0f);
+        btn.Label ??= string.Empty;
+        btn.ModName ??= string.Empty;
+        btn.KeybindName ??= string.Empty;
+        btn.VanillaIconId = btn.VanillaIconId < 0 ? 0 : btn.VanillaIconId;
+        btn.ColorHex = TryParseHexColor(btn.ColorHex, out _, out _, out _)
+            ? btn.ColorHex!.Trim()
+            : "#D7E1F0";
+        if (string.IsNullOrWhiteSpace(btn.Id))
+            btn.Id = Guid.NewGuid().ToString("N");
+    }
+
+    public static bool TryParseHexColor(string? hex, out byte r, out byte g, out byte b)
+    {
+        r = 0;
+        g = 0;
+        b = 0;
+        if (string.IsNullOrWhiteSpace(hex))
+            return false;
+
+        string trimmed = hex.Trim();
+        if (trimmed.Length != 7 || trimmed[0] != '#')
+            return false;
+
+        return byte.TryParse(trimmed.AsSpan(1, 2), System.Globalization.NumberStyles.HexNumber, null, out r)
+            && byte.TryParse(trimmed.AsSpan(3, 2), System.Globalization.NumberStyles.HexNumber, null, out g)
+            && byte.TryParse(trimmed.AsSpan(5, 2), System.Globalization.NumberStyles.HexNumber, null, out b);
+    }
+
+    public static bool IsValidVanillaIconId(int iconId, int itemTextureCount) =>
+        iconId >= 1 && iconId < itemTextureCount;
+
+    public static string BuildLogicalKeybindName(string modName, string keybindName)
+    {
+        if (string.IsNullOrEmpty(modName) || string.Equals(modName, "Vanilla", StringComparison.Ordinal))
+            return keybindName;
+
+        return $"{modName}/{keybindName}";
+    }
+
+    public static bool KeybindMatchesOrdinal(string? fullKey, string modName, string keybindName)
+    {
+        if (string.IsNullOrEmpty(fullKey))
+            return false;
+
+        return string.Equals(fullKey, BuildLogicalKeybindName(modName, keybindName), StringComparison.Ordinal);
     }
 }

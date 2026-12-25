@@ -247,4 +247,54 @@ public class LayoutProfileStoreTests
                 Directory.Delete(tempDir, recursive: true);
         }
     }
+
+    [Fact]
+    public void CustomButtonValidation_EnforcesBoundsEncodingPrecisionAndConflicts()
+    {
+        // E31: VanillaIconId bounds [1, itemCount - 1]
+        Assert.False(LayoutProfileStore.IsValidVanillaIconId(0, 5400));
+        Assert.False(LayoutProfileStore.IsValidVanillaIconId(-5, 5400));
+        Assert.True(LayoutProfileStore.IsValidVanillaIconId(1, 5400));
+        Assert.True(LayoutProfileStore.IsValidVanillaIconId(5399, 5400));
+        Assert.False(LayoutProfileStore.IsValidVanillaIconId(5400, 5400));
+
+        // E33: Ordinal keybind comparison and preserved graphemes/accents
+        Assert.True(LayoutProfileStore.KeybindMatchesOrdinal("CalamityMod/Rage", "CalamityMod", "Rage"));
+        Assert.False(LayoutProfileStore.KeybindMatchesOrdinal("calamitymod/rage", "CalamityMod", "Rage"));
+        Assert.True(LayoutProfileStore.KeybindMatchesOrdinal("Jump", "Vanilla", "Jump"));
+
+        // E34: Non-finite and out-of-range clamping, invalid hex fallback
+        var btn = new CustomKeybindButtonSpec
+        {
+            ModName = "CalamityMod",
+            KeybindName = "AçãoEspecial",
+            Label = "Ação é ç 🛡️",
+            ColorHex = "not-a-hex",
+            VanillaIconId = -3,
+            NormalizedX = float.NaN,
+            NormalizedY = 2.5f,
+            Scale = float.PositiveInfinity,
+            Opacity = 0.01f
+        };
+        LayoutProfileStore.NormalizeCustomButton(btn);
+        Assert.Equal("Ação é ç 🛡️", btn.Label);
+        Assert.Equal("#D7E1F0", btn.ColorHex);
+        Assert.Equal(0, btn.VanillaIconId);
+        Assert.Equal(0.5f, btn.NormalizedX);
+        Assert.Equal(1.0f, btn.NormalizedY);
+        Assert.Equal(1.0f, btn.Scale);
+        Assert.Equal(0.1f, btn.Opacity);
+
+        // T-06-21 / Conflict detection on overlapping custom buttons
+        var vp = new tModMobile.Domain.Input.ViewportSnapshot(2400f, 1080f, 1f, 1f, 0f, 0f, 1f);
+        var safe = new tModMobile.Domain.Input.RectF(96f, 32f, 2208f, 1015f);
+        HudLayout baseLayout = HudLayoutBuilder.Build(vp, safe, 1f, MovementStickMode.Dynamic, HotbarOrientation.TwoColumns, true, 0, false, default);
+        var profile = new LayoutProfile { ShowCycleProfileButton = false };
+        profile.CustomButtons.Add(new CustomKeybindButtonSpec { Id = "a", NormalizedX = 0.5f, NormalizedY = 0.5f });
+        profile.CustomButtons.Add(new CustomKeybindButtonSpec { Id = "b", NormalizedX = 0.5f, NormalizedY = 0.5f });
+        AppliedHudLayout applied = ProfileLayoutApplier.Apply(baseLayout, profile, safe, 1f);
+        Assert.True(ProfileLayoutApplier.HasAnyConflict(applied, out _, out var customConflicts));
+        Assert.Contains("a", customConflicts);
+        Assert.Contains("b", customConflicts);
+    }
 }

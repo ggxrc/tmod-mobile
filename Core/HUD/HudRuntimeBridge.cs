@@ -347,9 +347,8 @@ public sealed class HudRuntimeBridge
                     if (customIdx >= 0)
                     {
                         CustomKeybindButtonSpec spec = CurrentCustomButtons[customIdx].Spec;
-                        _fingerCustomButtons[evt.FingerId] = spec;
-                        if (spec.TriggerMode == KeybindTriggerMode.Tap)
-                            _pendingTapCustomButtonIds.Add(spec.Id);
+                        if (ModKeybindBridge.IsKeybindAvailable(spec.ModName, spec.KeybindName))
+                            _fingerCustomButtons[evt.FingerId] = spec;
                     }
                     return;
                 }
@@ -367,7 +366,16 @@ public sealed class HudRuntimeBridge
             case TouchPhase.Up:
             case TouchPhase.Cancel:
             default:
-                _fingerCustomButtons.Remove(evt.FingerId);
+                if (_fingerCustomButtons.Remove(evt.FingerId, out CustomKeybindButtonSpec? releasedCustom) &&
+                    evt.Phase == TouchPhase.Up &&
+                    releasedCustom.TriggerMode == KeybindTriggerMode.Tap &&
+                    ModKeybindBridge.IsKeybindAvailable(releasedCustom.ModName, releasedCustom.KeybindName))
+                {
+                    int hitIdx = ProfileLayoutApplier.HitTestCustomButton(CurrentCustomButtons, screenPos);
+                    if (hitIdx >= 0 && string.Equals(CurrentCustomButtons[hitIdx].Spec.Id, releasedCustom.Id, StringComparison.Ordinal))
+                        _pendingTapCustomButtonIds.Add(releasedCustom.Id);
+                }
+
                 if (!_fingerControls.Remove(evt.FingerId, out HudControlId released))
                     return;
 
@@ -480,6 +488,7 @@ public sealed class HudRuntimeBridge
         Player? player = (!Main.gameMenu && isTouchMode && config.Enabled) ? Main.LocalPlayer : null;
         if (player == null || (!IsGameplayHudVisible && !CanMoveInInventory))
         {
+            ModKeybindBridge.ReleaseOwnedKeys();
             ReleaseInjectedMouse();
             ClearDirectionalAndActionTriggers();
             ClearOneTickPulses();
@@ -491,6 +500,7 @@ public sealed class HudRuntimeBridge
 
         if (!IsGameplayHudVisible && CanMoveInInventory)
         {
+            ModKeybindBridge.ReleaseOwnedKeys();
             SuppressWorldClick = true;
             SuppressRightClick = true;
             ReleaseInjectedMouse();
@@ -578,6 +588,7 @@ public sealed class HudRuntimeBridge
         bool jumpPressed = _jumpPressedThisTick || (jumpHeld && !_prevInjectedJump);
         bool dropPlatformHeld = moveDown;
 
+        ModKeybindBridge.BeginTick();
         foreach (CustomKeybindButtonSpec spec in _fingerCustomButtons.Values)
         {
             if (spec.TriggerMode == KeybindTriggerMode.Hold)
@@ -594,6 +605,7 @@ public sealed class HudRuntimeBridge
             }
             _pendingTapCustomButtonIds.Clear();
         }
+        ModKeybindBridge.EndTick();
 
         Item? heldItem = player.HeldItem;
         EffectiveAimMode = ItemUseClassifier.ResolveEffectiveMode(
@@ -810,8 +822,13 @@ public sealed class HudRuntimeBridge
     public void Reset()
     {
         if (!Main.dedServ)
+        {
+            ModKeybindBridge.ReleaseOwnedKeys();
             ReleaseInjectedMouse();
+        }
 
+        _fingerCustomButtons.Clear();
+        _pendingTapCustomButtonIds.Clear();
         _fingerControls.Clear();
         _pressedControls.Clear();
         _mapFingers.Clear();
