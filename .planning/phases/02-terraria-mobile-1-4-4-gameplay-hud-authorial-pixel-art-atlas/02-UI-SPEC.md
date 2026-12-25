@@ -1,7 +1,8 @@
 ---
 phase: "02"
 slug: "terraria-mobile-1-4-4-gameplay-hud-authorial-pixel-art-atlas"
-status: draft
+status: approved
+reviewed_at: "2026-12-25T12:06:24Z"
 shadcn_initialized: false
 preset: none
 created: "2026-12-25"
@@ -304,14 +305,40 @@ Cobrindo integralmente `D-01`..`D-17` e os contratos herdados da Fase 1:
 
 ---
 
+## UI Considerations
+
+> Derived from `ui-consideration-probe.cjs` (9 elements `E1`..`E9`, 45 applicable considerations, 0 unclassified). Under `--auto`, contract-backed rules are promoted to `resolved (explicit)` and visual/on-device runtime states remain `resolved (backstop)` (never auto-dismissed).
+
+### Resolved (`verification: explicit`)
+- **E1 / E2 / E3 / E4 / E5 / E6 / E7 / E8 / E9 — loading:** While `MobileHudAtlas.png` is still loading via `AssetRequestMode.AsyncLoad`, `MobileHudRenderer` skips drawing cleanly without `MagicPixel` fallback or exceptions; while an item icon (`TextureAssets.Item[type]`) is unloaded, `HudAtlas.GetItemTexture` calls `Main.instance.LoadItem(type)` once and renders the empty slot frame until loaded.
+- **E1 / E2 / E3 / E4 / E5 / E6 / E7 / E8 / E9 — error:** If `MobileHudAtlas` fails to load or throws during draw, `MobileHudSystem` logs a single error (`MobileHudAtlas failed to load. Verify Assets/Textures/MobileHudAtlas.png is packaged.`), restores `SpriteBatch` in `finally`, and never leaves the OS cursor stuck hidden (`Unload()` / `MouseKeyboard` restores `IsMouseVisible` and `SDL_ShowCursor`).
+- **E4 — empty / partial:** When a Quick Action has no usable potion or mount in inventory (or `QuickHeal_GetItemToUse()` returns null), the button renders the fallback vanilla icon (e.g., `HealingPotion`, `ManaPotion`, `IronskinPotion`, `SlimySaddle`) at reduced opacity and does not crash on click.
+- **E5 — empty / populated:** Empty hotbar slots (`item.type == 0`) render the translucent slot frame with no icon or stack label; populated slots (`item.stack > 1`) show the cached stack string and golden border frame when `i == player.selectedItem`.
+- **E7 — empty / populated:** If `Main.mapEnabled` or `Main.mapReady` is false (or `Main.mapStyle != 1`), minimap hit-testing stays inactive; when fullscreen map opens, `Main.mapFullscreenPos` initializes to `player.Center / 16f` (never `(-1, -1)`) and clamps within `[10, maxTiles - 10]`, preserving all third-party `ModMapLayer` icons.
+- **E8 — overflow:** Auto-hide policy `HudVisibilityPolicy.ShouldShowGameplayHud` applies identically in both `ModifyInterfaceLayers` and `TouchEngineSystem.HitTest()`, preventing hidden controls from intercepting touches when menus, inventory, map, chat, NPC dialogue, chests, or `Main.InGameUI.CurrentState` open.
+- **E9 — empty / partial:** Every Phase 2 `MobileConfig` field has a valid default (`ControlsOpacity = 0.65f`, `MovementStickMode = Dynamic`, `AimUseMode = ByItemType`, `AutoSwingEnabled = true`, `HotbarOrientation = Horizontal`, `GrappleMode = AimAndRelease`, `ShowZoomButtons = false`) with `[Range]` clamps.
+
+### Backstop Checks (`verification: backstop`)
+- **E1 — long-text:** Dynamic/fixed movement stick has no prose label; verify no overlap with safe-area edges at `720p`–`1080p`.
+- **E2 — overflow / long-text:** Compact HUD mode badges (`AIM`, `USE`, `AUTO`) stay contained inside `36dp`–`40dp` toggle buttons at `2400x1080` and `1280x720`.
+- **E3 — long-text:** Action Arc glyphs (`Jump`, `Grapple`, `Interact`, `Smart Cursor`, `Lock-On`) fit inside circular bases without clipping; grapple preview dots terminate cleanly at range/edge.
+- **E4 — populated / partial / overflow / long-text:** Quick Actions bar fits right side below minimap without clipping `Potion Sickness` countdown text (`"{seconds}s"`), including 3-digit seconds or mod-extended durations (`999s`).
+- **E5 — overflow / long-text:** 10-slot Horizontal (`564dp`) and Vertical (`516dp`) hotbars stay strictly inside `CurrentSafeArea` from `1280x720` to `2400x1080`, and large stack counts (`9999`) do not overflow slot bounds.
+- **E6 — populated / long-text:** Pinch-to-zoom remains smooth within `[1.0f, 2.0f]` without accidental weapon swings; optional `+`/`-` buttons align cleanly below Quick Actions without clipping.
+- **E7 — long-text:** Accessibility fallback labels for symbolic glyphs (`GlyphMapClose` = `Close Map`, `GlyphZoomIn` = `Zoom In`, `GlyphZoomOut` = `Zoom Out`, `GlyphChevron` = `Collapse Hotbar` / `Expand Hotbar`) remain consistent across code/docs and the `X` close button remains reachable in `CurrentSafeArea`.
+- **E8 — long-text:** Cursor suppression (`On_Main.DrawCursor`, `On_Main.DrawThickCursor`, `IsMouseVisible`, `SDL_ShowCursor`) does not clip or hide tooltips (`"Vanilla: Mouse Text"`) or dragged `Main.mouseItem` when active.
+- **E9 — long-text:** Phase 2 `ModConfig` labels and tooltips wrap cleanly inside tModLoader's ModConfig panel on `2400x1080` without overlapping sliders.
+
+---
+
 ## Checker Sign-Off
 
-- [ ] Dimension 1 Copywriting: PASS
-- [ ] Dimension 2 Visuals: PASS
-- [ ] Dimension 3 Color: PASS
-- [ ] Dimension 4 Typography: PASS
-- [ ] Dimension 5 Spacing: PASS
-- [ ] Dimension 6 Registry Safety: PASS
-- [ ] Dimension 7 Inventory Provenance: PASS
+- [x] Dimension 1 Copywriting: PASS
+- [ ] Dimension 2 Visuals: FLAG (non-blocking — accessibility fallback labels `Close Map`, `Zoom In`, `Zoom Out` recorded in `## UI Considerations`)
+- [x] Dimension 3 Color: PASS
+- [x] Dimension 4 Typography: PASS
+- [x] Dimension 5 Spacing: PASS
+- [x] Dimension 6 Registry Safety: PASS
+- [x] Dimension 7 Inventory Provenance: PASS
 
-**Approval:** pending
+**Approval:** approved (`2026-12-25T12:06:24Z`, revision pass 1/2)
