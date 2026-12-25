@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Terraria.ModLoader.Config;
+using tModMobile.Domain.Hud;
 
 namespace tModMobile.Common.Config;
 
@@ -26,4 +27,27 @@ public class MobileConfig : ModConfig
 
     [DefaultValue(false)]
     public bool ShowDiagnosticOverlay { get; set; } = false;
+
+    [DefaultValue(0.65f)]
+    [Range(0.2f, 1.0f)]
+    [Increment(0.05f)]
+    public float ControlsOpacity { get; set; } = 0.65f;
+
+    [DefaultValue(MovementStickMode.Dynamic)]
+    public MovementStickMode MovementStickMode { get; set; } = MovementStickMode.Dynamic;
+
+    [DefaultValue(AimUseMode.ByItemType)]
+    public AimUseMode AimUseMode { get; set; } = AimUseMode.ByItemType;
+
+    [DefaultValue(true)]
+    public bool AutoSwingEnabled { get; set; } = true;
+
+    [DefaultValue(HotbarOrientation.Horizontal)]
+    public HotbarOrientation HotbarOrientation { get; set; } = HotbarOrientation.Horizontal;
+
+    [DefaultValue(GrappleMode.AimAndRelease)]
+    public GrappleMode GrappleMode { get; set; } = GrappleMode.AimAndRelease;
+
+    [DefaultValue(false)]
+    public bool ShowZoomButtons { get; set; } = false;
 }
