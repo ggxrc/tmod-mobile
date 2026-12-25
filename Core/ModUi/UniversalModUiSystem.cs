@@ -37,14 +37,16 @@ public sealed class UniversalModUiSystem : ModSystem
     public static bool IsUiClickAuthorized =>
         _injectLeftClickPulse || VirtualCursor.DragLock;
 
-    public static void CancelContext()
+    public static void CancelContext() => ResetContext();
+
+    public static void ResetContext()
     {
         _uiTouchHeld = false;
         _cursorFingerId = null;
         _injectRightClickPulse = false;
         _injectLeftClickPulse = false;
         VirtualCursor.DragLock = false;
-        GestureTranslator.OnUp(Environment.TickCount64);
+        GestureTranslator.Cancel();
     }
 
     public override void Load()
@@ -78,7 +80,7 @@ public sealed class UniversalModUiSystem : ModSystem
 
         if (touchActive && _uiTouchHeld)
         {
-            ModUiGestureResult hold = GestureTranslator.UpdateHold(Environment.TickCount64);
+            ModUiGestureResult hold = GestureTranslator.UpdateHold(Environment.TickCount64, config.LongPressMs);
             if (hold.Action == ModUiActionKind.RightClick)
                 _injectRightClickPulse = true;
         }
@@ -265,22 +267,24 @@ public sealed class UniversalModUiSystem : ModSystem
                 case TouchPhase.Down:
                     _uiTouchHeld = true;
                     _uiTouchPos = pos;
+                    Main.mouseX = (int)pos.X;
+                    Main.mouseY = (int)pos.Y;
+                    PlayerInput.MouseX = Main.mouseX;
+                    PlayerInput.MouseY = Main.mouseY;
                     GestureTranslator.OnDown(pos, now);
                     break;
                 case TouchPhase.Move:
                     _uiTouchPos = pos;
-                    ModUiGestureResult mv = GestureTranslator.OnMove(pos, now);
+                    ModUiGestureResult mv = GestureTranslator.OnMove(pos, now, config.LongPressMs);
                     if (mv.Action == ModUiActionKind.Scroll)
                         ApplyUiScroll(mv.ScrollDeltaY);
                     else if (mv.Action == ModUiActionKind.RightClick)
                         _injectRightClickPulse = true;
                     break;
                 case TouchPhase.Up:
-                case TouchPhase.Cancel:
                     _uiTouchHeld = false;
                     ModUiGestureResult up = GestureTranslator.OnUp(now);
-                    if (evt.Phase == TouchPhase.Up &&
-                        (up.Action == ModUiActionKind.LeftClick || up.Action == ModUiActionKind.DoubleClick))
+                    if (up.Action == ModUiActionKind.LeftClick || up.Action == ModUiActionKind.DoubleClick)
                     {
                         Main.mouseX = (int)pos.X;
                         Main.mouseY = (int)pos.Y;
@@ -288,6 +292,10 @@ public sealed class UniversalModUiSystem : ModSystem
                         PlayerInput.MouseY = Main.mouseY;
                         _injectLeftClickPulse = true;
                     }
+                    break;
+                case TouchPhase.Cancel:
+                    _uiTouchHeld = false;
+                    GestureTranslator.Cancel();
                     break;
             }
         }
@@ -300,14 +308,17 @@ public sealed class UniversalModUiSystem : ModSystem
         if (Main.dedServ)
             return;
 
-        int mouseTextIndex = layers.FindIndex(l => l.Name.Equals("Vanilla: Mouse Text", StringComparison.Ordinal));
-        int insertIndex = mouseTextIndex >= 0 ? mouseTextIndex : layers.Count;
+        var layerNames = new List<string>(layers.Count);
+        for (int i = 0; i < layers.Count; i++)
+            layerNames.Add(layers[i].Name);
+
+        int insertIndex = ModUiLayerPlanner.FindInsertIndex(layerNames, "Vanilla: Mouse Text");
 
         layers.Insert(insertIndex, new LegacyGameInterfaceLayer(
             "tModMobile: Universal Mod UI Adapter",
             () =>
             {
-                if (!Main.dedServ)
+                if (!Main.dedServ && !Main.gameMenu)
                     DrawOverlay(Main.spriteBatch);
                 return true;
             },
@@ -315,6 +326,28 @@ public sealed class UniversalModUiSystem : ModSystem
     }
 
     private static void DrawOverlay(SpriteBatch spriteBatch)
+    {
+        MobileConfig config = ModContent.GetInstance<MobileConfig>();
+        if (!config.Enabled || TouchEngineSystem.CurrentMode != InputMode.Touch)
+            return;
+
+        if (HudAtlas.Texture == null || FontAssets.MouseText?.Value == null)
+            return;
+
+        spriteBatch.End();
+        try
+        {
+            spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, null, null);
+            DrawOverlayContent(spriteBatch);
+        }
+        finally
+        {
+            spriteBatch.End();
+            spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, Main.SamplerStateForCursor, null, null);
+        }
+    }
+
+    public static void DrawOverlayContent(SpriteBatch spriteBatch)
     {
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
         if (!config.Enabled || TouchEngineSystem.CurrentMode != InputMode.Touch)
@@ -328,52 +361,45 @@ public sealed class UniversalModUiSystem : ModSystem
         AtlasRect pill = HudAtlasMap.BadgePill;
         var src = new Rectangle(pill.X, pill.Y, pill.Width, pill.Height);
 
-        spriteBatch.End();
-        try
+        // Long-press radial indicator (HoldRing)
+        if (_uiTouchHeld && GestureTranslator.LongPressProgress > 0.05f)
         {
-            spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, null, null);
-
-            // Long-press radial indicator
-            if (_uiTouchHeld && GestureTranslator.LongPressProgress > 0.1f)
-            {
-                AtlasRect radial = HudAtlasMap.GetCooldownRadial((int)MathF.Round(Math.Clamp(GestureTranslator.LongPressProgress, 0f, 1f) * 7f));
-                var rSrc = new Rectangle(radial.X, radial.Y, radial.Width, radial.Height);
-                spriteBatch.Draw(atlas, new Rectangle((int)_uiTouchPos.X - 24, (int)_uiTouchPos.Y - 24, 48, 48), rSrc, Color.Gold);
-            }
-
-            // Manual KB button on UI / Menu screens
-            if (!TouchEngineSystem.HudBridge.IsGameplayHudVisible)
-                DrawBtn(spriteBatch, atlas, font, src, GetManualKbButtonRect(), "KB");
-
-            // Top-docked Mirror Bar when virtual keyboard is active
-            if (ImeDebouncer.MirrorBarVisible)
-            {
-                RectF safe = TouchEngineSystem.CurrentSafeArea;
-                var barRect = new Rectangle((int)safe.X + 8, (int)safe.Y + 8, Math.Max(220, (int)safe.Width - 180), 36);
-                spriteBatch.Draw(atlas, barRect, src, new Color(18, 26, 44, 235));
-                string text = Main.drawingPlayerChat ? Main.chatText : string.Empty;
-                spriteBatch.DrawString(font, text.Length > 0 ? text : "Typing...", new Vector2(barRect.X + 10, barRect.Y + 8), Color.White, 0f, Vector2.Zero, 0.8f, SpriteEffects.None, 0f);
-
-                var (confirm, cancel) = GetMirrorBarButtons();
-                DrawBtn(spriteBatch, atlas, font, src, confirm, "OK");
-                DrawBtn(spriteBatch, atlas, font, src, cancel, "X");
-            }
-
-            // Virtual Cursor fallback pad & crosshair
-            if (config.VirtualCursorFallback)
-            {
-                foreach (var btn in GetVirtualCursorPadButtons())
-                    DrawBtn(spriteBatch, atlas, font, src, btn.Rect, btn.Label);
-
-                AtlasRect cross = HudAtlasMap.StickCenterCross;
-                var cSrc = new Rectangle(cross.X, cross.Y, cross.Width, cross.Height);
-                spriteBatch.Draw(atlas, new Rectangle((int)VirtualCursor.X - 12, (int)VirtualCursor.Y - 12, 24, 24), cSrc, Color.Gold);
-            }
+            int idx = Math.Clamp((int)MathF.Round(Math.Clamp(GestureTranslator.LongPressProgress, 0f, 1f) * (HudAtlasMap.HoldRing.Length - 1)), 0, HudAtlasMap.HoldRing.Length - 1);
+            AtlasRect radial = HudAtlasMap.HoldRing[idx];
+            var rSrc = new Rectangle(radial.X, radial.Y, radial.Width, radial.Height);
+            spriteBatch.Draw(atlas, new Rectangle((int)_uiTouchPos.X - 24, (int)_uiTouchPos.Y - 24, 48, 48), rSrc, Color.Gold);
         }
-        finally
+
+        // Manual KB button on UI / Menu screens
+        if (!TouchEngineSystem.HudBridge.IsGameplayHudVisible)
+            DrawBtn(spriteBatch, atlas, font, src, GetManualKbButtonRect(), "KB");
+
+        // Top-docked Mirror Bar when virtual keyboard is active
+        if (ImeDebouncer.MirrorBarVisible)
         {
-            spriteBatch.End();
-            spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, Main.SamplerStateForCursor, null, null);
+            RectF safe = TouchEngineSystem.CurrentSafeArea;
+            RectF barF = SafeAreaViewportAdapter.ClampActionBar(
+                new RectF(safe.X + 8, safe.Y + 8, Math.Max(220, safe.Width - 180), 36),
+                safe);
+            var barRect = new Rectangle((int)barF.X, (int)barF.Y, (int)barF.Width, (int)barF.Height);
+            spriteBatch.Draw(atlas, barRect, src, new Color(18, 26, 44, 235));
+            string text = Main.drawingPlayerChat ? Main.chatText : string.Empty;
+            spriteBatch.DrawString(font, text.Length > 0 ? text : "Typing...", new Vector2(barRect.X + 10, barRect.Y + 8), Color.White, 0f, Vector2.Zero, 0.8f, SpriteEffects.None, 0f);
+
+            var (confirm, cancel) = GetMirrorBarButtons();
+            DrawBtn(spriteBatch, atlas, font, src, confirm, "OK");
+            DrawBtn(spriteBatch, atlas, font, src, cancel, "X");
+        }
+
+        // Virtual Cursor fallback pad & crosshair
+        if (config.VirtualCursorFallback)
+        {
+            foreach (var btn in GetVirtualCursorPadButtons())
+                DrawBtn(spriteBatch, atlas, font, src, btn.Rect, btn.Label);
+
+            AtlasRect cross = HudAtlasMap.StickCenterCross;
+            var cSrc = new Rectangle(cross.X, cross.Y, cross.Width, cross.Height);
+            spriteBatch.Draw(atlas, new Rectangle((int)VirtualCursor.X - 12, (int)VirtualCursor.Y - 12, 24, 24), cSrc, Color.Gold);
         }
     }
 

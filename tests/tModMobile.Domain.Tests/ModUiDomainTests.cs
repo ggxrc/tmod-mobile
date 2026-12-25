@@ -71,4 +71,186 @@ public class ModUiDomainTests
         // Physical MouseKeyboard mode never suppresses physical mouse
         Assert.False(WorldClickGate.ShouldSuppressMouseLeft(isTouchMode: false, useItemAuthorized: false, hasUnclaimedPrimary: false, quickTapPending: false));
     }
+
+    // E35 MODU-01 adjacency
+    [Fact]
+    public void ModUiLayerPlanner_PreservesAdjacentLayersOnBothSidesOfAnchor()
+    {
+        var layers = new[] { "Vanilla: BeforeA", "Vanilla: Inventory", "Vanilla: AfterB", "Vanilla: Mouse Text" };
+        var result = ModUiLayerPlanner.InsertPreservingOrder(layers, x => x, "Vanilla: Mouse Text", "tModMobile: Universal Mod UI Adapter");
+
+        Assert.Equal(5, result.Count);
+        Assert.Equal("Vanilla: BeforeA", result[0]);
+        Assert.Equal("Vanilla: Inventory", result[1]);
+        Assert.Equal("Vanilla: AfterB", result[2]);
+        Assert.Equal("tModMobile: Universal Mod UI Adapter", result[3]);
+        Assert.Equal("Vanilla: Mouse Text", result[4]);
+    }
+
+    // E36 MODU-01 empty
+    [Fact]
+    public void ModUiLayerPlanner_AppendsAtEndWhenAnchorMissingAndPreservesUnknownLayers()
+    {
+        var layers = new[] { "ThirdParty: MagicStorage", "ThirdParty: BossChecklist" };
+        var result = ModUiLayerPlanner.InsertPreservingOrder(layers, x => x, "Vanilla: Missing", "tModMobile: Universal Mod UI Adapter");
+
+        Assert.Equal(3, result.Count);
+        Assert.Equal("ThirdParty: MagicStorage", result[0]);
+        Assert.Equal("ThirdParty: BossChecklist", result[1]);
+        Assert.Equal("tModMobile: Universal Mod UI Adapter", result[2]);
+    }
+
+    // E37 MODU-01 ordering
+    [Fact]
+    public void ModUiLayerPlanner_PreservesDuplicateLayerNamesAndRelativeOrder()
+    {
+        var layers = new[] { ("ModLayer", 1), ("ModLayer", 2), ("Vanilla: Mouse Text", 3), ("ModLayer", 4) };
+        var result = ModUiLayerPlanner.InsertPreservingOrder(layers, x => x.Item1, "Vanilla: Mouse Text", ("Overlay", 99));
+
+        Assert.Equal(5, result.Count);
+        Assert.Equal(("ModLayer", 1), result[0]);
+        Assert.Equal(("ModLayer", 2), result[1]);
+        Assert.Equal(("Overlay", 99), result[2]);
+        Assert.Equal(("Vanilla: Mouse Text", 3), result[3]);
+        Assert.Equal(("ModLayer", 4), result[4]);
+    }
+
+    // E38 MODU-02 adjacency
+    [Fact]
+    public void RectF_Contains_TreatsSharedBoundaryAsStartInclusiveEndExclusive()
+    {
+        var left = new RectF(0, 0, 100, 50);
+        var right = new RectF(100, 0, 100, 50);
+
+        Assert.False(left.Contains(100, 25));
+        Assert.True(right.Contains(100, 25));
+    }
+
+    // E39 MODU-02 empty & E40 MODU-02 ordering & 449/450/451 ms bounds
+    [Fact]
+    public void ModUiGestureTranslator_UpWithoutDownIsNone_CancelInvalidates_AndLongPressRespects450ms()
+    {
+        var tr = new ModUiGestureTranslator();
+
+        // E39: Up without Down produces None
+        Assert.Equal(ModUiActionKind.None, tr.OnUp(1000).Action);
+
+        // E40: Cancel invalidates pending tap and prevents Up from firing
+        tr.OnDown(new PointF(50, 50), 1100);
+        Assert.Equal(ModUiActionKind.None, tr.UpdateHold(1300).Action);
+        tr.Cancel();
+        Assert.Equal(0f, tr.LongPressProgress);
+        Assert.Equal(ModUiActionKind.None, tr.OnUp(1350).Action);
+
+        // Exact 449 / 450 / 451 ms boundary at default 450 ms
+        tr.OnDown(new PointF(50, 50), 2000);
+        Assert.Equal(ModUiActionKind.None, tr.UpdateHold(2449).Action);
+        Assert.Equal(ModUiActionKind.RightClick, tr.UpdateHold(2450).Action);
+        Assert.Equal(ModUiActionKind.None, tr.UpdateHold(2451).Action);
+        Assert.Equal(ModUiActionKind.None, tr.OnUp(2460).Action);
+
+        // Clamped bounds [200, 1000]
+        tr.OnDown(new PointF(50, 50), 3000);
+        Assert.Equal(ModUiActionKind.None, tr.UpdateHold(3199, longPressMs: 50).Action);
+        Assert.Equal(ModUiActionKind.RightClick, tr.UpdateHold(3200, longPressMs: 50).Action);
+        tr.OnUp(3210);
+
+        tr.OnDown(new PointF(50, 50), 4000);
+        Assert.Equal(ModUiActionKind.None, tr.UpdateHold(4999, longPressMs: 2000).Action);
+        Assert.Equal(ModUiActionKind.RightClick, tr.UpdateHold(5000, longPressMs: 2000).Action);
+        tr.OnUp(5010);
+    }
+
+    // E41 MODU-03 idempotency & E42 MODU-03 concurrency
+    [Fact]
+    public void SafeAreaViewportAdapter_IdempotentMarginAndCancelsGestureOnResize()
+    {
+        var safe = new RectF(48, 24, 1184, 672);
+        var bar = new RectF(20, 700, 240, 48);
+        RectF once = SafeAreaViewportAdapter.ClampActionBar(bar, safe);
+        RectF twice = SafeAreaViewportAdapter.ClampActionBar(once, safe);
+        Assert.Equal(once, twice);
+
+        PointF projected = SafeAreaViewportAdapter.ProjectPoint(new PointF(640, 360), new RectF(0, 0, 1280, 720), safe);
+        PointF roundTrip = SafeAreaViewportAdapter.ProjectPoint(projected, safe, new RectF(0, 0, 1280, 720));
+        Assert.InRange(roundTrip.X, 639.9f, 640.1f);
+        Assert.InRange(roundTrip.Y, 359.9f, 360.1f);
+
+        var vp1 = new ViewportSnapshot(1280, 720, 1f, 1f, 0, 0, 1f);
+        var vp2 = new ViewportSnapshot(1600, 720, 1f, 1f, 0, 0, 1f);
+        Assert.False(SafeAreaViewportAdapter.ShouldCancelGestureOnViewportChange(vp1, vp1, safe, safe));
+        Assert.True(SafeAreaViewportAdapter.ShouldCancelGestureOnViewportChange(vp1, vp2, safe, safe));
+    }
+
+    // E43, E44, E45, E46 MODU-04 & T-06-09
+    [Fact]
+    public void ImeTextOwnerState_AndTransfer_EnforcePrivacyCompositionAndGraphemes()
+    {
+        var owner = new ImeTextOwnerState();
+
+        // E43: Unknown/sensitive field preserves native editing without mirroring
+        owner.SetTextOwner(ImeTextOwnerKind.UnknownOrSensitive, "mod:secret", isFocused: true, isSensitive: true, isObscured: true);
+        Assert.False(owner.ShouldMirror);
+        owner.CommitText("secret123");
+        Assert.Equal(string.Empty, owner.MirrorText);
+        Assert.False(owner.TryConfirm(out _));
+
+        // E43: Empty known field keeps cursor and mirrors
+        owner.SetTextOwner(ImeTextOwnerKind.PlayerChat, "chat", isFocused: true, isSensitive: false, isObscured: true);
+        Assert.True(owner.ShouldMirror);
+        Assert.Equal(string.Empty, owner.MirrorText);
+        Assert.Equal(0, owner.CursorIndex);
+
+        // U12 / E46: Partial composition does not confirm, and changing field invalidates prior confirmation
+        owner.BeginComposition("ol");
+        Assert.False(owner.TryConfirm(out _));
+        Assert.Equal("ol", owner.MirrorText);
+
+        owner.CommitText("ã é ç");
+        // Switch field before confirming -> clears buffer and invalidates confirmation (T-06-09)
+        owner.SetTextOwner(ImeTextOwnerKind.Sign, "sign:1", isFocused: true, isSensitive: false, isObscured: true);
+        Assert.Equal(string.Empty, owner.MirrorText);
+        Assert.False(owner.TryConfirm(out _));
+
+        // Commit and confirm on current owner
+        owner.CommitText("ã é ç");
+        Assert.True(owner.TryConfirm(out string sent));
+        Assert.Equal("ã é ç", sent);
+        Assert.False(owner.TryConfirm(out _)); // confirmed once
+
+        // E44: Combining grapheme sequence is never split mid-grapheme
+        string combined = "e\u0301a\u0303";
+        Assert.Equal("e\u0301", ImeTextTransfer.TruncateAtGraphemeBoundary(combined, 3));
+        Assert.Equal(string.Empty, ImeTextTransfer.TruncateAtGraphemeBoundary(combined, 1));
+
+        // E45: Repeated focus starts once, blur ends once
+        var debouncer = new ImeFocusDebouncer();
+        Assert.True(debouncer.Update(true, 1000));
+        Assert.Null(debouncer.Update(true, 1500));
+        Assert.False(debouncer.Update(false, 2000));
+        Assert.Null(debouncer.Update(false, 2500));
+    }
+
+    // E47, E48 MODU-05 & T-06-10
+    [Fact]
+    public void VirtualCursorState_IdempotentActivationAndReleasesDragLockOnDisable()
+    {
+        var cursor = new VirtualCursorState();
+
+        // E47: Reapplying enabled preserves single pointer and does not release
+        Assert.False(cursor.SyncEnabled(true));
+        Assert.True(cursor.IsActive);
+        cursor.SetPosition(300, 200, 1280, 720);
+        cursor.DragLock = true;
+        Assert.False(cursor.SyncEnabled(true));
+        Assert.Equal(300f, cursor.X);
+        Assert.Equal(200f, cursor.Y);
+        Assert.True(cursor.DragLock);
+
+        // E48: Disabling during DragLock releases drag button before resuming direct touch
+        Assert.True(cursor.SyncEnabled(false));
+        Assert.False(cursor.IsActive);
+        Assert.False(cursor.DragLock);
+        Assert.False(cursor.SyncEnabled(false));
+    }
 }

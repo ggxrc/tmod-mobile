@@ -9,6 +9,7 @@ using Terraria.ModLoader;
 using Terraria.UI;
 using tModMobile.Common.Config;
 using tModMobile.Core.Assets;
+using tModMobile.Core.ModUi;
 using tModMobile.Core.Screens;
 using tModMobile.Core.Touch;
 using tModMobile.Domain.Hud;
@@ -75,6 +76,7 @@ public sealed class DiagnosticOverlaySystem : ModSystem
                 RasterizerState.CullNone);
             begun = true;
             MobileMainMenuSystem.DrawMenuContent(Main.spriteBatch);
+            UniversalModUiSystem.DrawOverlayContent(Main.spriteBatch);
             if (config.ShowDiagnosticOverlay)
                 DrawOverlay(Main.spriteBatch, uiScaled: false);
         }

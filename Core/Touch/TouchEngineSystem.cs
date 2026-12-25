@@ -44,7 +44,7 @@ public sealed class TouchEngineSystem : ModSystem
     public static GameTime LastGameTime { get; private set; } = new();
     public static bool HasUnclaimedWorldUse { get; private set; }
 
-    private static (bool GameMenu, int MenuMode, Type? MenuUiStateType, bool Inventory, bool Map, bool Editor, bool InGameUi, bool TouchMode, int ProfileIndex, bool WindowActive, bool AtlasLoaded) _lastContextKey;
+    private static (bool GameMenu, int MenuMode, Type? MenuUiStateType, bool Inventory, bool Map, bool Editor, bool InGameUi, bool TouchMode, int ProfileIndex, bool WindowActive, bool AtlasLoaded, int ScreenW, int ScreenH, float MarginH, float MarginV) _lastContextKey;
     private static int _contextGeneration;
 
     public static void CancelContext()
@@ -55,14 +55,14 @@ public sealed class TouchEngineSystem : ModSystem
         Gestures.Reset();
         HudBridge.Reset();
         Injector.ReleaseAll();
-        UniversalModUiSystem.CancelContext();
+        UniversalModUiSystem.ResetContext();
         MobileMainMenuSystem.ResetContext();
         CurrentIntent = InputIntent.Empty;
         LatestGesture = default;
         HasUnclaimedWorldUse = false;
     }
 
-    private static (bool, int, Type?, bool, bool, bool, bool, bool, int, bool, bool) CaptureContextKey() => (
+    private static (bool, int, Type?, bool, bool, bool, bool, bool, int, bool, bool, int, int, float, float) CaptureContextKey(MobileConfig config) => (
         Main.gameMenu,
         Main.gameMenu ? Main.menuMode : -1,
         Main.gameMenu ? Main.MenuUI?.CurrentState?.GetType() : null,
@@ -73,7 +73,11 @@ public sealed class TouchEngineSystem : ModSystem
         ModeManager.IsTouchMode,
         TouchControlsEditorSystem.Profiles.ActiveIndex,
         Main.instance?.IsActive ?? true,
-        HudAtlas.IsLoaded);
+        HudAtlas.IsLoaded,
+        Main.screenWidth,
+        Main.screenHeight,
+        config.SafeMarginHorizontalPercent,
+        config.SafeMarginVerticalPercent);
 
     public override void Load()
     {
@@ -122,7 +126,7 @@ public sealed class TouchEngineSystem : ModSystem
             return;
         }
 
-        var contextKey = CaptureContextKey();
+        var contextKey = CaptureContextKey(config);
         if (contextKey != _lastContextKey)
         {
             _lastContextKey = contextKey;
@@ -319,7 +323,7 @@ public sealed class TouchEngineSystem : ModSystem
             return new TouchTarget(TouchLayer.Ui, menuId, Consumed: menuConsumed);
 
         if (UniversalModUiSystem.HitTestExternalUi(pos, out string extId))
-            return new TouchTarget(TouchLayer.Ui, extId, Consumed: false);
+            return new TouchTarget(TouchLayer.Ui, extId, Consumed: true);
 
         TouchLayer hudOrWorld = HudBridge.HitTest(pos, out HudControlId hudCtrl);
         string id = hudOrWorld == TouchLayer.Hud ? $"hud:{hudCtrl}" : hudOrWorld.ToString();
