@@ -75,6 +75,9 @@ public sealed class TouchControlsEditorSystem : ModSystem
     private static bool _resetConfirmOpen;
     private static bool _isRenamingProfile;
     private static string _renameBuffer = string.Empty;
+    private static bool _hasProtectedReadError;
+    private static string? _statusBanner;
+    private static long _statusBannerExpiresAtMs;
     private static long? _dragFingerId;
     private static PointF _lastDragPos;
     private static bool _draggingControl;
@@ -121,32 +124,30 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
     public static void LoadProfiles()
     {
-        try
+        LayoutProfileStore.TryLoad(SaveFilePath, out LayoutProfileCollection loaded, out LayoutLoadStatus status);
+        Profiles = loaded;
+        _hasProtectedReadError = !LayoutProfileStore.CanSafelyOverwrite(status);
+    }
+
+    public static bool TryCommitProfiles(LayoutProfileCollection candidate, out string? errorMessage)
+    {
+        if (_hasProtectedReadError)
         {
-            if (File.Exists(SaveFilePath))
-            {
-                string json = File.ReadAllText(SaveFilePath);
-                Profiles = LayoutProfileStore.DeserializeOrDefault(json);
-                return;
-            }
-        }
-        catch (IOException)
-        {
+            errorMessage = "Não foi possível salvar o perfil. Verifique o espaço livre e tente novamente.";
+            return false;
         }
 
-        Profiles = LayoutProfileStore.CreateDefaultCollection();
+        LayoutProfileCollection validated = candidate.Clone();
+        if (!LayoutProfileStore.TrySave(SaveFilePath, validated, out errorMessage))
+            return false;
+
+        Profiles = validated;
+        return true;
     }
 
     public static void SaveProfiles()
     {
-        try
-        {
-            string json = LayoutProfileStore.Serialize(Profiles);
-            File.WriteAllText(SaveFilePath, json);
-        }
-        catch (IOException)
-        {
-        }
+        TryCommitProfiles(Profiles, out _);
     }
 
     public static void OpenEditor()
@@ -155,19 +156,29 @@ public sealed class TouchControlsEditorSystem : ModSystem
             Main.InGameUI.SetState(null);
 
         CloseTransientState();
+        _statusBanner = null;
         Session.Open(Profiles);
     }
 
     public static void ApplyEditor()
     {
-        EndProfileRename(commit: _isRenamingProfile);
-        LayoutProfileCollection? applied = Session.ApplyCollection();
-        if (applied == null)
+        if (!Session.IsOpen)
             return;
 
-        Profiles = applied;
-        SaveProfiles();
+        EndProfileRename(commit: _isRenamingProfile);
+        LayoutProfileCollection? candidate = Session.PeekWorkingCollection();
+        if (candidate == null)
+            return;
+
+        if (!TryCommitProfiles(candidate, out _))
+        {
+            ShowEditorStatus("Não foi possível salvar o perfil. Verifique o espaço livre e tente novamente.", 3200);
+            return;
+        }
+
+        Session.CompleteApply();
         CloseTransientState();
+        ShowEditorStatus("Controles aplicados.");
     }
 
     public static void CancelEditor()
@@ -178,8 +189,21 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
     public static void CycleActiveProfile()
     {
-        Profiles.CycleNext();
-        SaveProfiles();
+        if (!Main.dedServ)
+        {
+            TouchEngineSystem.HudBridge.Reset();
+            TouchEngineSystem.Injector.ReleaseAll();
+        }
+
+        LayoutProfileCollection candidate = Profiles.Clone();
+        candidate.CycleNext();
+        TryCommitProfiles(candidate, out _);
+    }
+
+    private static void ShowEditorStatus(string message, long durationMs = 2200)
+    {
+        _statusBanner = message;
+        _statusBannerExpiresAtMs = Environment.TickCount64 + durationMs;
     }
 
     private static void BeginProfileRename()
@@ -612,6 +636,30 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
                 foreach (var btn in BuildResetConfirmButtons())
                     DrawButton(spriteBatch, atlas, font, src, btn.Rect, btn.Label);
+            }
+
+            if (!string.IsNullOrEmpty(_statusBanner) && Environment.TickCount64 < _statusBannerExpiresAtMs)
+            {
+                RectF safe = TouchEngineSystem.CurrentSafeArea;
+                Vector2 textSize = font.MeasureString(_statusBanner) * 0.78f;
+                int bw = (int)Math.Ceiling(textSize.X) + 24;
+                int bh = 32;
+                var bannerRect = new Rectangle(
+                    (int)(safe.X + (safe.Width - bw) * 0.5f),
+                    (int)(safe.Y + 48f),
+                    bw,
+                    bh);
+                spriteBatch.Draw(atlas, bannerRect, src, new Color(24, 34, 58, 240));
+                spriteBatch.DrawString(
+                    font,
+                    _statusBanner,
+                    new Vector2(bannerRect.X + 12, bannerRect.Y + 7),
+                    Color.White,
+                    0f,
+                    Vector2.Zero,
+                    0.78f,
+                    SpriteEffects.None,
+                    0f);
             }
         }
         finally

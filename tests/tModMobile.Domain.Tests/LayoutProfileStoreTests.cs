@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using tModMobile.Domain.Editor;
 using tModMobile.Domain.Hud;
 using Xunit;
@@ -106,5 +108,143 @@ public class LayoutProfileStoreTests
 
         int hit = ProfileLayoutApplier.HitTestCustomButton(applied.CustomButtons, new tModMobile.Domain.Input.PointF(640, 360));
         Assert.Equal(0, hit);
+    }
+
+    [Theory]
+    [InlineData(3, 4)]
+    [InlineData(4, 4)]
+    [InlineData(64, 64)]
+    [InlineData(65, 64)]
+    public void Validate_ClampsGridSizeAndInvalidActiveIndex(int inputGrid, int expectedGrid)
+    {
+        var col = new LayoutProfileCollection
+        {
+            ActiveIndex = 99,
+            Profiles = { new LayoutProfile { Name = "Combate", GridSizePx = inputGrid } }
+        };
+
+        LayoutProfileStore.Validate(col);
+
+        Assert.Equal(0, col.ActiveIndex);
+        Assert.Equal(expectedGrid, col.Profiles[0].GridSizePx);
+    }
+
+    [Fact]
+    public void TryLoad_DistinguishesMissingEmptyInvalidUnitAndEmptyCollection()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"tmod-mobile-e26-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string missingPath = Path.Combine(tempDir, "missing.json");
+            Assert.False(LayoutProfileStore.TryLoad(missingPath, out LayoutProfileCollection missingCol, out LayoutLoadStatus missingStatus));
+            Assert.Equal(LayoutLoadStatus.MissingFile, missingStatus);
+            Assert.True(LayoutProfileStore.CanSafelyOverwrite(missingStatus));
+            Assert.Equal(4, missingCol.Profiles.Count);
+            Assert.False(File.Exists(missingPath));
+
+            string emptyPath = Path.Combine(tempDir, "empty.json");
+            File.WriteAllText(emptyPath, "   ");
+            Assert.False(LayoutProfileStore.TryLoad(emptyPath, out _, out LayoutLoadStatus emptyStatus));
+            Assert.Equal(LayoutLoadStatus.Empty, emptyStatus);
+            Assert.False(LayoutProfileStore.CanSafelyOverwrite(emptyStatus));
+
+            string invalidPath = Path.Combine(tempDir, "invalid.json");
+            File.WriteAllText(invalidPath, "{corrupt");
+            Assert.False(LayoutProfileStore.TryLoad(invalidPath, out _, out LayoutLoadStatus invalidStatus));
+            Assert.Equal(LayoutLoadStatus.InvalidJson, invalidStatus);
+            Assert.False(LayoutProfileStore.CanSafelyOverwrite(invalidStatus));
+
+            string emptyArrPath = Path.Combine(tempDir, "empty-col.json");
+            File.WriteAllText(emptyArrPath, "{\"activeIndex\":0,\"profiles\":[]}");
+            Assert.False(LayoutProfileStore.TryLoad(emptyArrPath, out _, out LayoutLoadStatus emptyColStatus));
+            Assert.Equal(LayoutLoadStatus.EmptyCollection, emptyColStatus);
+            Assert.False(LayoutProfileStore.CanSafelyOverwrite(emptyColStatus));
+
+            string unitPath = Path.Combine(tempDir, "unit.json");
+            File.WriteAllText(unitPath, "{\"activeIndex\":0,\"profiles\":[{\"name\":\"Único\"}]}");
+            Assert.True(LayoutProfileStore.TryLoad(unitPath, out LayoutProfileCollection unitCol, out LayoutLoadStatus unitStatus));
+            Assert.Equal(LayoutLoadStatus.Loaded, unitStatus);
+            Assert.True(LayoutProfileStore.CanSafelyOverwrite(unitStatus));
+            Assert.Single(unitCol.Profiles);
+            Assert.Equal("Único", unitCol.Profiles[0].Name);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TrySaveAndTryLoad_RoundTripsUtf8NamesFractionalOffsetsScaleAndOrientation()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"tmod-mobile-e27-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string filePath = Path.Combine(tempDir, "tModMobile_layouts.json");
+            LayoutProfileCollection col = LayoutProfileStore.CreateDefaultCollection();
+            LayoutProfile custom = col.CreateProfile("  Construção — Ação 🚀  ");
+            custom.BaseOrientation = HotbarOrientation.Horizontal;
+            ControlLayoutOverride jump = custom.GetOrCreateOverride(HudControlId.Jump);
+            jump.OffsetX = 12.375f;
+            jump.OffsetY = -4.625f;
+            jump.Scale = 1.65f;
+
+            Assert.False(col.RenameProfile(col.ActiveIndex, "   \t  "));
+            Assert.True(LayoutProfileStore.TrySave(filePath, col, out string? error));
+            Assert.Null(error);
+
+            Assert.True(LayoutProfileStore.TryLoad(filePath, out LayoutProfileCollection reloaded, out LayoutLoadStatus status));
+            Assert.Equal(LayoutLoadStatus.Loaded, status);
+            Assert.Equal(4, reloaded.ActiveIndex);
+            Assert.Equal("Construção — Ação 🚀", reloaded.ActiveProfile.Name);
+            Assert.Equal(HotbarOrientation.Horizontal, reloaded.ActiveProfile.BaseOrientation);
+
+            ControlLayoutOverride? reloadedJump = reloaded.ActiveProfile.GetOverride(HudControlId.Jump);
+            Assert.NotNull(reloadedJump);
+            Assert.Equal(12.375f, reloadedJump!.OffsetX);
+            Assert.Equal(-4.625f, reloadedJump.OffsetY);
+            Assert.Equal(1.65f, reloadedJump.Scale);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TrySave_WhenAtomicReplaceFails_PreservesOriginalFileAndCleansTempFile()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"tmod-mobile-e30-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string filePath = Path.Combine(tempDir, "tModMobile_layouts.json");
+            LayoutProfileCollection original = LayoutProfileStore.CreateDefaultCollection();
+            Assert.True(LayoutProfileStore.TrySave(filePath, original, out _));
+            string originalBytes = File.ReadAllText(filePath);
+
+            LayoutProfileCollection updated = original.Clone();
+            updated.CreateProfile("Novo");
+
+            bool saved = LayoutProfileStore.TrySave(
+                filePath,
+                updated,
+                out string? error,
+                atomicReplace: (_, _) => throw new IOException("Simulated disk full"));
+
+            Assert.False(saved);
+            Assert.NotNull(error);
+            Assert.Equal(originalBytes, File.ReadAllText(filePath));
+            Assert.Empty(Directory.GetFiles(tempDir, "*.tmp"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
     }
 }

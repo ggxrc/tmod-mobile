@@ -1,6 +1,8 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using tModMobile.Domain.Hud;
@@ -225,6 +227,93 @@ public static class LayoutProfileStore
         {
             status = LayoutLoadStatus.InvalidJson;
             collection = CreateDefaultCollection();
+            return false;
+        }
+    }
+
+    public static bool CanSafelyOverwrite(LayoutLoadStatus status) =>
+        status is LayoutLoadStatus.Loaded or LayoutLoadStatus.MissingFile;
+
+    public static bool TryLoad(
+        string filePath,
+        out LayoutProfileCollection collection,
+        out LayoutLoadStatus status)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+        {
+            status = LayoutLoadStatus.MissingFile;
+            collection = CreateDefaultCollection();
+            return false;
+        }
+
+        try
+        {
+            string json = File.ReadAllText(filePath, Encoding.UTF8);
+            return TryDeserialize(json, out collection, out status);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            status = LayoutLoadStatus.IoError;
+            collection = CreateDefaultCollection();
+            return false;
+        }
+    }
+
+    public static bool TrySave(
+        string filePath,
+        LayoutProfileCollection collection,
+        out string? errorMessage,
+        Action<string, string>? atomicReplace = null)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || collection == null)
+        {
+            errorMessage = "Caminho ou coleção inválida.";
+            return false;
+        }
+
+        string? tempPath = null;
+        try
+        {
+            string json = Serialize(collection);
+            string? dir = Path.GetDirectoryName(filePath);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
+
+            string targetDir = string.IsNullOrEmpty(dir) ? "." : dir;
+            tempPath = Path.Combine(targetDir, $".{Path.GetFileName(filePath)}.{Guid.NewGuid():N}.tmp");
+
+            File.WriteAllText(tempPath, json, new UTF8Encoding(false));
+
+            string written = File.ReadAllText(tempPath, Encoding.UTF8);
+            if (!TryDeserialize(written, out _, out _))
+                throw new InvalidDataException("Written layout profile failed validation.");
+
+            if (atomicReplace != null)
+                atomicReplace(tempPath, filePath);
+            else
+                File.Move(tempPath, filePath, overwrite: true);
+
+            errorMessage = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException)
+        {
+            if (tempPath != null)
+            {
+                try
+                {
+                    if (File.Exists(tempPath))
+                        File.Delete(tempPath);
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+
+            errorMessage = ex.Message;
             return false;
         }
     }

@@ -135,4 +135,27 @@ public class EditorSessionStateTests
         Assert.Equal(0, session.ActiveIndex);
         Assert.Equal("Combate", session.WorkingCopy.Name);
     }
+
+    [Fact]
+    public void ApplyCollection_IsIdempotentOnSecondCall_AndPeekKeepsSessionRecoverableOnFailure()
+    {
+        LayoutProfileCollection col = LayoutProfileStore.CreateDefaultCollection();
+        var session = new EditorSessionState();
+        session.Open(col);
+        session.CreateProfile("Arena");
+        session.SelectedControl = HudControlId.Jump;
+        session.NudgeSelectedControl(32f, 0f);
+
+        LayoutProfileCollection? peeked = session.PeekWorkingCollection();
+        Assert.NotNull(peeked);
+        Assert.True(session.IsOpen);
+        Assert.Equal(5, session.WorkingProfiles.Profiles.Count);
+        Assert.Equal("Arena", session.WorkingCopy.Name);
+
+        LayoutProfileCollection? firstApply = session.ApplyCollection();
+        LayoutProfileCollection? secondApply = session.ApplyCollection();
+        Assert.NotNull(firstApply);
+        Assert.Null(secondApply);
+        Assert.False(session.IsOpen);
+    }
 }
