@@ -120,11 +120,55 @@ Usar somente dados de teste. Não apagar personagens, mundos ou perfis existente
 
 ## Validation Sign-Off
 
-- [ ] Todas as tarefas têm prova automatizada específica ou dependência identificada.
-- [ ] Nenhuma sequência de três tarefas sem verificação.
-- [ ] Pré-requisitos de testes executados e CI aprovada para a revisão correspondente.
+- [x] Todas as tarefas têm prova automatizada específica ou dependência identificada.
+- [x] Nenhuma sequência de três tarefas sem verificação.
+- [x] Pré-requisitos de testes executados e CI aprovada para a revisão correspondente.
 - [ ] Sem processos de observação permanente. Latência acompanhada e falhas tratadas.
 - [ ] Evidência manual registrada por superfície e lacunas explícitas.
 - [ ] Atualizar o estado e `nyquist_compliant` apenas após validação.
 
-**Aprovação pendente.**
+**Aprovação pendente — aguardando execução manual no SM-A736B pelo usuário.**
+
+## Evidência de execução
+
+### Build, CI e Pacote Cliente (Automatizado — Aprovado)
+
+- **Workflow:** `Build & Test tModMobile` (`.github/workflows/build.yml`, `ubuntu-latest`, `tModLoader v2026.10.3.1`, `net8.0`)
+- **RUN_ID:** `51862937886`
+- **headSha:** `c3c28c22b15b7fd39763575d60c6ed3b168533e4`
+- **Conclusão:** `success` (1m3s)
+- **Artefato:** `tmod-mobile-v2026.10.3.1` (`tModMobile.tmod`, `339797` bytes, `42` entradas, SHA256 `d41cd323e0e0753b5a871c784106ce33010a26c04f65639ca40d39d78b0e8895`)
+- **Implantação local:** Copiado apenas `tModMobile.tmod` para `/sdcard/RALauncher/Terraria/tModLoader/Mods/tModMobile.tmod` (mesmo SHA256 verificado; pasta temporária removida).
+- **Verificações de pacote e contrato:** `side = Client`, ausência de `ModPacket`, ausência de `TextureAssets.MagicPixel`, exclusões em `build.txt` / `.gitignore` (incluindo `.codex-attachments/`), `check_atlas` (`MobileHudAtlas.png` 256×256 RGBA, 64 recortes, margem >= 2 px) e inspeção de entradas do `.tmod` aprovados antes do upload.
+
+#### Matriz xUnit (`dotnet test ... -c Release --verbosity normal`) — 186/186 aprovados (0 falhas, 0 ignorados)
+
+| Classe de teste | Casos aprovados |
+|---|---|
+| `CooldownMathTests` | 5 |
+| `CoordinateMapperTests` | 21 |
+| `EditorSessionStateTests` | 9 |
+| `FingerRouterTests` | 5 |
+| `GestureRecognizerTests` | 8 |
+| `HudLayoutBuilderTests` | 20 |
+| `HudVisibilityPolicyTests` | 23 |
+| `InputModePolicyTests` | 8 |
+| `ItemUseClassifierTests` | 7 |
+| `JoystickKinematicsTests` | 8 |
+| `LayoutProfileStoreTests` | 15 |
+| `MobileScreensDomainTests` | 35 |
+| `ModUiDomainTests` | 16 |
+| `MovementStickLogicTests` | 6 |
+
+### Verificação ao Vivo no Dispositivo (`SM-A736B` / RALauncher — Pendente do Usuário)
+
+Por instrução explícita do usuário ("não teste por conta própria, isso é comigo pois pode ser que toques via comando cause erro"), nenhuma automação de toque ou abertura do RALauncher foi executada pelo agente. Os cenários abaixo permanecem **Pendentes** de verificação manual pelo usuário no `SM-A736B` (`2400x1080`, `renderscale` e overlay externo do RAL desligado):
+
+| Superfície / Referência | Requisitos | Estado | Observações |
+|---|---|---|---|
+| Menus e Navegação (`F1`, `F2`, `F4`, `F5`, `V4`, `V6`, `A1`) | `SCRN-04`, `MODU-03`, `MODU-04`, `VISL-01` | Pendente (manual) | Título → seleção → criação descartável → geração/carga → pausa → ajustes → retorno |
+| Gameplay HUD (`F6`, `V1`, `V7`, `V8`) | `HUD-01`..`HUD-07`, `INPT-01`..`INPT-03` | Pendente (manual) | Movimento sem ataque residual (`04 D-07`), mira + uso, 2×5 vs legado, pinça mundo/mapa |
+| Editor de Controles (`F3`, `V5`) | `EDIT-01`..`EDIT-03` | Pendente (manual) | Prévia, arraste curto, opacidade, cancelamento, persistência e atalho lógico de mod |
+| Inventário, Baús, Crafting e Loja (`V2`, `V3`) | `SCRN-01`..`SCRN-03` | Pendente (manual) | Grade 10×5, movimento isolado, uso contextual, transferência, divisão, favorito, crafting e compra/venda |
+| Mod UI, Cursor, IME e Diagnóstico (`V9`, `U1`–`U13`) | `MODU-01`..`MODU-05`, `INPT-05` | Pendente (manual) | Chat/campo com acentos (`ã`, `é`, `ç`), cursor virtual, mod de terceiro, troca de modo e painel diagnóstico |
+| Servidor Privado Compatível | `BUILD-02` | Pendente (manual) | Entrada em servidor privado sem o mod instalado no servidor |
