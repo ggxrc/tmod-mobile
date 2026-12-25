@@ -652,11 +652,11 @@ public static Texture2D? GetItemTexture(int itemType)
 | A8 | `ItemID.Sets.Torches[item.type]` é a checagem canônica para tochas em `By Item Type` (`D-03`) | Arch Pattern §3 | Baixo — fallback seguro para `item.createTile == TileID.Torches` |
 | A9 | `ModContent.Request<Texture2D>("tModMobile/Assets/Textures/MobileHudAtlas")` casa exatamente com o nome de pasta `MOD_NAME=tModMobile` usado no CI (`build.yml:19`) | Arch Pattern §1 | Baixo — verificado no primeiro load em RALauncher (`client.log`) |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Behavior real do RALauncher com `SDL_ShowCursor` / `androidfix`:** quando `CurrentMode == Touch`, o RALauncher exibe algum cursor de software próprio ou apenas o cursor do Terraria (`DrawCursor`)? **Recomendação:** testar primeiro no `SM-A736B` com `On_Main.DrawCursor`/`DrawThickCursor` + `IsMouseVisible = false` + `SDL_ShowCursor(SDL_DISABLE)`.
-2. **Toque em espaço aberto `World` com Gameplay HUD visível:** um toque rápido em `World` deve continuar injetando `mouseLeft` (para quebrar bloco/falar com NPC/usar item) quando não há pinch? **Recomendação:** sim (comportamento natural da Fase 1 + suprimir quando `worldFingerCount >= 2` ou durante pinch).
-3. **Ordem exata de `LockOnHelper` com Touch Mode:** testar se `LockOnHelper` aceita `CycleUseModes` sem `PlayerInput.UsingGamepad == true`; se não aceitar, usar tracker local leve em `Core/HUD/` com a retícula do atlas.
+1. **RESOLVED — Behavior real do RALauncher com `SDL_ShowCursor` / `androidfix`:** Os planos adotam interceptação centralizada em `02-04-PLAN.md` / `MobileHudSystem.cs` (`On_Main.DrawCursor`/`On_Main.DrawThickCursor` estáticos + edge-sync de `Main.instance.IsMouseVisible` + `SDL.SDL_ShowCursor(SDL_DISABLE/SDL_ENABLE)` em `try/catch` tipado, restaurado em `MouseKeyboard`/disable/`Unload()`) e validam visualmente no checkpoint ao vivo no `SM-A736B` (`A5`).
+2. **RESOLVED — Toque em espaço aberto `World` com Gameplay HUD visível:** Um toque rápido/dedo único não reclamado em `World` continua injetando `Main.mouseLeft` via `InputInjector`, enquanto `>= 2` dedos em `World` (pinch) e qualquer drag/pinch em `Map` acionam `suppressWorldClick` duro; além disso, `AimStickActive` usa um flag separado `aimStickOwnsCursor` para não apagar `Triggers.Current.MouseLeft`.
+3. **RESOLVED — Ordem exata de `LockOnHelper` com Touch Mode:** `HudRuntimeBridge` usa diretamente um tracker client-side leve (`npc.CanBeChasedBy()` mais próximo na tela) com retícula pixel-art do atlas, evitando dependência de membros internos de `LockOnHelper` restritos a gamepad (`A1`).
 
 ## Environment Availability
 
