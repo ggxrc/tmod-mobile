@@ -13,6 +13,7 @@ using Terraria.ID;
 using Terraria.IO;
 using Terraria.ModLoader;
 using Terraria.UI;
+using Terraria.WorldBuilding;
 using tModMobile.Common.Config;
 using tModMobile.Core.Assets;
 using tModMobile.Core.Touch;
@@ -57,7 +58,7 @@ public sealed class MobileMainMenuSystem : ModSystem
                 return MenuScreenKind.CharacterSelect;
             if (state is UIWorldSelect)
                 return MenuScreenKind.WorldSelect;
-            if (state is UIWorldLoad)
+            if (state is UIWorldLoad || Main.menuMode == 10)
                 return MenuScreenKind.WorldLoad;
             if (state is UICharacterCreation || state is UIWorldCreation)
                 return MenuScreenKind.Creation;
@@ -201,6 +202,20 @@ public sealed class MobileMainMenuSystem : ModSystem
                 return true;
             }
         }
+        else if (kind == MenuScreenKind.WorldLoad)
+        {
+            WorldLoadLayout layout = BuildCurrentWorldLoadLayout(out _);
+            if (layout.CancelButtonRect.Contains(pos.X, pos.Y))
+            {
+                targetId = "menu:worldload:cancel";
+                isConsumed = true;
+                return true;
+            }
+
+            targetId = "menu:worldload:panel";
+            isConsumed = true;
+            return true;
+        }
 
         return false;
     }
@@ -211,6 +226,35 @@ public sealed class MobileMainMenuSystem : ModSystem
             return;
 
         MenuScreenKind kind = CurrentScreenKind;
+        if (kind == MenuScreenKind.WorldLoad)
+        {
+            switch (evt.Phase)
+            {
+                case TouchPhase.Down:
+                    if (targetId == "menu:worldload:cancel")
+                        TapTracker.OnDown(evt.FingerId, targetId, pos.X, pos.Y, _contextToken);
+                    break;
+                case TouchPhase.Move:
+                    float slop = 14f * Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+                    TapTracker.OnMove(evt.FingerId, pos.X, pos.Y, slop);
+                    break;
+                case TouchPhase.Up:
+                    HitTest(pos, out string currentHit, out _);
+                    if (TapTracker.OnUp(evt.FingerId, currentHit, _contextToken, out string confirmed) &&
+                        confirmed == "menu:worldload:cancel")
+                    {
+                        SoundEngine.PlaySound(SoundID.MenuClose);
+                        if (!InvokeNativeFooterButton(isCreate: false))
+                            Main.menuMode = 6;
+                    }
+                    break;
+                case TouchPhase.Cancel:
+                    TapTracker.OnCancel(evt.FingerId);
+                    break;
+            }
+            return;
+        }
+
         if (kind != MenuScreenKind.ClassicTitle &&
             kind != MenuScreenKind.CharacterSelect &&
             kind != MenuScreenKind.WorldSelect)
@@ -303,6 +347,98 @@ public sealed class MobileMainMenuSystem : ModSystem
             DrawClassicTitle(spriteBatch, atlas, font);
         else if (kind == MenuScreenKind.CharacterSelect || kind == MenuScreenKind.WorldSelect)
             DrawSelectPanel(spriteBatch, atlas, font, kind);
+        else if (kind == MenuScreenKind.WorldLoad)
+            DrawWorldLoad(spriteBatch, atlas, font);
+    }
+
+    private static void DrawWorldLoad(SpriteBatch spriteBatch, Texture2D atlas, DynamicSpriteFont font)
+    {
+        WorldLoadLayout layout = BuildCurrentWorldLoadLayout(out WorldLoadSnapshot snapshot);
+        float s = TouchEngineSystem.CurrentResponsiveScale;
+
+        Rectangle whiteSrc = new(
+            HudAtlasMap.WhitePixel.X,
+            HudAtlasMap.WhitePixel.Y,
+            HudAtlasMap.WhitePixel.Width,
+            HudAtlasMap.WhitePixel.Height);
+
+        int sw = Math.Max(1, Main.screenWidth);
+        int sh = Math.Max(1, Main.screenHeight);
+        spriteBatch.Draw(atlas, new Rectangle(0, 0, sw, sh), whiteSrc, new Color(10, 13, 18) * 0.64f);
+
+        Rectangle panelRect = ToRect(layout.PanelRect);
+        spriteBatch.Draw(atlas, panelRect, whiteSrc, new Color(29, 37, 68) * 0.94f);
+        HudAtlas.DrawPanel(spriteBatch, panelRect, new Color(215, 225, 240), borderScale: s);
+
+        string stageText = string.IsNullOrWhiteSpace(snapshot.StageMessage)
+            ? (snapshot.IsGenerating ? "Gerando mundo…" : "Carregando mundo…")
+            : snapshot.StageMessage;
+        DrawCenteredLabel(spriteBatch, font, stageText, ToRect(layout.StageTextRect), new Color(242, 246, 252), layout.TextScale, outline: true);
+
+        if (layout.OverallBarRect.HasValue && snapshot.OverallProgress.HasValue)
+            DrawProgressBar(spriteBatch, atlas, whiteSrc, ToRect(layout.OverallBarRect.Value), snapshot.OverallProgress.Value, new Color(74, 144, 226), s);
+
+        if (layout.StageBarRect.HasValue && snapshot.StageProgress.HasValue)
+            DrawProgressBar(spriteBatch, atlas, whiteSrc, ToRect(layout.StageBarRect.Value), snapshot.StageProgress.Value, new Color(245, 197, 66), s);
+
+        if (layout.TipTextRect.HasValue && !string.IsNullOrWhiteSpace(snapshot.TipText))
+            DrawCenteredLabel(spriteBatch, font, snapshot.TipText, ToRect(layout.TipTextRect.Value), new Color(215, 225, 240), layout.ButtonTextScale * 0.85f, outline: false);
+
+        string cancelLabel = SafeMenuText(51, "Cancelar");
+        bool isPressed = TapTracker.ActiveId == "menu:worldload:cancel";
+        DrawFooterButton(spriteBatch, atlas, font, whiteSrc, ToRect(layout.CancelButtonRect), cancelLabel, isPressed, layout.ButtonTextScale, s);
+    }
+
+    private static void DrawProgressBar(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        Rectangle whiteSrc,
+        Rectangle barRect,
+        float progress,
+        Color fillColor,
+        float s)
+    {
+        if (barRect.Width <= 4 || barRect.Height <= 4)
+            return;
+
+        spriteBatch.Draw(atlas, barRect, whiteSrc, new Color(18, 22, 30) * 0.90f);
+        int fillW = (int)MathF.Round((barRect.Width - 4) * Math.Clamp(progress, 0f, 1f));
+        if (fillW > 0)
+            spriteBatch.Draw(atlas, new Rectangle(barRect.X + 2, barRect.Y + 2, fillW, Math.Max(1, barRect.Height - 4)), whiteSrc, fillColor);
+
+        HudAtlas.DrawPanel(spriteBatch, barRect, new Color(215, 225, 240), borderScale: s * 0.8f);
+    }
+
+    private static WorldLoadLayout BuildCurrentWorldLoadLayout(out WorldLoadSnapshot snapshot)
+    {
+        snapshot = CaptureWorldLoadSnapshot();
+        RectF safe = TouchEngineSystem.CurrentSafeArea;
+        float h = Main.screenHeight > 0 ? Main.screenHeight : 1080f;
+        float s = TouchEngineSystem.CurrentResponsiveScale;
+        return MobileMenuLayout.ComputeWorldLoadLayout(safe, h, s, in snapshot);
+    }
+
+    private static WorldLoadSnapshot CaptureWorldLoadSnapshot()
+    {
+        bool generating = WorldGen.generatingWorld;
+        GenerationProgress? prog = generating ? WorldGenerator.CurrentGenerationProgress : null;
+        string status = Main.statusText ?? string.Empty;
+        string stageMsg = (prog != null && !string.IsNullOrWhiteSpace(prog.Message)) ? prog.Message : status;
+
+        float? overall = prog != null && double.IsFinite(prog.TotalProgress)
+            ? (float)Math.Clamp(prog.TotalProgress, 0.0, 1.0)
+            : null;
+        float? stage = prog != null && double.IsFinite(prog.Value)
+            ? (float)Math.Clamp(prog.Value, 0.0, 1.0)
+            : null;
+
+        bool hasError = !generating && !string.IsNullOrWhiteSpace(status) &&
+            (status.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+             status.Contains("error", StringComparison.OrdinalIgnoreCase) ||
+             status.Contains("falha", StringComparison.OrdinalIgnoreCase) ||
+             status.Contains("erro", StringComparison.OrdinalIgnoreCase));
+
+        return new WorldLoadSnapshot(generating, stageMsg, overall, stage, string.Empty, hasError);
     }
 
     private static void DrawSelectPanel(SpriteBatch spriteBatch, Texture2D atlas, DynamicSpriteFont font, MenuScreenKind kind)
@@ -871,13 +1007,15 @@ public sealed class MobileMainMenuSystem : ModSystem
         string stateName = Main.MenuUI?.CurrentState?.GetType().Name ?? "None";
         int playerCount = Main.PlayerList?.Count ?? 0;
         int worldCount = Main.WorldList?.Count ?? 0;
-        string key = $"{kind}:{Main.menuMode}:{stateName}:{playerCount}:{worldCount}";
+        bool gen = WorldGen.generatingWorld;
+        bool hasProg = gen && WorldGenerator.CurrentGenerationProgress != null;
+        string key = $"{kind}:{Main.menuMode}:{stateName}:{playerCount}:{worldCount}:{gen}:{hasProg}";
         if (key == _lastA1Key)
             return;
 
         _lastA1Key = key;
         if (ModLoader.TryGetMod("tModMobile", out Mod mod))
-            mod.Logger.Info($"[A1] Menu={kind} mode={Main.menuMode} state={stateName} players={playerCount} worlds={worldCount}");
+            mod.Logger.Info($"[A1] Menu={kind} mode={Main.menuMode} state={stateName} players={playerCount} worlds={worldCount} gen={gen} hasProg={hasProg}");
     }
 
     private static Rectangle ToRect(RectF r) => new(

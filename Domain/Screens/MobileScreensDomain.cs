@@ -214,6 +214,24 @@ public readonly record struct SelectPanelLayout(
     float TextScale,
     float ButtonTextScale);
 
+public readonly record struct WorldLoadSnapshot(
+    bool IsGenerating,
+    string StageMessage,
+    float? OverallProgress,
+    float? StageProgress,
+    string TipText,
+    bool HasErrorOrCancel);
+
+public readonly record struct WorldLoadLayout(
+    RectF PanelRect,
+    RectF StageTextRect,
+    RectF? OverallBarRect,
+    RectF? StageBarRect,
+    RectF? TipTextRect,
+    RectF CancelButtonRect,
+    float TextScale,
+    float ButtonTextScale);
+
 public static class MobileMenuLayout
 {
     public const float TitleStep576 = 108f;
@@ -378,6 +396,72 @@ public static class MobileMenuLayout
             createBtnRect,
             items,
             maxScroll,
+            textScale,
+            buttonScale);
+    }
+
+    public static WorldLoadLayout ComputeWorldLoadLayout(
+        RectF safeArea,
+        float viewportHeight,
+        float responsiveScale,
+        in WorldLoadSnapshot snapshot)
+    {
+        float s = Math.Max(0.5f, responsiveScale);
+        float textScale = ComputeMenuTextScale(viewportHeight);
+        float buttonScale = textScale * (20f / 28f);
+
+        float panelW = MathF.Min(952f * s, safeArea.Width);
+        float panelH = MathF.Min(640f * s, safeArea.Height);
+        float panelX = safeArea.X + (safeArea.Width - panelW) * 0.5f;
+        float panelY = safeArea.Y + (safeArea.Height - panelH) * 0.5f;
+        var panelRect = new RectF(panelX, panelY, panelW, panelH);
+
+        float cancelH = MathF.Max(MinTouchSize * s, 52f * s);
+        float cancelW = MathF.Min(panelW * 0.45f, MathF.Max(180f * s, MinTouchSize * s));
+        var cancelRect = new RectF(
+            panelX + (panelW - cancelW) * 0.5f,
+            panelRect.Bottom - cancelH - 16f * s,
+            cancelW,
+            cancelH);
+
+        float tipH = !string.IsNullOrWhiteSpace(snapshot.TipText) ? 44f * s : 0f;
+        RectF? tipRect = tipH > 0f
+            ? new RectF(panelX + 24f * s, cancelRect.Y - tipH - 12f * s, panelW - 48f * s, tipH)
+            : null;
+
+        float contentBottom = (tipRect?.Y ?? cancelRect.Y) - 12f * s;
+        float centerY = panelY + (contentBottom - panelY) * 0.42f;
+        float stageH = MathF.Max(48f * s, 64f * s);
+        var stageRect = new RectF(panelX + 24f * s, centerY - stageH * 0.5f, panelW - 48f * s, stageH);
+
+        RectF? overallBar = null;
+        RectF? stageBar = null;
+        if (!snapshot.HasErrorOrCancel)
+        {
+            float barW = panelW * 0.55f;
+            float barH = MathF.Max(16f * s, 24f * s);
+            float barX = panelX + (panelW - barW) * 0.5f;
+            float nextBarY = stageRect.Bottom + 16f * s;
+
+            if (snapshot.OverallProgress.HasValue && nextBarY + barH <= contentBottom)
+            {
+                overallBar = new RectF(barX, nextBarY, barW, barH);
+                nextBarY += barH + 12f * s;
+            }
+
+            if (snapshot.StageProgress.HasValue && nextBarY + barH <= contentBottom)
+            {
+                stageBar = new RectF(barX, nextBarY, barW, barH);
+            }
+        }
+
+        return new WorldLoadLayout(
+            panelRect,
+            stageRect,
+            overallBar,
+            stageBar,
+            tipRect,
+            cancelRect,
             textScale,
             buttonScale);
     }

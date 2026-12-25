@@ -172,4 +172,65 @@ public class MobileScreensDomainTests
         Assert.True(layout.BackButtonRect.Height >= 44f * s - 0.1f);
         Assert.True(layout.CreateButtonRect.Height >= 44f * s - 0.1f);
     }
+
+    [Fact]
+    public void MobileMenuLayout_WorldLoad_GenerationWithBothProgresses_Shows55PercentBarsAndTip()
+    {
+        var safe = new RectF(96f, 32.4f, 2208f, 1015.2f);
+        var snapshot = new WorldLoadSnapshot(
+            IsGenerating: true,
+            StageMessage: "Gerando cavernas",
+            OverallProgress: 0.42f,
+            StageProgress: 0.75f,
+            TipText: "Dica: cave mais fundo",
+            HasErrorOrCancel: false);
+
+        WorldLoadLayout layout = MobileMenuLayout.ComputeWorldLoadLayout(safe, 1080f, 1f, snapshot);
+
+        Assert.NotNull(layout.OverallBarRect);
+        Assert.NotNull(layout.StageBarRect);
+        Assert.NotNull(layout.TipTextRect);
+        Assert.Equal(layout.PanelRect.Width * 0.55f, layout.OverallBarRect!.Value.Width, 1);
+        Assert.Equal(layout.PanelRect.Width * 0.55f, layout.StageBarRect!.Value.Width, 1);
+        Assert.True(layout.CancelButtonRect.Height >= 44f);
+    }
+
+    [Fact]
+    public void MobileMenuLayout_WorldLoad_ExistingWorldWithoutProgress_OmitsSimulatedBars()
+    {
+        var safe = new RectF(96f, 32.4f, 2208f, 1015.2f);
+        var snapshot = new WorldLoadSnapshot(
+            IsGenerating: false,
+            StageMessage: "Carregando dados do mundo",
+            OverallProgress: null,
+            StageProgress: null,
+            TipText: string.Empty,
+            HasErrorOrCancel: false);
+
+        WorldLoadLayout layout = MobileMenuLayout.ComputeWorldLoadLayout(safe, 1080f, 1f, snapshot);
+
+        Assert.Null(layout.OverallBarRect);
+        Assert.Null(layout.StageBarRect);
+        Assert.Null(layout.TipTextRect);
+        Assert.True(layout.CancelButtonRect.Height >= 44f);
+    }
+
+    [Fact]
+    public void MobileMenuLayout_WorldLoad_ErrorOrCancel_PrevailsOverBars()
+    {
+        var safe = new RectF(96f, 32.4f, 2208f, 1015.2f);
+        var snapshot = new WorldLoadSnapshot(
+            IsGenerating: true,
+            StageMessage: "Falha ao carregar o mundo",
+            OverallProgress: 0.5f,
+            StageProgress: 0.5f,
+            TipText: "Dica",
+            HasErrorOrCancel: true);
+
+        WorldLoadLayout layout = MobileMenuLayout.ComputeWorldLoadLayout(safe, 1080f, 1f, snapshot);
+
+        Assert.Null(layout.OverallBarRect);
+        Assert.Null(layout.StageBarRect);
+        Assert.True(layout.CancelButtonRect.Height >= 44f);
+    }
 }
