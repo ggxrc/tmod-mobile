@@ -499,4 +499,35 @@ public class HudLayoutBuilderTests
                 profileBaseOrientation: HotbarOrientation.TwoColumns,
                 hasLegacyLayoutsFile: true));
     }
+
+    [Theory]
+    [InlineData(HotbarOrientation.Horizontal)]
+    [InlineData(HotbarOrientation.Vertical)]
+    [InlineData(HotbarOrientation.TwoColumns)]
+    public void Hotbar_ConsumesInternalGaps_AndPreservesSelectionOnCollapseAcrossAllOrientations(HotbarOrientation orientation)
+    {
+        HudLayout expanded = BuildAt(2400f, 1080f, orientation: orientation, hotbarExpanded: true, selectedSlot: 5);
+        Assert.Equal(10, expanded.HotbarSlots.Count(s => s.IsVisible));
+        Assert.True(expanded.HotbarCollapseToggle.IsVisible);
+
+        // Internal gap between slot 0 and slot 1 (both adjacent in Horizontal, Vertical, and TwoColumns) is consumed.
+        RectF s0 = expanded.HotbarSlots[0].HitRect;
+        RectF s1 = expanded.HotbarSlots[1].HitRect;
+        PointF gapPoint = orientation == HotbarOrientation.Vertical
+            ? new PointF(s0.X + s0.Width * 0.5f, s0.Y + s0.Height + (s1.Y - (s0.Y + s0.Height)) * 0.5f)
+            : new PointF(s0.X + s0.Width + (s1.X - (s0.X + s0.Width)) * 0.5f, s0.Y + s0.Height * 0.5f);
+
+        Assert.Equal(HudControlId.None, HudLayoutBuilder.HitTestGameplay(expanded, gapPoint));
+        Assert.True(HudLayoutBuilder.IsHotbarInternalGap(expanded, gapPoint));
+
+        // Clicking a slot itself is NOT treated as an internal gap.
+        Assert.False(HudLayoutBuilder.IsHotbarInternalGap(expanded, new PointF(s0.X + s0.Width * 0.5f, s0.Y + s0.Height * 0.5f)));
+
+        // Collapsing preserves SelectedSlot and shows only 1 slot + chevron.
+        HudLayout collapsed = BuildAt(2400f, 1080f, orientation: orientation, hotbarExpanded: false, selectedSlot: 5);
+        Assert.Equal(5, collapsed.SelectedSlot);
+        Assert.Equal(1, collapsed.HotbarSlots.Count(s => s.IsVisible));
+        Assert.True(collapsed.HotbarSlots[5].IsVisible);
+        Assert.True(collapsed.HotbarCollapseToggle.IsVisible);
+    }
 }

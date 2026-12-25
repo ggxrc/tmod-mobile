@@ -523,6 +523,51 @@ public static class HudLayoutBuilder
         return HudControlId.None;
     }
 
+    public static bool IsHotbarInternalGap(HudLayout layout, PointF pos)
+    {
+        if (!float.IsFinite(pos.X) || !float.IsFinite(pos.Y))
+            return false;
+
+        if (ContainsHit(layout.HotbarCollapseToggle, pos))
+            return false;
+
+        float minX = float.MaxValue;
+        float minY = float.MaxValue;
+        float maxX = float.MinValue;
+        float maxY = float.MinValue;
+        bool anyVisible = false;
+
+        for (int i = 0; i < layout.HotbarSlots.Length; i++)
+        {
+            RectControl slot = layout.HotbarSlots[i];
+            if (!slot.IsVisible)
+                continue;
+
+            if (slot.HitRect.Contains(pos.X, pos.Y))
+                return false;
+
+            anyVisible = true;
+            minX = MathF.Min(minX, slot.HitRect.X);
+            minY = MathF.Min(minY, slot.HitRect.Y);
+            maxX = MathF.Max(maxX, slot.HitRect.X + slot.HitRect.Width);
+            maxY = MathF.Max(maxY, slot.HitRect.Y + slot.HitRect.Height);
+        }
+
+        if (!anyVisible)
+            return false;
+
+        if (layout.HotbarCollapseToggle.IsVisible)
+        {
+            RectF chev = layout.HotbarCollapseToggle.HitRect;
+            minX = MathF.Min(minX, chev.X);
+            minY = MathF.Min(minY, chev.Y);
+            maxX = MathF.Max(maxX, chev.X + chev.Width);
+            maxY = MathF.Max(maxY, chev.Y + chev.Height);
+        }
+
+        return new RectF(minX, minY, maxX - minX, maxY - minY).Contains(pos.X, pos.Y);
+    }
+
     private static bool ContainsHit(RectControl ctrl, PointF pos) =>
         ctrl.IsVisible && ctrl.HitRect.Contains(pos.X, pos.Y);
 

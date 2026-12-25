@@ -30,6 +30,7 @@ public static class MobileHudRenderer
     private static readonly Color BorderColor = new(0xD7, 0xE1, 0xF0);
     private static readonly Color BevelDark = new(0x0A, 0x0D, 0x12);
     private static readonly Color GlyphLight = new(0xF2, 0xF6, 0xFC);
+    private static readonly Color GoldAccent = new(0xF5, 0xC5, 0x42);
     private static readonly Color GoldBright = new(0xFF, 0xE0, 0x7D);
     private static readonly Color CooldownRed = new(0xD9, 0x4A, 0x4A);
     private static readonly Color ManaBlue = new(0x4A, 0x90, 0xE2);
@@ -510,11 +511,17 @@ public static class MobileHudRenderer
             float goldAlpha = MathF.Max(0.95f, borderAlpha);
 
             Rectangle rect = ToRect(slot.VisualRect);
-            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlot, rect, Color.White * fillAlpha);
             if (selected)
+            {
+                DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlot, rect, GoldAccent * MathF.Max(0.85f, fillAlpha));
+                DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlotBorder, rect, BevelDark * goldAlpha);
                 DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlotGold, rect, Color.White * goldAlpha);
+            }
             else
+            {
+                DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlot, rect, Color.White * fillAlpha);
                 DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlotBorder, rect, BorderColor * borderAlpha);
+            }
 
             if (player.inventory == null || i >= player.inventory.Length)
                 continue;
@@ -525,7 +532,23 @@ public static class MobileHudRenderer
 
             Texture2D? itemTex = HudAtlas.GetItemTexture(item.type);
             if (itemTex != null)
+            {
                 DrawItemCentered(spriteBatch, itemTex, item.type, rect, s, pressed ? PressedIconScale : 1.0f, 1.0f);
+            }
+            else
+            {
+                // Pending icon fallback: keep frame and short label so the slot stays readable.
+                DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlotBorder, rect, BorderColor * borderAlpha);
+                string fallback = string.IsNullOrWhiteSpace(item.Name)
+                    ? "?"
+                    : (item.Name.Length > 3 ? item.Name.Substring(0, 3) : item.Name);
+                Vector2 fbSize = font.MeasureString(fallback) * microScale;
+                Vector2 fbPos = new(
+                    MathF.Round(rect.Center.X - fbSize.X * 0.5f),
+                    MathF.Round(rect.Center.Y - fbSize.Y * 0.5f));
+                spriteBatch.DrawString(font, fallback, new Vector2(fbPos.X + 1f, fbPos.Y + 1f), BevelDark, 0f, Vector2.Zero, microScale, SpriteEffects.None, 0f);
+                spriteBatch.DrawString(font, fallback, fbPos, GlyphLight, 0f, Vector2.Zero, microScale, SpriteEffects.None, 0f);
+            }
 
             if (item.stack > 1)
             {
@@ -551,9 +574,12 @@ public static class MobileHudRenderer
         DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnBase, chevRect, Color.White * chevFill);
         DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.SmallBtnBorder, chevRect, BorderColor * chevBorder);
 
-        float chevRotation = layout.HotbarOrientation == HotbarOrientation.Vertical
-            ? (bridge.HotbarExpanded ? MathHelper.PiOver2 : -MathHelper.PiOver2)
-            : (bridge.HotbarExpanded ? 0f : MathHelper.Pi);
+        float chevRotation = layout.HotbarOrientation switch
+        {
+            HotbarOrientation.Vertical => bridge.HotbarExpanded ? MathHelper.PiOver2 : -MathHelper.PiOver2,
+            HotbarOrientation.TwoColumns => bridge.HotbarExpanded ? -MathHelper.PiOver2 : MathHelper.PiOver2,
+            _ => bridge.HotbarExpanded ? 0f : MathHelper.Pi
+        };
         float chevScale = MathF.Round(16f * s) / 16f * (togglePressed ? PressedIconScale : 1.0f);
         Rectangle src = ToSourceRect(HudAtlasMap.GlyphChevron);
         spriteBatch.Draw(

@@ -125,4 +125,41 @@ public class CoordinateMapperTests
         Assert.False(rect.Contains(10f, 70f));
         Assert.False(rect.Contains(9.9f, 20f));
     }
+
+    [Theory]
+    [InlineData(1.0f, 1.0f, 1f)]
+    [InlineData(1.25f, 1.5f, -1f)]
+    [InlineData(0.75f, 2.0f, -1f)]
+    public void NormScreenUiWorld_RoundTripsFourExtremes_WithRenderScaleZoomAndGravity(
+        float uiScale,
+        float zoom,
+        float gravDir)
+    {
+        // Simulate renderscale (e.g. 1920x864 backbuffer on 2400x1080 surface) without applying UI scale twice.
+        float screenW = 1920f;
+        float screenH = 864f;
+        var vp = new ViewportSnapshot(screenW, screenH, uiScale, zoom, 4200f, 1800f, gravDir);
+
+        PointF[] normExtremes =
+        {
+            new(0f, 0f),
+            new(1f, 0f),
+            new(0f, 1f),
+            new(1f, 1f)
+        };
+
+        foreach (PointF norm in normExtremes)
+        {
+            PointF screen = CoordinateMapper.NormToScreen(norm.X, norm.Y, screenW, screenH);
+            PointF ui = CoordinateMapper.ScreenToUi(screen, uiScale);
+            PointF screenFromUi = CoordinateMapper.UiToScreen(ui, uiScale);
+            Assert.Equal(screen.X, screenFromUi.X, 2);
+            Assert.Equal(screen.Y, screenFromUi.Y, 2);
+
+            PointF world = CoordinateMapper.ScreenToWorld(screenFromUi, vp);
+            PointF backToScreen = CoordinateMapper.WorldToScreen(world, vp);
+            Assert.Equal(screen.X, backToScreen.X, 2);
+            Assert.Equal(screen.Y, backToScreen.Y, 2);
+        }
+    }
 }

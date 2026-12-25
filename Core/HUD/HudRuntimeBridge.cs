@@ -249,6 +249,12 @@ public sealed class HudRuntimeBridge
                 return TouchLayer.Hud;
             }
 
+            if (HudLayoutBuilder.IsHotbarInternalGap(CurrentLayout, screenPos))
+            {
+                control = HudControlId.None;
+                return TouchLayer.Hud;
+            }
+
             if (_minimapRect.Width > 0f && _minimapRect.Height > 0f && _minimapRect.Contains(screenPos.X, screenPos.Y))
                 return TouchLayer.Map;
         }
@@ -832,7 +838,7 @@ public sealed class HudRuntimeBridge
                 break;
 
             case HudControlId.HotbarCollapseToggle:
-                HotbarExpanded = !HotbarExpanded;
+                // Collapse/expand confirmed on Up inside toggle bounds.
                 break;
 
             case HudControlId.ZoomIn:
@@ -856,6 +862,15 @@ public sealed class HudRuntimeBridge
     {
         switch (control)
         {
+            case HudControlId.HotbarCollapseToggle:
+                if (isUp &&
+                    CurrentLayout.HotbarCollapseToggle.IsVisible &&
+                    CurrentLayout.HotbarCollapseToggle.HitRect.Contains(screenPos.X, screenPos.Y))
+                {
+                    HotbarExpanded = !HotbarExpanded;
+                }
+                break;
+
             case HudControlId.MoveStick when _moveStickFingerId == fingerId:
                 _moveStickScreenPos = screenPos;
                 _hasMoveStickUpdate = true;
@@ -912,6 +927,15 @@ public sealed class HudRuntimeBridge
                         if (slot.IsVisible && slot.HitRect.Contains(screenPos.X, screenPos.Y))
                             _pendingHotbarSlot = idx;
                     }
+                }
+                break;
+
+            case HudControlId.HotbarCollapseToggle:
+                if (isUp &&
+                    CurrentLayout.HotbarCollapseToggle.IsVisible &&
+                    CurrentLayout.HotbarCollapseToggle.HitRect.Contains(screenPos.X, screenPos.Y))
+                {
+                    HotbarExpanded = !HotbarExpanded;
                 }
                 break;
 
