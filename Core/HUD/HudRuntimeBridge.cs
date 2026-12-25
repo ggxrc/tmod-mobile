@@ -1,0 +1,1108 @@
+#nullable enable
+using System;
+using System.Collections.Generic;
+using Microsoft.Xna.Framework;
+using Terraria;
+using Terraria.Audio;
+using Terraria.GameInput;
+using Terraria.ID;
+using tModMobile.Common.Config;
+using tModMobile.Domain.Hud;
+using tModMobile.Domain.Input;
+
+namespace tModMobile.Core.HUD;
+
+public sealed class HudRuntimeBridge
+{
+    private readonly Dictionary<long, HudControlId> _fingerControls = new();
+    private readonly HashSet<long> _diagClaimFingers = new();
+    private readonly HashSet<HudControlId> _pressedControls = new();
+    private readonly Dictionary<long, PointF> _mapFingers = new();
+    private readonly MovementStickLogic _moveStick = new();
+
+    private RectF _minimapRect;
+    private long? _moveStickFingerId;
+    private PointF _moveStickScreenPos;
+    private bool _hasMoveStickUpdate;
+
+    private long? _aimStickFingerId;
+    private PointF _aimStickScreenPos;
+    private PointF _aimStickOffset;
+    private PointF _lastAimDir = new(1f, 0f);
+
+    private long? _grappleFingerId;
+    private PointF _grappleOffset;
+    private bool _grappleDragged;
+    private PointF _grappleFireDir;
+
+    private AimUseMode? _sessionAimOverride;
+    private AimUseMode _lastConfigAimUseMode = AimUseMode.ByItemType;
+    private bool _sessionAutoSwing = true;
+    private bool _lastConfigAutoSwing = true;
+
+    private int _lockedNpcIndex = -1;
+    private bool _worldPinchLatch;
+    private bool _mapDragged;
+    private bool _mapPinched;
+    private PointF _pendingMapPanDelta;
+
+    private bool _jumpPressedThisTick;
+    private bool _grappleFiredThisTick;
+    private bool _interactPressedThisTick;
+    private bool _smartCursorPressedThisTick;
+    private bool _quickHealPressedThisTick;
+    private bool _quickManaPressedThisTick;
+    private bool _quickBuffPressedThisTick;
+    private bool _quickMountPressedThisTick;
+    private int _pendingHotbarSlot = -1;
+
+    private bool _prevInjectedAimUseHeld;
+    private bool _prevInjectedInteract;
+    private bool _prevInjectedLeft;
+    private bool _prevInjectedRight;
+    private bool _prevInjectedUp;
+    private bool _prevInjectedDown;
+    private bool _prevInjectedJump;
+    private bool _prevInjectedGrapple;
+    private bool _prevInjectedSmartCursor;
+    private bool _prevInjectedQuickHeal;
+    private bool _prevInjectedQuickMana;
+    private bool _prevInjectedQuickBuff;
+    private bool _prevInjectedQuickMount;
+
+    public HudLayout CurrentLayout { get; private set; } = HudLayoutBuilder.Build(
+        default,
+        default,
+        1f,
+        MovementStickMode.Dynamic,
+        HotbarOrientation.Horizontal,
+        true,
+        0,
+        false,
+        default);
+
+    public bool IsGameplayHudVisible { get; private set; }
+    public bool HotbarExpanded { get; private set; } = true;
+    public bool HasAnyHudClaim => _fingerControls.Count > 0 || _diagClaimFingers.Count > 0;
+
+    public bool HasUiBlockingClaim
+    {
+        get
+        {
+            if (_diagClaimFingers.Count > 0)
+                return true;
+
+            foreach (HudControlId id in _fingerControls.Values)
+            {
+                if (IsUiBlockingControl(id))
+                    return true;
+            }
+
+            return false;
+        }
+    }
+
+    public bool SuppressWorldClick { get; private set; }
+    public bool SuppressRightClick { get; private set; }
+    public InputIntent LastIntent { get; private set; } = InputIntent.Empty;
+    public AimUseMode EffectiveAimMode { get; private set; } = AimUseMode.AimOnly;
+    public bool EffectiveAutoSwing { get; private set; } = true;
+    public MovementStickLogic MoveStick => _moveStick;
+    public bool AimStickActive => _aimStickFingerId.HasValue;
+    public PointF AimStickOffset => _aimStickOffset;
+    public bool GrapplePreviewActive { get; private set; }
+    public PointF GrapplePreviewDir { get; private set; }
+    public int LockedNpcIndex => _lockedNpcIndex;
+
+    public bool IsControlPressed(HudControlId id) => _pressedControls.Contains(id);
+
+    public static bool IsUiBlockingControl(HudControlId id) => id switch
+    {
+        HudControlId.HotbarSlot0 or
+        HudControlId.HotbarSlot1 or
+        HudControlId.HotbarSlot2 or
+        HudControlId.HotbarSlot3 or
+        HudControlId.HotbarSlot4 or
+        HudControlId.HotbarSlot5 or
+        HudControlId.HotbarSlot6 or
+        HudControlId.HotbarSlot7 or
+        HudControlId.HotbarSlot8 or
+        HudControlId.HotbarSlot9 or
+        HudControlId.HotbarCollapseToggle or
+        HudControlId.QuickHeal or
+        HudControlId.QuickMana or
+        HudControlId.QuickBuff or
+        HudControlId.Mount or
+        HudControlId.AimModeToggle or
+        HudControlId.AutoSwingToggle or
+        HudControlId.ZoomIn or
+        HudControlId.ZoomOut or
+        HudControlId.MapCloseX => true,
+        _ => false
+    };
+
+    public void UpdateLayoutAndVisibility(
+        ViewportSnapshot vp,
+        RectF safeArea,
+        float scale,
+        MobileConfig config,
+        bool isTouchMode)
+    {
+        if (config.AimUseMode != _lastConfigAimUseMode)
+        {
+            _sessionAimOverride = null;
+            _lastConfigAimUseMode = config.AimUseMode;
+        }
+
+        if (config.AutoSwingEnabled != _lastConfigAutoSwing)
+        {
+            _sessionAutoSwing = config.AutoSwingEnabled;
+            _lastConfigAutoSwing = config.AutoSwingEnabled;
+        }
+
+        if (!config.ShowDiagnosticOverlay)
+            _diagClaimFingers.Clear();
+
+        Player? player = !Main.gameMenu ? Main.LocalPlayer : null;
+        var ctx = new HudVisibilityContext(
+            ModEnabled: config.Enabled,
+            IsTouchMode: isTouchMode,
+            GameMenu: Main.gameMenu,
+            PlayerInventory: Main.playerInventory,
+            MapFullscreen: Main.mapFullscreen,
+            DrawingPlayerChat: Main.drawingPlayerChat,
+            TalkNpc: player?.talkNPC ?? -1,
+            Chest: player?.chest ?? -1,
+            InGameUiOpen: Main.InGameUI?.CurrentState != null);
+
+        IsGameplayHudVisible = HudVisibilityPolicy.ShouldShowGameplayHud(ctx);
+        EffectiveAutoSwing = _sessionAutoSwing;
+        EffectiveAimMode = ItemUseClassifier.ResolveEffectiveMode(
+            _sessionAimOverride ?? config.AimUseMode,
+            BuildItemUseFacts(player?.HeldItem));
+
+        _minimapRect = (Main.mapEnabled && Main.mapReady && Main.mapStyle == 1 && Main.miniMapWidth > 0 && Main.miniMapHeight > 0)
+            ? new RectF(Main.miniMapX, Main.miniMapY, Main.miniMapWidth, Main.miniMapHeight)
+            : default;
+
+        int selectedSlot = player != null ? player.selectedItem : 0;
+        CurrentLayout = HudLayoutBuilder.Build(
+            vp,
+            safeArea,
+            scale,
+            config.MovementStickMode,
+            config.HotbarOrientation,
+            HotbarExpanded,
+            selectedSlot,
+            config.ShowZoomButtons,
+            _minimapRect);
+
+        if (!IsGameplayHudVisible && _fingerControls.Count > 0)
+            ReleaseGameplayControls(keepMapClose: Main.mapFullscreen);
+    }
+
+    public TouchLayer HitTest(
+        PointF screenPos,
+        bool diagOverlayVisible,
+        RectF hudClaimTestRect,
+        out HudControlId control,
+        out bool isDiagClaim)
+    {
+        control = HudControlId.None;
+        isDiagClaim = false;
+
+        if (Main.mapFullscreen)
+        {
+            if (CurrentLayout.MapCloseX.IsVisible && CurrentLayout.MapCloseX.HitRect.Contains(screenPos.X, screenPos.Y))
+            {
+                control = HudControlId.MapCloseX;
+                return TouchLayer.Hud;
+            }
+
+            return TouchLayer.Map;
+        }
+
+        if (IsGameplayHudVisible)
+        {
+            HudControlId hit = HudLayoutBuilder.HitTestGameplay(CurrentLayout, screenPos);
+            if (hit != HudControlId.None)
+            {
+                control = hit;
+                return TouchLayer.Hud;
+            }
+
+            if (_minimapRect.Width > 0f && _minimapRect.Height > 0f && _minimapRect.Contains(screenPos.X, screenPos.Y))
+                return TouchLayer.Map;
+        }
+
+        if (diagOverlayVisible && hudClaimTestRect.Width > 0f && hudClaimTestRect.Height > 0f &&
+            hudClaimTestRect.Contains(screenPos.X, screenPos.Y))
+        {
+            isDiagClaim = true;
+            return TouchLayer.Hud;
+        }
+
+        return Main.gameMenu ? TouchLayer.Ui : TouchLayer.World;
+    }
+
+    public void ProcessTouchEvent(
+        RawTouchEvent evt,
+        PointF screenPos,
+        TouchLayer owner,
+        HudControlId hitControl,
+        bool isDiagClaim,
+        MobileConfig config)
+    {
+        if (owner == TouchLayer.Map)
+        {
+            ProcessMapTouchEvent(evt, screenPos);
+            return;
+        }
+
+        if (owner != TouchLayer.Hud)
+            return;
+
+        switch (evt.Phase)
+        {
+            case TouchPhase.Down:
+                if (isDiagClaim)
+                {
+                    _diagClaimFingers.Add(evt.FingerId);
+                    return;
+                }
+
+                if (hitControl == HudControlId.None)
+                    return;
+
+                _fingerControls[evt.FingerId] = hitControl;
+                _pressedControls.Add(hitControl);
+                HandleHudDown(evt.FingerId, hitControl, screenPos, config);
+                break;
+
+            case TouchPhase.Move:
+                if (_diagClaimFingers.Contains(evt.FingerId))
+                    return;
+
+                if (_fingerControls.TryGetValue(evt.FingerId, out HudControlId activeCtrl))
+                    HandleHudMove(evt.FingerId, activeCtrl, screenPos);
+                break;
+
+            case TouchPhase.Up:
+            case TouchPhase.Cancel:
+            default:
+                _diagClaimFingers.Remove(evt.FingerId);
+                if (!_fingerControls.Remove(evt.FingerId, out HudControlId released))
+                    return;
+
+                if (!HasFingerForControl(released))
+                    _pressedControls.Remove(released);
+
+                HandleHudRelease(evt.FingerId, released, evt.Phase == TouchPhase.Up);
+                break;
+        }
+    }
+
+    public void OnGesture(GestureEvent gesture)
+    {
+        if (Main.mapFullscreen || !IsGameplayHudVisible || gesture.Owner != TouchLayer.Map)
+            return;
+
+        if (_minimapRect.Width <= 0f || _minimapRect.Height <= 0f)
+            return;
+
+        if (gesture.Kind is GestureKind.Tap or GestureKind.DoubleTap)
+        {
+            Main.mapFullscreen = true;
+            if (!Main.gameMenu && Main.LocalPlayer != null &&
+                (!float.IsFinite(Main.mapFullscreenPos.X) || !float.IsFinite(Main.mapFullscreenPos.Y) ||
+                 Main.mapFullscreenPos.X < 0f || Main.mapFullscreenPos.Y < 0f))
+            {
+                Main.mapFullscreenPos = Main.LocalPlayer.Center / 16f;
+            }
+
+            if (!float.IsFinite(Main.mapFullscreenScale) || Main.mapFullscreenScale <= 0f)
+                Main.mapFullscreenScale = 2.5f;
+
+            SoundEngine.PlaySound(SoundID.MenuOpen);
+        }
+    }
+
+    public void ApplyTick(
+        ViewportSnapshot vp,
+        float scale,
+        MobileConfig config,
+        bool isTouchMode,
+        IReadOnlyCollection<ActiveFinger> activeFingers,
+        GestureRecognizer gestures)
+    {
+        int worldFingerCount = 0;
+        int mapFingerCount = 0;
+        foreach (ActiveFinger finger in activeFingers)
+        {
+            if (finger.Owner == TouchLayer.World)
+                worldFingerCount++;
+            else if (finger.Owner == TouchLayer.Map)
+                mapFingerCount++;
+        }
+
+        float worldPinch = gestures.ComputePinchDelta(activeFingers, scale, TouchLayer.World);
+        if (worldFingerCount >= 2)
+        {
+            _worldPinchLatch = true;
+            if (!Main.mapFullscreen && MathF.Abs(worldPinch) > 0f)
+                Main.GameZoomTarget = MathHelper.Clamp(Main.GameZoomTarget + worldPinch * 0.004f, 1.0f, 2.0f);
+        }
+        else if (worldFingerCount == 0)
+        {
+            _worldPinchLatch = false;
+        }
+
+        float mapPinch = gestures.ComputePinchDelta(activeFingers, scale, TouchLayer.Map);
+        if (Main.mapFullscreen)
+        {
+            if (mapFingerCount >= 2)
+            {
+                _mapPinched = true;
+                if (!float.IsFinite(Main.mapFullscreenScale) || Main.mapFullscreenScale <= 0f)
+                    Main.mapFullscreenScale = 2.5f;
+
+                if (MathF.Abs(mapPinch) > 0f)
+                    Main.mapFullscreenScale = MathHelper.Clamp(Main.mapFullscreenScale * (1f + mapPinch * 0.008f), 1f, 16f);
+
+                PlayerInput.ScrollWheelDelta = 0;
+                PlayerInput.ScrollWheelDeltaForUI = 0;
+            }
+            else if (mapFingerCount == 1 && !_mapPinched &&
+                (MathF.Abs(_pendingMapPanDelta.X) > 0f || MathF.Abs(_pendingMapPanDelta.Y) > 0f))
+            {
+                float invScale = 1f / MathF.Max(0.5f, Main.mapFullscreenScale);
+                float nextX = Main.mapFullscreenPos.X - _pendingMapPanDelta.X * invScale;
+                float nextY = Main.mapFullscreenPos.Y - _pendingMapPanDelta.Y * invScale;
+                float maxX = MathF.Max(10f, Main.maxTilesX - 10f);
+                float maxY = MathF.Max(10f, Main.maxTilesY - 10f);
+                Main.mapFullscreenPos = new Vector2(
+                    MathHelper.Clamp(nextX, 10f, maxX),
+                    MathHelper.Clamp(nextY, 10f, maxY));
+            }
+        }
+        _pendingMapPanDelta = default;
+
+        if (mapFingerCount == 0)
+        {
+            _mapDragged = false;
+            _mapPinched = false;
+        }
+
+        bool mapGestureActive = Main.mapFullscreen && (_mapDragged || _mapPinched || mapFingerCount >= 2);
+        SuppressWorldClick = _worldPinchLatch || worldFingerCount >= 2 || mapGestureActive;
+        SuppressRightClick = mapGestureActive;
+
+        Player? player = (!Main.gameMenu && isTouchMode && config.Enabled) ? Main.LocalPlayer : null;
+        if (player == null || !IsGameplayHudVisible)
+        {
+            ReleaseInjectedMouse();
+            ClearDirectionalAndActionTriggers();
+            ClearOneTickPulses();
+            _prevInjectedAimUseHeld = false;
+            _prevInjectedInteract = false;
+            LastIntent = InputIntent.Empty;
+            return;
+        }
+
+        if (_lockedNpcIndex >= 0 &&
+            (Main.npc == null || _lockedNpcIndex >= Main.npc.Length ||
+             !Main.npc[_lockedNpcIndex].active || !Main.npc[_lockedNpcIndex].CanBeChasedBy()))
+        {
+            _lockedNpcIndex = -1;
+        }
+
+        MovementStickOutput moveOut = default;
+        if (_moveStickFingerId.HasValue && _moveStick.IsActive && _hasMoveStickUpdate)
+            moveOut = _moveStick.OnMove(_moveStickScreenPos, CurrentLayout.MoveStickDragRadius, Environment.TickCount64);
+
+        bool moveLeft = moveOut.MoveLeft;
+        bool moveRight = moveOut.MoveRight;
+        bool moveUp = moveOut.SwipeUpJump;
+        bool moveDown = moveOut.SwipeDownDrop;
+        bool jumpHeld = HasFingerForControl(HudControlId.Jump) || moveOut.SwipeUpJump;
+        bool jumpPressed = _jumpPressedThisTick || (jumpHeld && !_prevInjectedJump);
+        bool dropPlatformHeld = moveOut.SwipeDownDrop;
+
+        Item? heldItem = player.HeldItem;
+        EffectiveAimMode = ItemUseClassifier.ResolveEffectiveMode(
+            _sessionAimOverride ?? config.AimUseMode,
+            BuildItemUseFacts(heldItem));
+        EffectiveAutoSwing = _sessionAutoSwing;
+
+        float aimX = 0f;
+        float aimY = 0f;
+        bool useItemHeld = false;
+        bool autoSwingPulse = false;
+        bool hasAimDirection = false;
+        PointF aimDir = default;
+
+        if (_aimStickFingerId.HasValue)
+        {
+            float dx = _aimStickScreenPos.X - CurrentLayout.AimStick.Center.X;
+            float dy = _aimStickScreenPos.Y - CurrentLayout.AimStick.Center.Y;
+            StickOutput stick = JoystickKinematics.Evaluate(dx, dy, CurrentLayout.AimStickDragRadius, MovementStickLogic.DeadzoneFraction);
+            _aimStickOffset = ClampOffset(dx, dy, CurrentLayout.AimStickDragRadius);
+            aimX = stick.X;
+            aimY = stick.Y;
+
+            if (!stick.InDeadzone)
+            {
+                float len = MathF.Sqrt(stick.X * stick.X + stick.Y * stick.Y);
+                if (len > 0.001f)
+                {
+                    aimDir = new PointF(stick.X / len, stick.Y / len);
+                    _lastAimDir = aimDir;
+                    hasAimDirection = true;
+                }
+
+                if (EffectiveAimMode == AimUseMode.AimAndUse)
+                {
+                    useItemHeld = true;
+                    if (EffectiveAutoSwing && heldItem != null && !heldItem.autoReuse && !heldItem.channel &&
+                        player.itemAnimation == 0 && player.reuseDelay == 0)
+                    {
+                        autoSwingPulse = true;
+                    }
+                }
+            }
+
+            if (_lockedNpcIndex >= 0)
+            {
+                Vector2 toNpc = Main.npc[_lockedNpcIndex].Center - player.Center;
+                float len = toNpc.Length();
+                if (len > 0.001f)
+                {
+                    aimDir = new PointF(toNpc.X / len, toNpc.Y / len);
+                    _lastAimDir = aimDir;
+                    hasAimDirection = true;
+                }
+            }
+        }
+
+        bool grappleFired = _grappleFiredThisTick;
+        bool interactPressed = _interactPressedThisTick;
+        bool smartCursorPressed = _smartCursorPressedThisTick;
+        bool quickHealPressed = _quickHealPressedThisTick;
+        bool quickManaPressed = _quickManaPressedThisTick;
+        bool quickBuffPressed = _quickBuffPressedThisTick;
+        bool quickMountPressed = _quickMountPressedThisTick;
+        int selectedHotbarSlot = _pendingHotbarSlot;
+
+        // Cursor priority when multiple pulses coincide on the same tick: GrappleFired > Interact > AimStick.
+        PointF gDir = default;
+        if (grappleFired)
+        {
+            gDir = NormalizeOrFallback(_grappleFireDir, ResolveCurrentAimOrFacingDir(player));
+            var worldTarget = new PointF(player.Center.X + gDir.X * 240f, player.Center.Y + gDir.Y * 240f);
+            WriteProjectedWorldCursor(worldTarget, vp);
+        }
+        else if (interactPressed)
+        {
+            PointF worldTarget = (Main.SmartInteractX >= 0 && Main.SmartInteractY >= 0)
+                ? new PointF(Main.SmartInteractX * 16f + 8f, Main.SmartInteractY * 16f + 8f)
+                : new PointF(player.Center.X + player.direction * 32f, player.Center.Y);
+            WriteProjectedWorldCursor(worldTarget, vp);
+        }
+        else if (AimStickActive && hasAimDirection && !SuppressWorldClick)
+        {
+            if (_lockedNpcIndex >= 0)
+            {
+                Vector2 npcCenter = Main.npc[_lockedNpcIndex].Center;
+                WriteProjectedWorldCursor(new PointF(npcCenter.X, npcCenter.Y), vp);
+            }
+            else
+            {
+                bool isTool = heldItem != null &&
+                    (heldItem.pick > 0 || heldItem.axe > 0 || heldItem.hammer > 0 ||
+                     heldItem.createTile >= 0 || heldItem.createWall >= 0);
+                float aimRadius = isTool ? 128f : 240f;
+                var worldTarget = new PointF(player.Center.X + aimDir.X * aimRadius, player.Center.Y + aimDir.Y * aimRadius);
+                WriteProjectedWorldCursor(worldTarget, vp);
+            }
+        }
+
+        TriggersSet current = PlayerInput.Triggers.Current;
+        TriggersSet old = PlayerInput.Triggers.Old;
+
+        if (moveLeft || _prevInjectedLeft) { current.Left = moveLeft; old.Left = _prevInjectedLeft; }
+        if (moveRight || _prevInjectedRight) { current.Right = moveRight; old.Right = _prevInjectedRight; }
+        if (moveUp || _prevInjectedUp) { current.Up = moveUp; old.Up = _prevInjectedUp; }
+        if (moveDown || _prevInjectedDown) { current.Down = moveDown; old.Down = _prevInjectedDown; }
+        if (jumpHeld || _prevInjectedJump) { current.Jump = jumpHeld; old.Jump = _prevInjectedJump; }
+        if (grappleFired || _prevInjectedGrapple) { current.Grapple = grappleFired; old.Grapple = _prevInjectedGrapple; }
+        if (smartCursorPressed || _prevInjectedSmartCursor) { current.SmartCursor = smartCursorPressed; old.SmartCursor = _prevInjectedSmartCursor; }
+        if (quickHealPressed || _prevInjectedQuickHeal) { current.QuickHeal = quickHealPressed; old.QuickHeal = _prevInjectedQuickHeal; }
+        if (quickManaPressed || _prevInjectedQuickMana) { current.QuickMana = quickManaPressed; old.QuickMana = _prevInjectedQuickMana; }
+        if (quickBuffPressed || _prevInjectedQuickBuff) { current.QuickBuff = quickBuffPressed; old.QuickBuff = _prevInjectedQuickBuff; }
+        if (quickMountPressed || _prevInjectedQuickMount) { current.QuickMount = quickMountPressed; old.QuickMount = _prevInjectedQuickMount; }
+
+        if (AimStickActive && !SuppressWorldClick)
+        {
+            if (useItemHeld)
+            {
+                Main.mouseLeft = true;
+                Main.mouseLeftRelease = !_prevInjectedAimUseHeld;
+                current.MouseLeft = true;
+                old.MouseLeft = _prevInjectedAimUseHeld;
+                _prevInjectedAimUseHeld = true;
+            }
+            else
+            {
+                Main.mouseLeft = false;
+                Main.mouseLeftRelease = true;
+                current.MouseLeft = false;
+                old.MouseLeft = _prevInjectedAimUseHeld;
+                _prevInjectedAimUseHeld = false;
+            }
+        }
+        else if (_prevInjectedAimUseHeld)
+        {
+            Main.mouseLeft = false;
+            Main.mouseLeftRelease = true;
+            current.MouseLeft = false;
+            old.MouseLeft = true;
+            _prevInjectedAimUseHeld = false;
+        }
+
+        if (interactPressed && !SuppressRightClick)
+        {
+            Main.mouseRight = true;
+            Main.mouseRightRelease = !_prevInjectedInteract;
+            current.MouseRight = true;
+            old.MouseRight = _prevInjectedInteract;
+            _prevInjectedInteract = true;
+        }
+        else if (_prevInjectedInteract)
+        {
+            Main.mouseRight = false;
+            Main.mouseRightRelease = true;
+            current.MouseRight = false;
+            old.MouseRight = true;
+            _prevInjectedInteract = false;
+        }
+
+        _prevInjectedLeft = moveLeft;
+        _prevInjectedRight = moveRight;
+        _prevInjectedUp = moveUp;
+        _prevInjectedDown = moveDown;
+        _prevInjectedJump = jumpHeld;
+        _prevInjectedGrapple = grappleFired;
+        _prevInjectedSmartCursor = smartCursorPressed;
+        _prevInjectedQuickHeal = quickHealPressed;
+        _prevInjectedQuickMana = quickManaPressed;
+        _prevInjectedQuickBuff = quickBuffPressed;
+        _prevInjectedQuickMount = quickMountPressed;
+
+        ClearOneTickPulses();
+
+        LastIntent = new InputIntent(
+            MoveX: moveOut.MoveX,
+            MoveY: moveOut.MoveY,
+            JumpHeld: jumpHeld,
+            JumpPressed: jumpPressed,
+            UseItemHeld: useItemHeld && !SuppressWorldClick,
+            AimX: aimX,
+            AimY: aimY,
+            MoveLeft: moveLeft,
+            MoveRight: moveRight,
+            MoveUp: moveUp,
+            MoveDown: moveDown,
+            DropPlatformHeld: dropPlatformHeld,
+            GrappleFired: grappleFired,
+            GrappleAimX: gDir.X,
+            GrappleAimY: gDir.Y,
+            InteractPressed: interactPressed,
+            SmartCursorPressed: smartCursorPressed,
+            LockOnPressed: false,
+            QuickHealPressed: quickHealPressed,
+            QuickManaPressed: quickManaPressed,
+            QuickBuffPressed: quickBuffPressed,
+            QuickMountPressed: quickMountPressed,
+            SelectedHotbarSlot: selectedHotbarSlot,
+            AutoSwingPulse: autoSwingPulse && !SuppressWorldClick);
+    }
+
+    public void Reset()
+    {
+        if (!Main.dedServ)
+            ReleaseInjectedMouse();
+
+        _fingerControls.Clear();
+        _diagClaimFingers.Clear();
+        _pressedControls.Clear();
+        _mapFingers.Clear();
+        _moveStick.Reset();
+        _moveStickFingerId = null;
+        _moveStickScreenPos = default;
+        _hasMoveStickUpdate = false;
+        _aimStickFingerId = null;
+        _aimStickScreenPos = default;
+        _aimStickOffset = default;
+        _grappleFingerId = null;
+        _grappleOffset = default;
+        _grappleDragged = false;
+        _grappleFireDir = default;
+        GrapplePreviewActive = false;
+        GrapplePreviewDir = default;
+        _sessionAimOverride = null;
+        _lockedNpcIndex = -1;
+        _worldPinchLatch = false;
+        _mapDragged = false;
+        _mapPinched = false;
+        _pendingMapPanDelta = default;
+        SuppressWorldClick = false;
+        SuppressRightClick = false;
+        ClearOneTickPulses();
+        _prevInjectedAimUseHeld = false;
+        _prevInjectedInteract = false;
+        _prevInjectedLeft = false;
+        _prevInjectedRight = false;
+        _prevInjectedUp = false;
+        _prevInjectedDown = false;
+        _prevInjectedJump = false;
+        _prevInjectedGrapple = false;
+        _prevInjectedSmartCursor = false;
+        _prevInjectedQuickHeal = false;
+        _prevInjectedQuickMana = false;
+        _prevInjectedQuickBuff = false;
+        _prevInjectedQuickMount = false;
+        LastIntent = InputIntent.Empty;
+    }
+
+    private void ProcessMapTouchEvent(RawTouchEvent evt, PointF screenPos)
+    {
+        switch (evt.Phase)
+        {
+            case TouchPhase.Down:
+                _mapFingers[evt.FingerId] = screenPos;
+                break;
+
+            case TouchPhase.Move:
+                if (_mapFingers.TryGetValue(evt.FingerId, out PointF last))
+                {
+                    float dx = screenPos.X - last.X;
+                    float dy = screenPos.Y - last.Y;
+                    if (Main.mapFullscreen && _mapFingers.Count == 1 && !_mapPinched && (dx * dx + dy * dy > 0.25f))
+                    {
+                        _mapDragged = true;
+                        _pendingMapPanDelta = new PointF(_pendingMapPanDelta.X + dx, _pendingMapPanDelta.Y + dy);
+                    }
+                }
+                _mapFingers[evt.FingerId] = screenPos;
+                break;
+
+            case TouchPhase.Up:
+            case TouchPhase.Cancel:
+            default:
+                _mapFingers.Remove(evt.FingerId);
+                if (_mapFingers.Count == 0)
+                {
+                    _mapDragged = false;
+                    _mapPinched = false;
+                }
+                break;
+        }
+    }
+
+    private void HandleHudDown(long fingerId, HudControlId control, PointF screenPos, MobileConfig config)
+    {
+        switch (control)
+        {
+            case HudControlId.MoveStick:
+                _moveStickFingerId = fingerId;
+                _moveStickScreenPos = screenPos;
+                _hasMoveStickUpdate = true;
+                _moveStick.OnDown(screenPos, CurrentLayout.MoveMode, CurrentLayout.MoveStick.Center);
+                break;
+
+            case HudControlId.AimStick:
+                _aimStickFingerId = fingerId;
+                _aimStickScreenPos = screenPos;
+                _aimStickOffset = ClampOffset(
+                    screenPos.X - CurrentLayout.AimStick.Center.X,
+                    screenPos.Y - CurrentLayout.AimStick.Center.Y,
+                    CurrentLayout.AimStickDragRadius);
+                break;
+
+            case HudControlId.Jump:
+                _jumpPressedThisTick = true;
+                break;
+
+            case HudControlId.Grapple:
+                if (config.GrappleMode == GrappleMode.OneTap)
+                {
+                    _grappleFiredThisTick = true;
+                    _grappleFireDir = ResolveCurrentAimOrFacingDir(Main.LocalPlayer);
+                    GrapplePreviewActive = false;
+                }
+                else
+                {
+                    _grappleFingerId = fingerId;
+                    _grappleOffset = default;
+                    _grappleDragged = false;
+                    GrapplePreviewActive = false;
+                    GrapplePreviewDir = ResolveCurrentAimOrFacingDir(Main.LocalPlayer);
+                }
+                break;
+
+            case HudControlId.Interact:
+                _interactPressedThisTick = true;
+                break;
+
+            case HudControlId.SmartCursor:
+                _smartCursorPressedThisTick = true;
+                break;
+
+            case HudControlId.LockOn:
+                CycleLockOnTarget();
+                break;
+
+            case HudControlId.AimModeToggle:
+                _sessionAimOverride = EffectiveAimMode == AimUseMode.AimAndUse
+                    ? AimUseMode.AimOnly
+                    : AimUseMode.AimAndUse;
+                EffectiveAimMode = _sessionAimOverride.Value;
+                break;
+
+            case HudControlId.AutoSwingToggle:
+                _sessionAutoSwing = !_sessionAutoSwing;
+                EffectiveAutoSwing = _sessionAutoSwing;
+                break;
+
+            case HudControlId.QuickHeal:
+                _quickHealPressedThisTick = true;
+                break;
+
+            case HudControlId.QuickMana:
+                _quickManaPressedThisTick = true;
+                break;
+
+            case HudControlId.QuickBuff:
+                _quickBuffPressedThisTick = true;
+                break;
+
+            case HudControlId.Mount:
+                _quickMountPressedThisTick = true;
+                break;
+
+            case HudControlId.HotbarSlot0:
+            case HudControlId.HotbarSlot1:
+            case HudControlId.HotbarSlot2:
+            case HudControlId.HotbarSlot3:
+            case HudControlId.HotbarSlot4:
+            case HudControlId.HotbarSlot5:
+            case HudControlId.HotbarSlot6:
+            case HudControlId.HotbarSlot7:
+            case HudControlId.HotbarSlot8:
+            case HudControlId.HotbarSlot9:
+                _pendingHotbarSlot = control - HudControlId.HotbarSlot0;
+                break;
+
+            case HudControlId.HotbarCollapseToggle:
+                HotbarExpanded = !HotbarExpanded;
+                break;
+
+            case HudControlId.ZoomIn:
+                Main.GameZoomTarget = MathHelper.Clamp(Main.GameZoomTarget + 0.25f, 1.0f, 2.0f);
+                break;
+
+            case HudControlId.ZoomOut:
+                Main.GameZoomTarget = MathHelper.Clamp(Main.GameZoomTarget - 0.25f, 1.0f, 2.0f);
+                break;
+
+            case HudControlId.MapCloseX:
+                break;
+        }
+    }
+
+    private void HandleHudMove(long fingerId, HudControlId control, PointF screenPos)
+    {
+        switch (control)
+        {
+            case HudControlId.MoveStick when _moveStickFingerId == fingerId:
+                _moveStickScreenPos = screenPos;
+                _hasMoveStickUpdate = true;
+                break;
+
+            case HudControlId.AimStick when _aimStickFingerId == fingerId:
+                _aimStickScreenPos = screenPos;
+                _aimStickOffset = ClampOffset(
+                    screenPos.X - CurrentLayout.AimStick.Center.X,
+                    screenPos.Y - CurrentLayout.AimStick.Center.Y,
+                    CurrentLayout.AimStickDragRadius);
+                break;
+
+            case HudControlId.Grapple when _grappleFingerId == fingerId:
+                float dx = screenPos.X - CurrentLayout.Grapple.Center.X;
+                float dy = screenPos.Y - CurrentLayout.Grapple.Center.Y;
+                float radius = CurrentLayout.AimStickDragRadius;
+                StickOutput stick = JoystickKinematics.Evaluate(dx, dy, radius, MovementStickLogic.DeadzoneFraction);
+                _grappleOffset = ClampOffset(dx, dy, radius);
+                if (!stick.InDeadzone)
+                {
+                    _grappleDragged = true;
+                    GrapplePreviewActive = true;
+                    GrapplePreviewDir = NormalizeOrFallback(new PointF(stick.X, stick.Y), ResolveCurrentAimOrFacingDir(Main.LocalPlayer));
+                }
+                else
+                {
+                    GrapplePreviewActive = false;
+                }
+                break;
+        }
+    }
+
+    private void HandleHudRelease(long fingerId, HudControlId control, bool isUp)
+    {
+        switch (control)
+        {
+            case HudControlId.MoveStick when _moveStickFingerId == fingerId:
+                _moveStick.OnUp();
+                _moveStickFingerId = null;
+                _hasMoveStickUpdate = false;
+                break;
+
+            case HudControlId.AimStick when _aimStickFingerId == fingerId:
+                _aimStickFingerId = null;
+                _aimStickOffset = default;
+                break;
+
+            case HudControlId.Grapple when _grappleFingerId == fingerId:
+                if (isUp)
+                {
+                    _grappleFiredThisTick = true;
+                    _grappleFireDir = _grappleDragged ? GrapplePreviewDir : ResolveCurrentAimOrFacingDir(Main.LocalPlayer);
+                }
+                _grappleFingerId = null;
+                _grappleOffset = default;
+                _grappleDragged = false;
+                GrapplePreviewActive = false;
+                break;
+
+            case HudControlId.MapCloseX when isUp && Main.mapFullscreen:
+                Main.mapFullscreen = false;
+                SoundEngine.PlaySound(SoundID.MenuClose);
+                break;
+        }
+    }
+
+    private void ReleaseGameplayControls(bool keepMapClose)
+    {
+        if (!keepMapClose)
+        {
+            _fingerControls.Clear();
+            _pressedControls.Clear();
+        }
+        else
+        {
+            var toRemove = new List<long>();
+            foreach (var pair in _fingerControls)
+            {
+                if (pair.Value != HudControlId.MapCloseX)
+                    toRemove.Add(pair.Key);
+            }
+
+            foreach (long id in toRemove)
+                _fingerControls.Remove(id);
+
+            _pressedControls.RemoveWhere(c => c != HudControlId.MapCloseX);
+        }
+
+        _moveStick.OnUp();
+        _moveStickFingerId = null;
+        _hasMoveStickUpdate = false;
+        _aimStickFingerId = null;
+        _aimStickOffset = default;
+        _grappleFingerId = null;
+        _grappleOffset = default;
+        _grappleDragged = false;
+        GrapplePreviewActive = false;
+    }
+
+    private void CycleLockOnTarget()
+    {
+        Player? player = !Main.gameMenu ? Main.LocalPlayer : null;
+        if (player == null || Main.npc == null)
+        {
+            _lockedNpcIndex = -1;
+            return;
+        }
+
+        float viewLeft = Main.screenPosition.X;
+        float viewTop = Main.screenPosition.Y;
+        float viewRight = viewLeft + Main.screenWidth;
+        float viewBottom = viewTop + Main.screenHeight;
+
+        int nextIndex = -1;
+        float bestDistSq = float.MaxValue;
+        float currentDistSq = float.MaxValue;
+
+        if (_lockedNpcIndex >= 0 && _lockedNpcIndex < Main.npc.Length &&
+            Main.npc[_lockedNpcIndex].active && Main.npc[_lockedNpcIndex].CanBeChasedBy())
+        {
+            currentDistSq = Vector2.DistanceSquared(player.Center, Main.npc[_lockedNpcIndex].Center);
+        }
+
+        int fallbackNearest = -1;
+        float fallbackDistSq = float.MaxValue;
+
+        for (int i = 0; i < Main.npc.Length; i++)
+        {
+            NPC npc = Main.npc[i];
+            if (!npc.active || !npc.CanBeChasedBy())
+                continue;
+
+            Vector2 center = npc.Center;
+            if (center.X < viewLeft || center.X > viewRight || center.Y < viewTop || center.Y > viewBottom)
+                continue;
+
+            float distSq = Vector2.DistanceSquared(player.Center, center);
+            if (distSq < fallbackDistSq)
+            {
+                fallbackDistSq = distSq;
+                fallbackNearest = i;
+            }
+
+            if (_lockedNpcIndex >= 0 && i != _lockedNpcIndex &&
+                (distSq > currentDistSq || (distSq == currentDistSq && i > _lockedNpcIndex)) &&
+                distSq < bestDistSq)
+            {
+                bestDistSq = distSq;
+                nextIndex = i;
+            }
+        }
+
+        _lockedNpcIndex = _lockedNpcIndex < 0 ? fallbackNearest : nextIndex;
+    }
+
+    private void ReleaseInjectedMouse()
+    {
+        if (_prevInjectedAimUseHeld)
+        {
+            Main.mouseLeft = false;
+            Main.mouseLeftRelease = true;
+            PlayerInput.Triggers.Current.MouseLeft = false;
+            PlayerInput.Triggers.Old.MouseLeft = false;
+        }
+
+        if (_prevInjectedInteract)
+        {
+            Main.mouseRight = false;
+            Main.mouseRightRelease = true;
+            PlayerInput.Triggers.Current.MouseRight = false;
+            PlayerInput.Triggers.Old.MouseRight = false;
+        }
+    }
+
+    private void ClearDirectionalAndActionTriggers()
+    {
+        TriggersSet current = PlayerInput.Triggers.Current;
+        TriggersSet old = PlayerInput.Triggers.Old;
+
+        if (_prevInjectedLeft) { current.Left = false; old.Left = true; _prevInjectedLeft = false; }
+        if (_prevInjectedRight) { current.Right = false; old.Right = true; _prevInjectedRight = false; }
+        if (_prevInjectedUp) { current.Up = false; old.Up = true; _prevInjectedUp = false; }
+        if (_prevInjectedDown) { current.Down = false; old.Down = true; _prevInjectedDown = false; }
+        if (_prevInjectedJump) { current.Jump = false; old.Jump = true; _prevInjectedJump = false; }
+        if (_prevInjectedGrapple) { current.Grapple = false; old.Grapple = true; _prevInjectedGrapple = false; }
+        if (_prevInjectedSmartCursor) { current.SmartCursor = false; old.SmartCursor = true; _prevInjectedSmartCursor = false; }
+        if (_prevInjectedQuickHeal) { current.QuickHeal = false; old.QuickHeal = true; _prevInjectedQuickHeal = false; }
+        if (_prevInjectedQuickMana) { current.QuickMana = false; old.QuickMana = true; _prevInjectedQuickMana = false; }
+        if (_prevInjectedQuickBuff) { current.QuickBuff = false; old.QuickBuff = true; _prevInjectedQuickBuff = false; }
+        if (_prevInjectedQuickMount) { current.QuickMount = false; old.QuickMount = true; _prevInjectedQuickMount = false; }
+    }
+
+    private void ClearOneTickPulses()
+    {
+        _jumpPressedThisTick = false;
+        _grappleFiredThisTick = false;
+        _interactPressedThisTick = false;
+        _smartCursorPressedThisTick = false;
+        _quickHealPressedThisTick = false;
+        _quickManaPressedThisTick = false;
+        _quickBuffPressedThisTick = false;
+        _quickMountPressedThisTick = false;
+        _pendingHotbarSlot = -1;
+    }
+
+    private bool HasFingerForControl(HudControlId control)
+    {
+        foreach (HudControlId active in _fingerControls.Values)
+        {
+            if (active == control)
+                return true;
+        }
+
+        return false;
+    }
+
+    private PointF ResolveCurrentAimOrFacingDir(Player? player)
+    {
+        if (MathF.Abs(_lastAimDir.X) > 0.001f || MathF.Abs(_lastAimDir.Y) > 0.001f)
+            return _lastAimDir;
+
+        float dirX = player != null && player.direction < 0 ? -1f : 1f;
+        return new PointF(dirX, 0f);
+    }
+
+    private static ItemUseFacts BuildItemUseFacts(Item? item)
+    {
+        if (item == null || item.type <= 0)
+            return default;
+
+        bool isTorch = (item.type < ItemID.Sets.Torches.Length && ItemID.Sets.Torches[item.type]) ||
+            item.createTile == TileID.Torches;
+
+        return new ItemUseFacts(
+            Type: item.type,
+            Damage: item.damage,
+            Pick: item.pick,
+            Axe: item.axe,
+            Hammer: item.hammer,
+            CreateTile: item.createTile,
+            CreateWall: item.createWall,
+            FishingPole: item.fishingPole,
+            Channel: item.channel,
+            HealLife: item.healLife,
+            HealMana: item.healMana,
+            BuffType: item.buffType,
+            MountType: item.mountType,
+            Consumable: item.consumable,
+            IsTorch: isTorch);
+    }
+
+    private static void WriteProjectedWorldCursor(PointF worldTarget, ViewportSnapshot vp)
+    {
+        PointF screen = CoordinateMapper.WorldToScreen(worldTarget, vp);
+        int sx = (int)MathF.Round(screen.X);
+        int sy = (int)MathF.Round(screen.Y);
+        Main.mouseX = sx;
+        Main.mouseY = sy;
+        PlayerInput.MouseX = sx;
+        PlayerInput.MouseY = sy;
+    }
+
+    private static PointF ClampOffset(float dx, float dy, float maxRadius)
+    {
+        if (!float.IsFinite(dx) || !float.IsFinite(dy) || !float.IsFinite(maxRadius) || maxRadius <= 0.001f)
+            return default;
+
+        float len = MathF.Sqrt(dx * dx + dy * dy);
+        if (len <= maxRadius)
+            return new PointF(dx, dy);
+
+        float factor = maxRadius / len;
+        return new PointF(dx * factor, dy * factor);
+    }
+
+    private static PointF NormalizeOrFallback(PointF dir, PointF fallback)
+    {
+        float len = MathF.Sqrt(dir.X * dir.X + dir.Y * dir.Y);
+        return len > 0.001f ? new PointF(dir.X / len, dir.Y / len) : fallback;
+    }
+}
