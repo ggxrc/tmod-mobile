@@ -21,19 +21,25 @@ namespace tModMobile.Core.Editor;
 
 public static class ModKeybindBridge
 {
-    public static IReadOnlyDictionary<string, List<ModKeybind>> GetGroupedKeybinds()
+    public static IReadOnlyDictionary<string, List<string>> GetGroupedKeybinds()
     {
-        var grouped = new Dictionary<string, List<ModKeybind>>(StringComparer.OrdinalIgnoreCase);
-        foreach (ModKeybind keybind in KeybindLoader.Keybinds)
+        var grouped = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var mode = PlayerInput.CurrentProfile?.InputModes[Terraria.GameInput.InputMode.Keyboard];
+        if (mode == null)
+            return grouped;
+
+        foreach (string key in mode.KeyStatus.Keys)
         {
-            string modName = keybind.Mod?.Name ?? "Unknown";
-            if (!grouped.TryGetValue(modName, out List<ModKeybind>? list))
+            int slash = key.IndexOf('/');
+            string modName = slash > 0 ? key.Substring(0, slash) : "Vanilla";
+            string bindName = slash > 0 ? key.Substring(slash + 1) : key;
+            if (!grouped.TryGetValue(modName, out List<string>? list))
             {
-                list = new List<ModKeybind>();
+                list = new List<string>();
                 grouped[modName] = list;
             }
 
-            list.Add(keybind);
+            list.Add(bindName);
         }
 
         return grouped;
@@ -41,18 +47,16 @@ public static class ModKeybindBridge
 
     public static void FireKeybind(string modName, string keybindName)
     {
-        foreach (ModKeybind keybind in KeybindLoader.Keybinds)
-        {
-            if (keybind.Mod != null &&
-                keybind.Mod.Name.Equals(modName, StringComparison.OrdinalIgnoreCase) &&
-                keybind.Name.Equals(keybindName, StringComparison.OrdinalIgnoreCase))
-            {
-                List<string> assigned = keybind.GetAssignedKeys();
-                if (assigned.Count > 0)
-                    PlayerInput.Triggers.Current.KeyStatus[assigned[0]] = true;
-                return;
-            }
-        }
+        var mode = PlayerInput.CurrentProfile?.InputModes[Terraria.GameInput.InputMode.Keyboard];
+        if (mode == null)
+            return;
+
+        string fullKey = modName.Equals("Vanilla", StringComparison.OrdinalIgnoreCase)
+            ? keybindName
+            : $"{modName}/{keybindName}";
+
+        if (mode.KeyStatus.TryGetValue(fullKey, out List<string>? assigned) && assigned.Count > 0)
+            PlayerInput.Triggers.Current.KeyStatus[assigned[0]] = true;
     }
 }
 
@@ -174,13 +178,14 @@ public sealed class TouchControlsEditorSystem : ModSystem
         {
             spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, null, null);
             var panelRect = new Rectangle(Main.screenWidth / 2 - 260, 24, 520, 40);
-            spriteBatch.Draw(atlas, panelRect, HudAtlasMap.ToXnaRectangle(HudAtlasMap.PanelFill), new Color(20, 28, 48, 220));
+            AtlasRect pill = HudAtlasMap.BadgePill;
+            spriteBatch.Draw(atlas, panelRect, new Rectangle(pill.X, pill.Y, pill.Width, pill.Height), new Color(20, 28, 48, 220));
             spriteBatch.DrawString(font, header, new Vector2(panelRect.X + 12, panelRect.Y + 10), Color.White);
         }
         finally
         {
             spriteBatch.End();
-            spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, Main.SamplerStateForUI, null, null);
+            spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, null, null);
         }
     }
 }
