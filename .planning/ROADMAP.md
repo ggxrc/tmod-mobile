@@ -114,6 +114,36 @@ Plans:
   4. Editing, canceling, saving and reloading profiles work with mod keybinds. V9 guides chat, keyboard and focus. Native and third-party screens stay operable with touch and physical input.
   5. The original atlas, safe area, single-owner input and client-only package pass automated checks in CI and visual and functional checks on SM-A736B. Source media and private test data stay out of Git and the mod.
 
+**Plans**: 13 plans
+
+Plans:
+**Onda 1**
+- [ ] 06-01-PLAN.md — Publicar o atlas autoral com diagnóstico legível e pacote limpo
+- [ ] 06-02-PLAN.md — Resolver o dono de cada toque antes de injetar comandos
+
+**Onda 2**
+- [ ] 06-03-PLAN.md — Abrir uma única navegação do título até a entrada no mundo
+- [ ] 06-04-PLAN.md — Exibir a barra 2×5 sem deslocar perfis anteriores
+
+**Onda 3**
+- [ ] 06-05-PLAN.md — Navegar em telas de mods, usar o cursor e editar texto sem duplicação
+- [ ] 06-06-PLAN.md — Jogar com dois analógicos, ações rápidas e zoom independente no mapa
+
+**Onda 4**
+- [ ] 06-07-PLAN.md — Criar personagem e mundo, pausar e ajustar controles em ambas as origens
+- [ ] 06-08-PLAN.md — Selecionar na mochila 10×5, andar e usar somente por comando deliberado
+- [ ] 06-09-PLAN.md — Editar, cancelar e gravar a coleção de perfis sem perder preferências
+
+**Onda 5**
+- [ ] 06-10-PLAN.md — Mover, dividir e equipar itens e navegar nas abas contextuais
+- [ ] 06-11-PLAN.md — Pré-visualizar controles e acionar atalhos reais de mods
+
+**Onda 6**
+- [ ] 06-12-PLAN.md — Fabricar itens, operar baús e negociar com confirmação pelo preço real
+
+**Onda 7**
+- [ ] 06-13-PLAN.md — Validar a build cliente do mesmo SHA no RAL e registrar evidência por tela
+
 ## Progress
 
 **Execution Order:**
@@ -126,7 +156,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons | 1/1 | Complete (functional) | 2026-12-25 |
 | 4. Universal Mod UI Adapter, Virtual Keyboard & Virtual Cursor Fallback | 1/1 | Complete (functional) | 2026-12-25 |
 | 5. Faithful Mobile Inventory, Containers & Menus | 1/1 | Complete (functional) | 2026-12-25 |
-| 6. Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out) | 0/0 | Awaiting photos | - |
+| 6. Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out) | 0/13 | Planned | - |
 
 ---
 *Roadmap created: 2026-12-24*

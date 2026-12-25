@@ -29,22 +29,81 @@ created: "2026-12-25"
 
 ## Per-Task Verification Map
 
-Os filtros indicam classes para a execução em CI com `--filter FullyQualifiedName~NomeDaClasse`. A verificação por tarefa deve distinguir provas de comportamento dos testes estáticos.
+Cada linha exige o comando local do plano e o resultado do caminho real. A coluna de provas nomeia classes da suíte completa em Actions. Para repetir um recorte no runner, acrescentar `--filter FullyQualifiedName~NomeDaClasse` ao comando acima. Conferir os casos executados no log. Sucesso sem testes relevantes é inconclusivo. A verificação estática não comprova a integração com o jogo. O primeiro corte de cada plano precisa de prova antes da ampliação.
 
-| Frente | Requisitos | Verificação | Risco coberto | Estado |
-|---|---|---|---|---|
-| Roteamento | INPT-01–05, MODU-02 | FingerRouterTests, InputModePolicyTests e GestureRecognizerTests | Um dono por dedo, transição, cancelamento, clique duplicado | Pendente |
-| Atlas | BUILD-01–02, VISL-01 | Invariantes + HudLayoutBuilderTests + regeneração comparada na CI | Recortes divergentes, arquivo privado no pacote | Pendente |
-| HUD, mapa | HUD-01–07, INPT-03 | HudLayoutBuilderTests, HudVisibilityPolicyTests e CoordinateMapperTests | Toque deslocado, ataque residual e colisão | Pendente |
-| Editor | EDIT-01–03 | EditorSessionStateTests e LayoutProfileStoreTests | Cancelamento, perfil antigo, chave ausente e soltura | Pendente |
-| Adaptador de mods | MODU-01–05 | ModUiDomainTests | Foco, exposição de texto, captura e perda de camada | Pendente |
-| Telas e transações | SCRN-01–04 | MobileScreensDomainTests | Slot errado, favorito, preço alterado, confirmação antiga, repetição e rolagem | Pendente |
+| Tarefa | Onda | Requisitos | Prova | Caminho e risco | Estado |
+|---|---|---|---|---|---|
+| 06-01-1 | 1 | VISL-01, INPT-05 | HudLayoutBuilderTests | Mostrar um dedo no diagnóstico sobre painel em nove partes | Pendente |
+| 06-01-2 | 1 | VISL-01 | HudLayoutBuilderTests + PNG e recortes | Disponibilizar glifos originais e a moldura dos painéis | Pendente |
+| 06-01-3 | 1 | BUILD-01, BUILD-02 | HudLayoutBuilderTests + Git e pacote | Bloquear artefatos privados e publicar o cliente testado | Pendente |
+| 06-02-1 | 1 | INPT-01, INPT-02, MODU-02 | FingerRouterTests + GestureRecognizerTests | Tocar a mochila já aberta uma vez sem acionar o mundo | Pendente |
+| 06-02-2 | 1 | INPT-02, HUD-07 | ModUiDomainTests | Impedir uso residual no movimento e nas transições | Pendente |
+| 06-02-3 | 1 | INPT-01, INPT-03, INPT-04 | InputModePolicyTests | Preservar a troca manual e automática com SDL ou ponteiro | Pendente |
+| 06-03-1 | 2 | SCRN-04, INPT-02 | MobileScreensDomainTests + A1 no RAL | Abrir a seleção pelo título com diagnóstico desligado | Pendente |
+| 06-03-2 | 2 | SCRN-04, MODU-03 | MobileScreensDomainTests | Navegar entre todas as opções e fichas em listas recortadas | Pendente |
+| 06-03-3 | 2 | SCRN-04, VISL-01 | MobileScreensDomainTests | Distinguir geração, carga de mundo existente e erros | Pendente |
+| 06-04-1 | 2 | HUD-05, EDIT-02 | HudLayoutBuilderTests | Selecionar o slot inferior esquerdo da barra nova e conservar a base anterior | Pendente |
+| 06-04-2 | 2 | INPT-03, HUD-04, HUD-05 | HudLayoutBuilderTests | Acomodar todo o grupo de controles e reservar a grade maior | Pendente |
+| 06-04-3 | 2 | HUD-05, VISL-01 | HudLayoutBuilderTests + CoordinateMapperTests | Recolher a barra e selecionar sem vazar clique | Pendente |
+| 06-05-1 | 3 | MODU-01, MODU-02, MODU-03 | ModUiDomainTests | Rolar uma lista de mods até Voltar e tocar uma vez | Pendente |
+| 06-05-2 | 3 | MODU-05, INPT-02 | ModUiDomainTests | Inspecionar uma dica e soltar um arraste virtual | Pendente |
+| 06-05-3 | 3 | MODU-04, VISL-01 | ModUiDomainTests | Editar pelo IME e enviar uma mensagem local uma vez | Pendente |
+| 06-06-1 | 3 | HUD-01, HUD-03, HUD-04, HUD-05, VISL-01 | HudLayoutBuilderTests | Andar e acionar cura pela esquerda no novo layout | Pendente |
+| 06-06-2 | 3 | HUD-01, HUD-02, HUD-03, HUD-07 | ItemUseClassifierTests + MovementStickLogicTests e CooldownMathTests | Combinar salto, mira, uso, gancho e efeitos nativos | Pendente |
+| 06-06-3 | 3 | HUD-06, INPT-02, INPT-03 | GestureRecognizerTests | Ampliar mundo e mapa sem misturar as câmeras | Pendente |
+| 06-07-1 | 4 | SCRN-04, MODU-04 | ModUiDomainTests | Criar um personagem pela seleção e voltar com o nome preservado | Pendente |
+| 06-07-2 | 4 | SCRN-04, EDIT-01, HUD-07 | ModUiDomainTests | Criar mundo e operar pausa sem sobrepor dois menus | Pendente |
+| 06-07-3 | 4 | SCRN-04, MODU-03, VISL-01 | ModUiDomainTests | Alternar categorias de ajustes e retornar à origem | Pendente |
+| 06-08-1 | 4 | SCRN-01, SCRN-02, MODU-01, HUD-05 | MobileScreensDomainTests | Selecionar uma pilha fora da barra e ler o resumo | Pendente |
+| 06-08-2 | 4 | HUD-01, HUD-07, INPT-03 | HudVisibilityPolicyTests | Manter apenas movimento e salto na mochila comum | Pendente |
+| 06-08-3 | 4 | SCRN-02, INPT-02 | MobileScreensDomainTests | Usar apenas a seleção confirmada no comando contextual | Pendente |
+| 06-09-1 | 4 | EDIT-01, MODU-04 | EditorSessionStateTests | Criar e nomear um perfil pelo editor, depois cancelar | Pendente |
+| 06-09-2 | 4 | EDIT-02, HUD-05 | LayoutProfileStoreTests + EditorSessionStateTests | Aplicar, reabrir e proteger o último arquivo válido | Pendente |
+| 06-10-1 | 5 | SCRN-02 | MobileScreensDomainTests | Arrastar uma pilha para um destino livre e cancelar fora da grade | Pendente |
+| 06-10-2 | 5 | SCRN-02 | MobileScreensDomainTests | Favoritar, dividir, ordenar e descartar sob confirmação | Pendente |
+| 06-10-3 | 5 | SCRN-01, SCRN-02, HUD-07, MODU-01 | MobileScreensDomainTests | Equipar, trocar conjuntos e abrir abas do cliente | Pendente |
+| 06-11-1 | 5 | EDIT-01, MODU-04 | EditorSessionStateTests | Abrir a prévia pelo ModConfig no título e no jogo | Pendente |
+| 06-11-2 | 5 | EDIT-01, EDIT-02 | EditorSessionStateTests | Arrastar, ajustar e restaurar cada tipo de controle | Pendente |
+| 06-11-3 | 5 | EDIT-03, INPT-02, VISL-01 | LayoutProfileStoreTests | Vincular um atalho sem tecla física e liberar ao encerrar | Pendente |
+| 06-12-1 | 6 | SCRN-01, SCRN-03 | MobileScreensDomainTests | Fabricar uma unidade e manter a pressão para repetir | Pendente |
+| 06-12-2 | 6 | SCRN-02, SCRN-03, HUD-07 | MobileScreensDomainTests | Transferir entre mochila e baú e executar as quatro ações | Pendente |
+| 06-12-3 | 6 | SCRN-03 | MobileScreensDomainTests | Comprar e vender com a oferta completa revalidada | Pendente |
+| 06-13-1 | 7 | BUILD-01, BUILD-02 | HudLayoutBuilderTests + SHA e artefato | Comprovar o caminho do artefato até a seleção real | Pendente |
+| 06-13-2 | 7 | 27 IDs e U1–U13 | git diff --check HEAD + roteiro RAL | Percorrer todas as superfícies e registrar diferenças de forma anônima | Pendente |
 
 ## Wave 0 Requirements
 
-- [ ] Ampliar as classes existentes no primeiro corte de cada frente. Especificar exemplos de borda antes de alterar a regra. Não instalar ferramentas no telefone.
-- [ ] Comprovar em uma rota real de menu onde o desenho ocorre com diagnóstico desligado e como o controle consome o toque. Mapear geração separadamente da entrada em mundo existente.
-- [ ] Comparar PNG e mapa de recortes com o gerador e excluir mídia local de Git e do pacote. Verificar falha com atlas indisponível.
+Estes casos pertencem às tarefas indicadas. Escrever os exemplos antes das regras e registrar o resultado no SHA ensaiado. Não instalar ferramentas no telefone.
+
+- [ ] 06-01-1 a 06-01-3 — ampliar HudLayoutBuilderTests, conferir recortes, regeneração, atlas ausente e exclusões no Git e no índice do pacote.
+- [ ] 06-02-1 a 06-02-3 — FingerRouterTests, ModUiDomainTests e InputModePolicyTests cobrem o primeiro toque, cancelamento, clique sintético e limiares.
+- [ ] 06-03-1 — MobileScreensDomainTests e rota mínima de título com diagnóstico desligado e ligado. Confirmar A1 em criação, geração e reentrada separadas antes de expandir.
+- [ ] 06-04-1 a 06-04-3 e 06-06-1 a 06-06-3 — matriz de HudLayoutBuilderTests, CoordinateMapperTests, ItemUseClassifierTests e GestureRecognizerTests, incluindo padrões omitidos, offsets antigos, barras e pinça por camada.
+- [ ] 06-05-1 a 06-05-3 e 06-07-1 — ModUiDomainTests para listas, bordas do foco, saída com arraste e formulários.
+- [ ] 06-08-1 a 06-08-3, 06-10-1 e 06-12-1 a 06-12-3 — MobileScreensDomainTests e HudVisibilityPolicyTests para 50 índices, contextos de movimento, destino, receita e confirmação.
+- [ ] 06-09-1 a 06-09-2 e 06-11-1 a 06-11-3 — EditorSessionStateTests e LayoutProfileStoreTests cobrem restauração, falha de escrita e atalhos.
+
+## Cobertura das fontes
+
+COVERED identifica trabalho planejado. O aceite depende de evidência da execução. A fase não tem CONTEXT separado. As decisões 1 e 2 de 06-UI-SPEC prevalecem nos casos indicados.
+
+| SOURCE | ID | Feature/Requirement | Plan | Status | Notes |
+|---|---|---|---|---|---|
+| GOAL | 06 | Composição, ícones, ações reais e validação do cliente | 01–13 | COVERED | F1–F6, V1–V9 e U1–U13 |
+| REQ | BUILD-01, BUILD-02, VISL-01 | Atlas, cliente e pacote | 01, 03–08, 11, 13 | COVERED | Sem mídia privada |
+| REQ | INPT-01, INPT-02, INPT-03, INPT-04, INPT-05 | Entrada, modo, escala e diagnóstico | 01–06, 08, 11, 13 | COVERED | Um destino por dedo |
+| REQ | HUD-01, HUD-02, HUD-03, HUD-04, HUD-05, HUD-06, HUD-07 | Ações, barra, mapa, contextos | 02, 04, 06–10, 12, 13 | COVERED | Movimento sem uso residual |
+| REQ | EDIT-01, EDIT-02, EDIT-03 | Editor, perfis e teclas | 04, 07, 09, 11, 13 | COVERED | ModConfig |
+| REQ | MODU-01, MODU-02, MODU-03, MODU-04, MODU-05 | Camadas, gestos, IME, cursor | 02, 03, 05, 07–11, 13 | COVERED | UI real de terceiro |
+| REQ | SCRN-01, SCRN-02, SCRN-03, SCRN-04 | Menus, inventário e transações | 03, 07, 08, 10, 12, 13 | COVERED | Dados descartáveis |
+| RESEARCH | A1, F1–F5, V4–V6, V9 | Lote único, menus, foco e editor | 03, 05, 07, 09, 11, 13 | COVERED | Testar o hook no cliente |
+| RESEARCH | F6, V1–V3, V7–V8 | Atlas, recorte, propriedade, posições e ações | 01, 02, 04, 06, 08, 10, 12, 13 | COVERED | Verificar projeção e conservação |
+| CONTEXT | UI 1, 02 D-01–D-15 e D-17 | 2×5 para novos jogadores, legado, zoom, cursor | 01, 04–06 | COVERED | UI 1 atualiza D-09, D-11 e D-12 |
+| CONTEXT | UI 2, 02 D-16 | Movimento somente na mochila comum | 02, 06, 08 | COVERED | Exceção de HUD-07 |
+| CONTEXT | 03 D-01–D-06, 04 D-01–D-07 | Atalhos, campos, entrada e correção do movimento | 02, 05, 07, 09, 11 | COVERED | Editor e cursor só no ModConfig |
+| CONTEXT | 05 D-01–D-07 | Telas e ações nativas | 03, 07, 08, 10, 12 | COVERED | Operações reais |
+
+Dos 59 casos da sondagem, 48 são critérios explícitos nas verdades dos planos e 11 ficaram sinalizados como hipóteses sem classificação. As cinco proibições específicas ficam sem verificação automática vinculada até revisão independente. Controles gerais de segurança seguem ASVS L1 e `$gsd-secure-phase`.
 
 ## Manual-Only Verifications
 
