@@ -1,9 +1,33 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
 
 namespace tModMobile.Domain.Screens;
+
+public enum InventorySlotSource
+{
+    None = 0,
+    MainInventory = 1,
+    Coins = 2,
+    Ammo = 3,
+    Chest = 4,
+    Shop = 5,
+    Trash = 6
+}
+
+public readonly record struct InventoryItemIdentity(
+    int ItemType,
+    int Prefix,
+    int Stack,
+    bool Favorited)
+{
+    public bool IsEmpty => ItemType <= 0 || Stack <= 0;
+
+    public bool MatchesItem(in InventoryItemIdentity other) =>
+        !IsEmpty && !other.IsEmpty && ItemType == other.ItemType && Prefix == other.Prefix;
+}
 
 public enum MobileInventoryTab
 {
@@ -19,8 +43,60 @@ public sealed class MobileInventoryState
 {
     public MobileInventoryTab ActiveTab { get; set; } = MobileInventoryTab.Inventory;
     public int SelectedSlot { get; set; } = -1;
+    public InventorySlotSource SelectedSource { get; set; } = InventorySlotSource.None;
+    public InventoryItemIdentity SelectedIdentity { get; set; }
     public int ActiveLoadoutIndex { get; set; }
     public string CraftingFilter { get; set; } = "All";
+
+    public void SelectSlot(InventorySlotSource source, int slotIndex, InventoryItemIdentity identity)
+    {
+        if (source == InventorySlotSource.None || slotIndex < 0)
+        {
+            ClearSelection();
+            return;
+        }
+
+        SelectedSource = source;
+        SelectedSlot = slotIndex;
+        SelectedIdentity = identity;
+    }
+
+    public void ClearSelection()
+    {
+        SelectedSource = InventorySlotSource.None;
+        SelectedSlot = -1;
+        SelectedIdentity = default;
+    }
+
+    public bool ReconcileSelection(Func<InventorySlotSource, int, InventoryItemIdentity> probe)
+    {
+        if (SelectedSource == InventorySlotSource.None || SelectedSlot < 0)
+        {
+            ClearSelection();
+            return false;
+        }
+
+        InventoryItemIdentity current = probe(SelectedSource, SelectedSlot);
+        if (SelectedIdentity.IsEmpty)
+        {
+            if (!current.IsEmpty)
+            {
+                ClearSelection();
+                return false;
+            }
+
+            return true;
+        }
+
+        if (!SelectedIdentity.MatchesItem(current))
+        {
+            ClearSelection();
+            return false;
+        }
+
+        SelectedIdentity = current;
+        return true;
+    }
 
     public static bool CanTrashItem(bool isFavorited) => !isFavorited;
 
@@ -464,5 +540,227 @@ public static class MobileMenuLayout
             cancelRect,
             textScale,
             buttonScale);
+    }
+}
+
+public readonly record struct InventoryGridSlot(
+    InventorySlotSource Source,
+    int SlotIndex,
+    int Col,
+    int Row,
+    RectF Rect);
+
+public sealed record MobileInventoryLayout(
+    GridMetrics Grid,
+    IReadOnlyList<InventoryGridSlot> MainSlots,
+    IReadOnlyList<InventoryGridSlot> CoinSlots,
+    IReadOnlyList<InventoryGridSlot> AmmoSlots,
+    RectF SecondaryPanelRect,
+    RectF ActionsRowRect,
+    RectF WorldVisibleBottomRect,
+    bool PaginateSecondary)
+{
+    public bool HitTestGrid(PointF pos, out InventorySlotSource source, out int slotIndex)
+    {
+        for (int i = 0; i < MainSlots.Count; i++)
+        {
+            if (MainSlots[i].Rect.Contains(pos.X, pos.Y))
+            {
+                source = MainSlots[i].Source;
+                slotIndex = MainSlots[i].SlotIndex;
+                return true;
+            }
+        }
+
+        for (int i = 0; i < CoinSlots.Count; i++)
+        {
+            if (CoinSlots[i].Rect.Contains(pos.X, pos.Y))
+            {
+                source = CoinSlots[i].Source;
+                slotIndex = CoinSlots[i].SlotIndex;
+                return true;
+            }
+        }
+
+        for (int i = 0; i < AmmoSlots.Count; i++)
+        {
+            if (AmmoSlots[i].Rect.Contains(pos.X, pos.Y))
+            {
+                source = AmmoSlots[i].Source;
+                slotIndex = AmmoSlots[i].SlotIndex;
+                return true;
+            }
+        }
+
+        source = InventorySlotSource.None;
+        slotIndex = -1;
+        return false;
+    }
+
+    public bool IsInsideGridArea(PointF pos)
+    {
+        var gridBounds = new RectF(Grid.OriginX, Grid.OriginY, Grid.TotalWidth, Grid.TotalHeight);
+        if (gridBounds.Contains(pos.X, pos.Y))
+            return true;
+
+        if (CoinSlots.Count > 0 && AmmoSlots.Count > 0)
+        {
+            float left = CoinSlots[0].Rect.X;
+            float top = CoinSlots[0].Rect.Y;
+            float right = AmmoSlots[^1].Rect.Right;
+            float bottom = AmmoSlots[^1].Rect.Bottom;
+            if (new RectF(left, top, right - left, bottom - top).Contains(pos.X, pos.Y))
+                return true;
+        }
+
+        return false;
+    }
+
+    public static MobileInventoryLayout Compute(
+        ViewportSnapshot vp,
+        RectF safeArea,
+        float hudScale,
+        float responsiveScale,
+        bool isJourneyMode,
+        bool hasChest,
+        bool hasShop)
+    {
+        _ = isJourneyMode;
+        _ = hasChest;
+        _ = hasShop;
+
+        float s = Math.Max(0.5f, responsiveScale);
+        GridMetrics grid = HudLayoutBuilder.ComputeGridMetrics(vp, safeArea, hudScale);
+
+        var mainSlots = new InventoryGridSlot[50];
+        for (int col = 0; col < 10; col++)
+        {
+            for (int row = 0; row < 5; row++)
+            {
+                int idx = HudLayoutBuilder.SlotIndex(col, row);
+                float sx = grid.OriginX + col * grid.Pitch;
+                float sy = grid.OriginY + (4 - row) * grid.Pitch;
+                mainSlots[idx] = new InventoryGridSlot(
+                    InventorySlotSource.MainInventory,
+                    idx,
+                    col,
+                    row,
+                    new RectF(sx, sy, grid.CellSize, grid.CellSize));
+            }
+        }
+
+        float subSize = MathF.Max(grid.MinTactileSize, MathF.Round(grid.CellSize * 0.78f));
+        float subPitch = subSize + grid.Gap;
+        float coinsX = grid.OriginX + grid.TotalWidth + grid.Gap;
+        float ammoX = coinsX + subPitch;
+
+        var coinSlots = new InventoryGridSlot[4];
+        var ammoSlots = new InventoryGridSlot[4];
+        for (int i = 0; i < 4; i++)
+        {
+            float sy = grid.OriginY + i * subPitch;
+            coinSlots[i] = new InventoryGridSlot(InventorySlotSource.Coins, 50 + i, 10, 4 - i, new RectF(coinsX, sy, subSize, subSize));
+            ammoSlots[i] = new InventoryGridSlot(InventorySlotSource.Ammo, 54 + i, 11, 4 - i, new RectF(ammoX, sy, subSize, subSize));
+        }
+
+        float secX = ammoX + subPitch + grid.Gap;
+        float secW = MathF.Max(0f, safeArea.Right - secX);
+        bool paginate = secW < 240f * s;
+        var secondaryRect = new RectF(secX, grid.OriginY, secW, grid.TotalHeight);
+
+        float actionsY = grid.OriginY + grid.TotalHeight + grid.Gap;
+        float actionsH = MathF.Max(grid.MinTactileSize, 44f * s);
+        var actionsRect = new RectF(grid.OriginX, actionsY, MathF.Max(0f, safeArea.Right - grid.OriginX), actionsH);
+
+        float worldTop = actionsRect.Bottom + grid.Gap;
+        float worldH = MathF.Max(0f, safeArea.Bottom - worldTop);
+        var worldBottom = new RectF(safeArea.X, worldTop, safeArea.Width, worldH);
+
+        return new MobileInventoryLayout(
+            grid,
+            mainSlots,
+            coinSlots,
+            ammoSlots,
+            secondaryRect,
+            actionsRect,
+            worldBottom,
+            paginate);
+    }
+
+    public static IReadOnlyList<string> WrapTextByWords(string text, float maxWidth, Func<string, float> measureWidth)
+    {
+        if (string.IsNullOrEmpty(text))
+            return Array.Empty<string>();
+
+        float limit = MathF.Max(40f, maxWidth);
+        var lines = new List<string>();
+        string[] paragraphs = text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+
+        for (int p = 0; p < paragraphs.Length; p++)
+        {
+            string para = paragraphs[p].Trim();
+            if (para.Length == 0)
+            {
+                lines.Add(string.Empty);
+                continue;
+            }
+
+            string[] words = para.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            string current = string.Empty;
+
+            for (int w = 0; w < words.Length; w++)
+            {
+                string word = words[w];
+                string candidate = current.Length == 0 ? word : $"{current} {word}";
+                if (current.Length > 0 && measureWidth(candidate) > limit)
+                {
+                    lines.Add(current);
+                    current = word;
+                }
+                else
+                {
+                    current = candidate;
+                }
+            }
+
+            if (current.Length > 0)
+                lines.Add(current);
+        }
+
+        return lines;
+    }
+
+    public static RectF AnchorSummaryRect(RectF targetSlotRect, float width, float height, RectF safeArea, PointF? fingerPos)
+    {
+        float w = MathF.Min(MathF.Max(40f, width), MathF.Max(40f, safeArea.Width));
+        float h = MathF.Min(MathF.Max(40f, height), MathF.Max(40f, safeArea.Height));
+        float pad = 8f;
+
+        // Candidates: right of slot, left of slot, below slot, above slot.
+        RectF[] candidates =
+        {
+            new(targetSlotRect.Right + pad, targetSlotRect.Y, w, h),
+            new(targetSlotRect.X - pad - w, targetSlotRect.Y, w, h),
+            new(targetSlotRect.X, targetSlotRect.Bottom + pad, w, h),
+            new(targetSlotRect.X, targetSlotRect.Y - pad - h, w, h)
+        };
+
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            RectF c = ClampToSafe(candidates[i], safeArea);
+            if (!fingerPos.HasValue || !c.Contains(fingerPos.Value.X, fingerPos.Value.Y))
+                return c;
+        }
+
+        return ClampToSafe(candidates[0], safeArea);
+    }
+
+    private static RectF ClampToSafe(RectF rect, RectF safeArea)
+    {
+        float maxX = MathF.Max(safeArea.X, safeArea.Right - rect.Width);
+        float maxY = MathF.Max(safeArea.Y, safeArea.Bottom - rect.Height);
+        float x = Math.Clamp(rect.X, safeArea.X, maxX);
+        float y = Math.Clamp(rect.Y, safeArea.Y, maxY);
+        return new RectF(x, y, rect.Width, rect.Height);
     }
 }

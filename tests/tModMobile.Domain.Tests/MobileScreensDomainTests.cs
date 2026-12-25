@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
 using tModMobile.Domain.Screens;
 using Xunit;
@@ -232,5 +234,121 @@ public class MobileScreensDomainTests
         Assert.Null(layout.OverallBarRect);
         Assert.Null(layout.StageBarRect);
         Assert.True(layout.CancelButtonRect.Height >= 44f);
+    }
+
+    [Fact]
+    public void MobileInventoryLayout_Covers50UniqueIndices_HitsCentersEdgesAndMissesGaps()
+    {
+        var vp = new ViewportSnapshot(2400f, 1080f, 1f, 1f, 0f, 0f, 1f);
+        var safe = new RectF(96f, 32.4f, 2208f, 1015.2f);
+        float s = CoordinateMapper.ComputeResponsiveScale(1080f);
+        float h = s * 1.30f;
+
+        MobileInventoryLayout layout = MobileInventoryLayout.Compute(vp, safe, h, s, isJourneyMode: false, hasChest: false, hasShop: false);
+
+        Assert.Equal(50, layout.MainSlots.Count);
+        Assert.Equal(4, layout.CoinSlots.Count);
+        Assert.Equal(4, layout.AmmoSlots.Count);
+        Assert.True(layout.WorldVisibleBottomRect.Height >= 100f);
+
+        var seen = new HashSet<int>();
+        foreach (InventoryGridSlot slot in layout.MainSlots)
+        {
+            Assert.InRange(slot.SlotIndex, 0, 49);
+            Assert.True(seen.Add(slot.SlotIndex));
+
+            // Center hit
+            var center = new PointF(slot.Rect.X + slot.Rect.Width * 0.5f, slot.Rect.Y + slot.Rect.Height * 0.5f);
+            Assert.True(layout.HitTestGrid(center, out InventorySlotSource src, out int hitIdx));
+            Assert.Equal(InventorySlotSource.MainInventory, src);
+            Assert.Equal(slot.SlotIndex, hitIdx);
+
+            // Inner edge hit
+            var edge = new PointF(slot.Rect.X + 1f, slot.Rect.Y + 1f);
+            Assert.True(layout.HitTestGrid(edge, out _, out int edgeIdx));
+            Assert.Equal(slot.SlotIndex, edgeIdx);
+        }
+
+        Assert.Equal(50, seen.Count);
+
+        // 0/1 at bottom, 8/9 at top for first two columns
+        Assert.True(layout.MainSlots[0].Rect.Y > layout.MainSlots[8].Rect.Y);
+        Assert.True(layout.MainSlots[1].Rect.Y > layout.MainSlots[9].Rect.Y);
+        Assert.Equal(layout.MainSlots[0].Rect.Y, layout.MainSlots[1].Rect.Y, 2);
+        Assert.Equal(layout.MainSlots[8].Rect.Y, layout.MainSlots[9].Rect.Y, 2);
+
+        // Gap between col 0 and col 1 misses
+        float gapX = layout.MainSlots[8].Rect.Right + layout.Grid.Gap * 0.5f;
+        float gapY = layout.MainSlots[8].Rect.Y + layout.Grid.CellSize * 0.5f;
+        Assert.False(layout.HitTestGrid(new PointF(gapX, gapY), out _, out _));
+
+        // Slot 37 hit test
+        InventoryGridSlot slot37 = layout.MainSlots[37];
+        Assert.True(layout.HitTestGrid(new PointF(slot37.Rect.X + slot37.Rect.Width * 0.5f, slot37.Rect.Y + slot37.Rect.Height * 0.5f), out var src37, out int idx37));
+        Assert.Equal(InventorySlotSource.MainInventory, src37);
+        Assert.Equal(37, idx37);
+
+        // Coins and Ammo
+        Assert.True(layout.HitTestGrid(new PointF(layout.CoinSlots[0].Rect.X + 4f, layout.CoinSlots[0].Rect.Y + 4f), out var coinSrc, out int coinIdx));
+        Assert.Equal(InventorySlotSource.Coins, coinSrc);
+        Assert.Equal(50, coinIdx);
+
+        Assert.True(layout.HitTestGrid(new PointF(layout.AmmoSlots[3].Rect.X + 4f, layout.AmmoSlots[3].Rect.Y + 4f), out var ammoSrc, out int ammoIdx));
+        Assert.Equal(InventorySlotSource.Ammo, ammoSrc);
+        Assert.Equal(57, ammoIdx);
+    }
+
+    [Fact]
+    public void MobileInventoryState_SelectionUpdatesOrInvalidatesByIdentity()
+    {
+        var state = new MobileInventoryState();
+        var potion = new InventoryItemIdentity(ItemType: 28, Prefix: 0, Stack: 5, Favorited: false);
+        state.SelectSlot(InventorySlotSource.MainInventory, 37, potion);
+
+        Assert.Equal(InventorySlotSource.MainInventory, state.SelectedSource);
+        Assert.Equal(37, state.SelectedSlot);
+        Assert.Equal(potion, state.SelectedIdentity);
+
+        // Stack changes (e.g. consumed 1), same item type and prefix -> updates stack
+        var afterUse = new InventoryItemIdentity(ItemType: 28, Prefix: 0, Stack: 4, Favorited: true);
+        Assert.True(state.ReconcileSelection((src, slot) => src == InventorySlotSource.MainInventory && slot == 37 ? afterUse : default));
+        Assert.Equal(4, state.SelectedIdentity.Stack);
+        Assert.True(state.SelectedIdentity.Favorited);
+
+        // Item replaced or emptied -> invalidates selection
+        var different = new InventoryItemIdentity(ItemType: 29, Prefix: 0, Stack: 1, Favorited: false);
+        Assert.False(state.ReconcileSelection((_, _) => different));
+        Assert.Equal(InventorySlotSource.None, state.SelectedSource);
+        Assert.Equal(-1, state.SelectedSlot);
+        Assert.True(state.SelectedIdentity.IsEmpty);
+    }
+
+    [Fact]
+    public void MobileScreensDomain_WrapTextByWords_PreservesAccentsAndCounts()
+    {
+        string summary = "Poção de Cura Maior ×9999 — Restaura 150 de vida instantaneamente (ação rápida)";
+        IReadOnlyList<string> lines = MobileInventoryLayout.WrapTextByWords(summary, maxWidth: 220f, s => s.Length * 10f);
+
+        Assert.True(lines.Count >= 2);
+        string rejoined = string.Join(" ", lines);
+        Assert.Contains("Poção", rejoined);
+        Assert.Contains("×9999", rejoined);
+        Assert.Contains("ação", rejoined);
+    }
+
+    [Fact]
+    public void MobileScreensDomain_AnchorSummaryRect_AvoidsFingerAndStaysInsideSafeArea()
+    {
+        var safe = new RectF(96f, 32.4f, 2208f, 1015.2f);
+        var slot = new RectF(120f, 120f, 64f, 64f);
+        var finger = new PointF(152f, 152f);
+
+        RectF box = MobileInventoryLayout.AnchorSummaryRect(slot, 280f, 140f, safe, finger);
+
+        Assert.True(box.X >= safe.X);
+        Assert.True(box.Y >= safe.Y);
+        Assert.True(box.Right <= safe.Right);
+        Assert.True(box.Bottom <= safe.Bottom);
+        Assert.False(box.Contains(finger.X, finger.Y));
     }
 }

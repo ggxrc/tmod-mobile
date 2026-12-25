@@ -25,8 +25,14 @@ public sealed class MobileInventorySystem : ModSystem
 {
     public static MobileInventoryState InventoryState { get; } = new();
     public static HighValueTradeGuard TradeGuard { get; } = new();
+    public static MobileInventoryLayout? CurrentLayout { get; private set; }
 
     private static string _statusText = string.Empty;
+    private static long? _downFingerId;
+    private static string _downTargetId = string.Empty;
+    private static PointF _downPos;
+    private static PointF? _lastTouchPos;
+    private static bool _dragged;
 
     public static bool IsActive =>
         !Main.dedServ &&
@@ -35,6 +41,8 @@ public sealed class MobileInventorySystem : ModSystem
         ModContent.GetInstance<MobileConfig>().Enabled &&
         TouchEngineSystem.CurrentMode == InputMode.Touch;
 
+    public static bool IsGridReplaced => IsActive && HudAtlas.IsLoaded && InventoryState.ActiveTab == MobileInventoryTab.Inventory;
+
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
     {
         // SCRN-01 / D-02: Preserve the "Vanilla: Inventory" anchor intact for adjacent mods.
@@ -42,26 +50,82 @@ public sealed class MobileInventorySystem : ModSystem
             return;
 
         int invIndex = layers.FindIndex(l => l.Name.Equals("Vanilla: Inventory", StringComparison.Ordinal));
+        if (invIndex >= 0 && IsGridReplaced)
+            layers[invIndex].Active = false;
+
         int insertIndex = invIndex >= 0 ? invIndex + 1 : layers.Count;
 
         layers.Insert(insertIndex, new LegacyGameInterfaceLayer(
             "tModMobile: Mobile Screens Shell",
             () =>
             {
-                if (IsActive)
-                    DrawFunctionalTabBar(Main.spriteBatch);
+                if (IsActive && HudAtlas.IsLoaded)
+                {
+                    RefreshLayoutAndSelection();
+                    DrawInventoryContent(Main.spriteBatch);
+                }
                 return true;
             },
             InterfaceScaleType.None));
     }
 
+    private static MobileInventoryLayout RefreshLayoutAndSelection()
+    {
+        MobileConfig config = ModContent.GetInstance<MobileConfig>();
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        float hudScale = s * Math.Clamp(config.ControlsScale, 0.75f, 1.75f);
+        Player? player = Main.LocalPlayer;
+        bool isJourney = player?.difficulty == 3;
+        bool hasChest = (player?.chest ?? -1) != -1;
+        bool hasShop = Main.npcShop > 0;
+
+        MobileInventoryLayout layout = MobileInventoryLayout.Compute(
+            TouchEngineSystem.CurrentViewport,
+            TouchEngineSystem.CurrentSafeArea,
+            hudScale,
+            s,
+            isJourney,
+            hasChest,
+            hasShop);
+        CurrentLayout = layout;
+
+        if (player != null)
+            InventoryState.ReconcileSelection((src, slot) => ProbeIdentity(player, src, slot));
+        else
+            InventoryState.ClearSelection();
+
+        return layout;
+    }
+
+    private static InventoryItemIdentity ProbeIdentity(Player player, InventorySlotSource source, int slotIndex)
+    {
+        Item? item = ResolveItem(player, source, slotIndex);
+        if (item == null || item.IsAir || item.type <= 0 || item.stack <= 0)
+            return default;
+
+        return new InventoryItemIdentity(item.type, item.netID, item.stack, item.favorited);
+    }
+
+    private static Item? ResolveItem(Player player, InventorySlotSource source, int slotIndex)
+    {
+        return source switch
+        {
+            InventorySlotSource.MainInventory when slotIndex >= 0 && slotIndex < 50 => player.inventory[slotIndex],
+            InventorySlotSource.Coins when slotIndex >= 50 && slotIndex < 54 => player.inventory[slotIndex],
+            InventorySlotSource.Ammo when slotIndex >= 54 && slotIndex < 58 => player.inventory[slotIndex],
+            _ => null
+        };
+    }
+
     public static bool HitTest(PointF pos, out string targetId)
     {
         targetId = string.Empty;
-        if (!IsActive)
+        if (!IsActive || !HudAtlas.IsLoaded)
             return false;
 
-        foreach (var btn in BuildTopTabs())
+        MobileInventoryLayout layout = CurrentLayout ?? RefreshLayoutAndSelection();
+
+        foreach (var btn in BuildTopTabs(layout))
         {
             if (btn.Rect.Contains((int)pos.X, (int)pos.Y))
             {
@@ -70,11 +134,26 @@ public sealed class MobileInventorySystem : ModSystem
             }
         }
 
-        foreach (var btn in BuildActionButtons())
+        foreach (var btn in BuildActionButtons(layout))
         {
             if (btn.Rect.Contains((int)pos.X, (int)pos.Y))
             {
                 targetId = $"inv:act:{btn.Label}";
+                return true;
+            }
+        }
+
+        if (InventoryState.ActiveTab == MobileInventoryTab.Inventory)
+        {
+            if (layout.HitTestGrid(pos, out InventorySlotSource src, out int slotIndex))
+            {
+                targetId = $"inv:slot:{(int)src}:{slotIndex}";
+                return true;
+            }
+
+            if (layout.IsInsideGridArea(pos))
+            {
+                targetId = "inv:gap";
                 return true;
             }
         }
@@ -84,68 +163,139 @@ public sealed class MobileInventorySystem : ModSystem
 
     public static void ProcessTouchEvent(RawTouchEvent evt, PointF pos, string targetId)
     {
-        if (!IsActive || evt.Phase != TouchPhase.Up)
-            return;
-
-        if (!HitTest(pos, out string currentTargetId) || currentTargetId != targetId)
-            return;
-
-        foreach (var btn in BuildTopTabs())
+        if (!IsActive || !HudAtlas.IsLoaded)
         {
-            if ($"inv:tab:{btn.Label}" == targetId)
-            {
-                btn.OnClick();
-                return;
-            }
+            ResetTouchTracker();
+            return;
         }
 
-        foreach (var btn in BuildActionButtons())
+        _lastTouchPos = pos;
+
+        switch (evt.Phase)
         {
-            if ($"inv:act:{btn.Label}" == targetId)
-            {
-                btn.OnClick();
+            case TouchPhase.Down:
+                _downFingerId = evt.FingerId;
+                _downTargetId = targetId;
+                _downPos = pos;
+                _dragged = false;
                 return;
-            }
+
+            case TouchPhase.Move:
+                if (_downFingerId == evt.FingerId && !_dragged)
+                {
+                    float thresh = 14f * Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+                    float dx = pos.X - _downPos.X;
+                    float dy = pos.Y - _downPos.Y;
+                    if (dx * dx + dy * dy > thresh * thresh)
+                        _dragged = true;
+                }
+                return;
+
+            case TouchPhase.Cancel:
+                if (_downFingerId == evt.FingerId)
+                    ResetTouchTracker();
+                return;
+
+            case TouchPhase.Up:
+                if (_downFingerId != evt.FingerId)
+                    return;
+
+                bool dragged = _dragged;
+                string downTarget = _downTargetId;
+                ResetTouchTracker();
+
+                if (dragged || string.IsNullOrEmpty(downTarget))
+                    return;
+
+                if (!HitTest(pos, out string currentTargetId) || currentTargetId != downTarget)
+                    return;
+
+                MobileInventoryLayout layout = CurrentLayout ?? RefreshLayoutAndSelection();
+
+                if (currentTargetId.StartsWith("inv:slot:", StringComparison.Ordinal))
+                {
+                    string[] parts = currentTargetId.Split(':');
+                    if (parts.Length == 4 &&
+                        int.TryParse(parts[2], out int srcInt) &&
+                        int.TryParse(parts[3], out int slotIndex) &&
+                        Main.LocalPlayer != null)
+                    {
+                        var src = (InventorySlotSource)srcInt;
+                        InventoryItemIdentity identity = ProbeIdentity(Main.LocalPlayer, src, slotIndex);
+                        InventoryState.SelectSlot(src, slotIndex, identity);
+                        _statusText = string.Empty;
+                    }
+                    return;
+                }
+
+                foreach (var btn in BuildTopTabs(layout))
+                {
+                    if ($"inv:tab:{btn.Label}" == currentTargetId)
+                    {
+                        btn.OnClick();
+                        return;
+                    }
+                }
+
+                foreach (var btn in BuildActionButtons(layout))
+                {
+                    if ($"inv:act:{btn.Label}" == currentTargetId)
+                    {
+                        btn.OnClick();
+                        return;
+                    }
+                }
+                return;
         }
     }
 
-    private static List<(string Label, Rectangle Rect, Action OnClick)> BuildTopTabs()
+    private static void ResetTouchTracker()
     {
-        RectF safe = TouchEngineSystem.CurrentSafeArea;
-        int x = (int)safe.X + 8;
-        int y = (int)safe.Y + 8;
-        const int h = 32;
+        _downFingerId = null;
+        _downTargetId = string.Empty;
+        _downPos = default;
+        _dragged = false;
+    }
+
+    private static List<(string Label, Rectangle Rect, Action OnClick)> BuildTopTabs(MobileInventoryLayout layout)
+    {
+        RectF sec = layout.SecondaryPanelRect;
+        int x = (int)MathF.Round(sec.X > 0 ? sec.X : TouchEngineSystem.CurrentSafeArea.X + 8);
+        int y = (int)MathF.Round(sec.Y > 0 ? sec.Y : TouchEngineSystem.CurrentSafeArea.Y + 8);
+        int maxRight = (int)MathF.Round(TouchEngineSystem.CurrentSafeArea.Right);
+        int h = Math.Max(44, (int)MathF.Round(44f * TouchEngineSystem.CurrentResponsiveScale));
         const int gap = 4;
         var list = new List<(string, Rectangle, Action)>();
 
         void Add(string label, int w, Action onClick)
         {
+            if (layout.PaginateSecondary && x + w > maxRight)
+                return;
             list.Add((label, new Rectangle(x, y, w, h), onClick));
             x += w + gap;
         }
 
-        Add("Inv", 48, () => InventoryState.ActiveTab = MobileInventoryTab.Inventory);
-        Add("Craft", 56, () => InventoryState.ActiveTab = MobileInventoryTab.Crafting);
-        Add("Equip", 56, () => { InventoryState.ActiveTab = MobileInventoryTab.Equipment; Main.EquipPage = 0; });
-        Add("House", 58, () => { InventoryState.ActiveTab = MobileInventoryTab.Housing; Main.EquipPage = 1; });
-        Add("Best", 50, () => { InventoryState.ActiveTab = MobileInventoryTab.Bestiary; IngameFancyUI.OpenUIState(Main.BestiaryUI); });
+        Add("Mochila", 74, () => InventoryState.ActiveTab = MobileInventoryTab.Inventory);
+        Add("Criação", 74, () => InventoryState.ActiveTab = MobileInventoryTab.Crafting);
+        Add("Equip", 64, () => { InventoryState.ActiveTab = MobileInventoryTab.Equipment; Main.EquipPage = 0; });
+        Add("Moradia", 76, () => { InventoryState.ActiveTab = MobileInventoryTab.Housing; Main.EquipPage = 1; });
+        Add("Bestiário", 82, () => { InventoryState.ActiveTab = MobileInventoryTab.Bestiary; IngameFancyUI.OpenUIState(Main.BestiaryUI); });
         if (Main.LocalPlayer?.difficulty == 3)
-            Add("Journ", 56, () => { InventoryState.ActiveTab = MobileInventoryTab.Journey; Main.CreativeMenu.ToggleMenu(); });
+            Add("Jornada", 76, () => { InventoryState.ActiveTab = MobileInventoryTab.Journey; Main.CreativeMenu.ToggleMenu(); });
 
         return list;
     }
 
-    private static List<(string Label, Rectangle Rect, Action OnClick)> BuildActionButtons()
+    private static List<(string Label, Rectangle Rect, Action OnClick)> BuildActionButtons(MobileInventoryLayout layout)
     {
-        RectF safe = TouchEngineSystem.CurrentSafeArea;
         Player? player = Main.LocalPlayer;
         var list = new List<(string, Rectangle, Action)>();
         if (player == null)
             return list;
 
-        int x = (int)safe.X + 8;
-        int y = (int)(safe.Y + safe.Height - 44);
-        const int h = 34;
+        int x = (int)MathF.Round(layout.ActionsRowRect.X);
+        int y = (int)MathF.Round(layout.ActionsRowRect.Y);
+        int h = Math.Max(44, (int)MathF.Round(layout.ActionsRowRect.Height));
         const int gap = 6;
 
         void Add(string label, int w, Action onClick)
@@ -154,24 +304,33 @@ public sealed class MobileInventorySystem : ModSystem
             x += w + gap;
         }
 
-        Add("Sort", 58, () => { ItemSorting.SortInventory(); _statusText = "Sorted"; });
-        Add("Fav", 50, () =>
+        int targetSlot = InventoryState.SelectedSlot >= 0 && InventoryState.SelectedSlot < 50
+            ? InventoryState.SelectedSlot
+            : Math.Clamp(player.selectedItem, 0, 49);
+
+        Add("Ordenar", 76, () =>
         {
-            int s = Math.Clamp(player.selectedItem, 0, 49);
-            player.inventory[s].favorited = !player.inventory[s].favorited;
-            _statusText = player.inventory[s].favorited ? "Favorited" : "Unfavorited";
+            ItemSorting.SortInventory();
+            InventoryState.ReconcileSelection((src, slot) => ProbeIdentity(player, src, slot));
+            _statusText = "Ordenado";
         });
-        Add("Trash", 60, () =>
+        Add("Estrela", 70, () =>
         {
-            int s = Math.Clamp(player.selectedItem, 0, 49);
-            if (!MobileInventoryState.CanTrashItem(player.inventory[s].favorited))
+            player.inventory[targetSlot].favorited = !player.inventory[targetSlot].favorited;
+            InventoryState.ReconcileSelection((src, slot) => ProbeIdentity(player, src, slot));
+            _statusText = player.inventory[targetSlot].favorited ? "Favorito" : "Sem estrela";
+        });
+        Add("Descartar", 84, () =>
+        {
+            if (!MobileInventoryState.CanTrashItem(player.inventory[targetSlot].favorited))
             {
-                _statusText = "Blocked (Fav)";
+                _statusText = "Remova a estrela para descartar este item.";
                 return;
             }
-            player.trashItem = player.inventory[s].Clone();
-            player.inventory[s].TurnToAir();
-            _statusText = "Trashed";
+            player.trashItem = player.inventory[targetSlot].Clone();
+            player.inventory[targetSlot].TurnToAir();
+            InventoryState.ReconcileSelection((src, slot) => ProbeIdentity(player, src, slot));
+            _statusText = "Descartado";
         });
 
         if (InventoryState.ActiveTab == MobileInventoryTab.Equipment)
@@ -179,61 +338,73 @@ public sealed class MobileInventorySystem : ModSystem
             for (int i = 0; i < 3; i++)
             {
                 int idx = i;
-                Add($"L{i + 1}", 42, () => player.TrySwitchingLoadout(idx));
+                Add($"Conj {i + 1}", 64, () => player.TrySwitchingLoadout(idx));
             }
         }
 
-        if (player.chest >= 0)
+        if (player.chest != -1)
         {
-            Add("QStack", 68, () => ChestUI.QuickStack(ContainerTransferContext.FromUnknown(player)));
-            Add("DepAll", 68, () => ChestUI.DepositAll(ContainerTransferContext.FromUnknown(player)));
-            Add("LootAll", 72, () => ChestUI.LootAll());
-            Add("Restock", 72, () => ChestUI.Restock());
+            Add("Empilhar", 82, () => ChestUI.QuickStack(ContainerTransferContext.FromUnknown(player)));
+            Add("Depositar", 86, () => ChestUI.DepositAll(ContainerTransferContext.FromUnknown(player)));
+            Add("Pegar", 64, () => ChestUI.LootAll());
+            Add("Reabast.", 82, () => ChestUI.Restock());
         }
 
         if (Main.npcShop > 0)
         {
-            Add("BuyCheck", 84, () =>
+            Add("Comprar", 78, () =>
             {
-                int s = Math.Clamp(player.selectedItem, 0, 49);
-                int price = player.inventory[s].value;
-                _statusText = TradeGuard.RequiresSecondTap(s, price) ? "Tap again!" : "Confirmed";
+                int price = player.inventory[targetSlot].value;
+                _statusText = TradeGuard.RequiresSecondTap(targetSlot, price) ? "Toque novamente!" : "Confirmado";
             });
         }
 
         return list;
     }
 
-    private static void DrawFunctionalTabBar(SpriteBatch spriteBatch)
+    public static void DrawInventoryContent(SpriteBatch spriteBatch)
     {
         Texture2D? atlas = HudAtlas.Texture;
         DynamicSpriteFont? font = FontAssets.MouseText?.Value;
-        if (atlas == null || font == null)
+        Player? player = Main.LocalPlayer;
+        if (atlas == null || font == null || player == null)
             return;
 
-        AtlasRect pill = HudAtlasMap.BadgePill;
-        var src = new Rectangle(pill.X, pill.Y, pill.Width, pill.Height);
+        MobileInventoryLayout layout = CurrentLayout ?? RefreshLayoutAndSelection();
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        float textScale = Math.Clamp(0.75f * s, 0.5f, 1.5f);
+        float stackScale = Math.Clamp(0.68f * s, 0.45f, 1.3f);
 
         spriteBatch.End();
         try
         {
             spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, null, null);
-            foreach (var btn in BuildTopTabs())
+
+            if (InventoryState.ActiveTab == MobileInventoryTab.Inventory)
             {
-                spriteBatch.Draw(atlas, btn.Rect, src, new Color(22, 32, 54, 230));
-                spriteBatch.DrawString(font, btn.Label, new Vector2(btn.Rect.X + 6, btn.Rect.Y + 6), Color.White, 0f, Vector2.Zero, 0.72f, SpriteEffects.None, 0f);
+                DrawSlotGroup(spriteBatch, atlas, font, player, layout.MainSlots, stackScale);
+                DrawSlotGroup(spriteBatch, atlas, font, player, layout.CoinSlots, stackScale);
+                DrawSlotGroup(spriteBatch, atlas, font, player, layout.AmmoSlots, stackScale);
             }
 
-            foreach (var btn in BuildActionButtons())
+            foreach (var btn in BuildTopTabs(layout))
             {
-                spriteBatch.Draw(atlas, btn.Rect, src, new Color(22, 32, 54, 230));
-                spriteBatch.DrawString(font, btn.Label, new Vector2(btn.Rect.X + 6, btn.Rect.Y + 6), Color.White, 0f, Vector2.Zero, 0.72f, SpriteEffects.None, 0f);
+                HudAtlas.DrawPanel(spriteBatch, btn.Rect, new Color(29, 37, 68, 240));
+                HudAtlas.DrawLabel(spriteBatch, font, btn.Label, new Vector2(btn.Rect.X + 8, btn.Rect.Y + 10), Color.White, textScale, outline: true);
             }
+
+            foreach (var btn in BuildActionButtons(layout))
+            {
+                HudAtlas.DrawPanel(spriteBatch, btn.Rect, new Color(29, 37, 68, 240));
+                HudAtlas.DrawLabel(spriteBatch, font, btn.Label, new Vector2(btn.Rect.X + 8, btn.Rect.Y + 10), Color.White, textScale, outline: true);
+            }
+
+            DrawSelectedSummary(spriteBatch, font, player, layout, textScale);
 
             if (_statusText.Length > 0)
             {
                 RectF safe = TouchEngineSystem.CurrentSafeArea;
-                spriteBatch.DrawString(font, _statusText, new Vector2(safe.X + 12, safe.Y + safe.Height - 70), Color.Gold, 0f, Vector2.Zero, 0.75f, SpriteEffects.None, 0f);
+                HudAtlas.DrawLabel(spriteBatch, font, _statusText, new Vector2(safe.X + 12, layout.ActionsRowRect.Bottom + 6), Color.Gold, textScale, outline: true);
             }
         }
         finally
@@ -241,5 +412,92 @@ public sealed class MobileInventorySystem : ModSystem
             spriteBatch.End();
             spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, Main.SamplerStateForCursor, null, null);
         }
+    }
+
+    private static void DrawSlotGroup(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        DynamicSpriteFont font,
+        Player player,
+        IReadOnlyList<InventoryGridSlot> slots,
+        float stackScale)
+    {
+        for (int i = 0; i < slots.Count; i++)
+        {
+            InventoryGridSlot slot = slots[i];
+            bool isSelected = InventoryState.SelectedSource == slot.Source && InventoryState.SelectedSlot == slot.SlotIndex;
+            AtlasRect bg = isSelected ? HudAtlasMap.HotbarSlotGold : HudAtlasMap.HotbarSlot;
+            var dest = new Rectangle((int)MathF.Round(slot.Rect.X), (int)MathF.Round(slot.Rect.Y), (int)MathF.Round(slot.Rect.Width), (int)MathF.Round(slot.Rect.Height));
+            spriteBatch.Draw(atlas, dest, new Rectangle(bg.X, bg.Y, bg.Width, bg.Height), Color.White);
+            if (isSelected)
+                spriteBatch.Draw(atlas, dest, new Rectangle(HudAtlasMap.HotbarSlotBorder.X, HudAtlasMap.HotbarSlotBorder.Y, HudAtlasMap.HotbarSlotBorder.Width, HudAtlasMap.HotbarSlotBorder.Height), new Color(0xF5, 0xC5, 0x42));
+
+            Item? item = ResolveItem(player, slot.Source, slot.SlotIndex);
+            if (item == null || item.IsAir || item.type <= 0)
+                continue;
+
+            Texture2D? itemTex = HudAtlas.GetItemTexture(item.type);
+            if (itemTex != null)
+            {
+                int pad = Math.Max(4, dest.Width / 8);
+                int maxDim = Math.Max(8, dest.Width - pad * 2);
+                float scale = MathF.Min((float)maxDim / itemTex.Width, (float)maxDim / itemTex.Height);
+                int w = Math.Max(1, (int)MathF.Round(itemTex.Width * scale));
+                int h = Math.Max(1, (int)MathF.Round(itemTex.Height * scale));
+                var itemDest = new Rectangle(dest.X + (dest.Width - w) / 2, dest.Y + (dest.Height - h) / 2, w, h);
+                spriteBatch.Draw(itemTex, itemDest, Color.White);
+            }
+
+            if (item.favorited)
+            {
+                int starSize = Math.Max(10, dest.Width / 4);
+                HudAtlas.DrawGlyph(spriteBatch, HudAtlasMap.Star, new Rectangle(dest.X + 3, dest.Y + 3, starSize, starSize), Color.Gold);
+            }
+
+            if (item.stack > 1)
+            {
+                string stackText = HudAtlas.GetStackString(item.stack);
+                Vector2 sz = font.MeasureString(stackText) * stackScale;
+                HudAtlas.DrawLabel(spriteBatch, font, stackText, new Vector2(dest.Right - sz.X - 4, dest.Bottom - sz.Y - 2), Color.White, stackScale, outline: false);
+            }
+        }
+    }
+
+    private static void DrawSelectedSummary(
+        SpriteBatch spriteBatch,
+        DynamicSpriteFont font,
+        Player player,
+        MobileInventoryLayout layout,
+        float textScale)
+    {
+        if (InventoryState.SelectedSource == InventorySlotSource.None || InventoryState.SelectedSlot < 0)
+            return;
+
+        Item? item = ResolveItem(player, InventoryState.SelectedSource, InventoryState.SelectedSlot);
+        if (item == null || item.IsAir || item.type <= 0)
+            return;
+
+        RectF slotRect = default;
+        if (InventoryState.SelectedSource == InventorySlotSource.MainInventory && InventoryState.SelectedSlot < layout.MainSlots.Count)
+            slotRect = layout.MainSlots[InventoryState.SelectedSlot].Rect;
+        else if (InventoryState.SelectedSource == InventorySlotSource.Coins && InventoryState.SelectedSlot is >= 50 and < 54)
+            slotRect = layout.CoinSlots[InventoryState.SelectedSlot - 50].Rect;
+        else if (InventoryState.SelectedSource == InventorySlotSource.Ammo && InventoryState.SelectedSlot is >= 54 and < 58)
+            slotRect = layout.AmmoSlots[InventoryState.SelectedSlot - 54].Rect;
+
+        if (slotRect.Width <= 0f)
+            return;
+
+        string title = item.stack > 1 ? $"{item.AffixName()} ×{item.stack}" : item.AffixName();
+        float maxW = MathF.Min(340f * Math.Max(0.75f, TouchEngineSystem.CurrentResponsiveScale), TouchEngineSystem.CurrentSafeArea.Width * 0.45f);
+        IReadOnlyList<string> lines = MobileInventoryLayout.WrapTextByWords(title, maxW - 20f, s => font.MeasureString(s).X * textScale);
+        float lineH = font.LineSpacing * textScale;
+        float boxH = MathF.Max(48f, lines.Count * lineH + 20f);
+        RectF box = MobileInventoryLayout.AnchorSummaryRect(slotRect, maxW, boxH, TouchEngineSystem.CurrentSafeArea, _lastTouchPos);
+
+        var rect = new Rectangle((int)MathF.Round(box.X), (int)MathF.Round(box.Y), (int)MathF.Round(box.Width), (int)MathF.Round(box.Height));
+        HudAtlas.DrawPanel(spriteBatch, rect, new Color(29, 37, 68, 240));
+        for (int i = 0; i < lines.Count; i++)
+            HudAtlas.DrawLabel(spriteBatch, font, lines[i], new Vector2(rect.X + 10, rect.Y + 10 + i * lineH), Color.White, textScale, outline: false);
     }
 }
