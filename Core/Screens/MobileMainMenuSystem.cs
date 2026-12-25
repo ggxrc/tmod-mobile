@@ -468,6 +468,7 @@ public sealed class MobileMainMenuSystem : ModSystem
         string title = isPlayer ? "Selecionar Personagem" : "Selecionar Mundo";
         DrawCenteredLabel(spriteBatch, font, title, plaqueRect, new Color(242, 246, 252), layout.ButtonTextScale, outline: true);
 
+        string activeId = TapTracker.ActiveId;
         Rectangle vpRect = ToRect(layout.ListViewport);
         spriteBatch.Draw(atlas, vpRect, whiteSrc, new Color(18, 22, 30) * 0.55f);
 
@@ -491,7 +492,6 @@ public sealed class MobileMainMenuSystem : ModSystem
             if (_selectedIndex < 0 || _selectedIndex >= count)
                 _selectedIndex = 0;
 
-            string activeId = TapTracker.ActiveId;
             foreach (SelectPanelItemSlot slot in layout.Items)
             {
                 if (slot.Index < 0 || slot.Index >= count)
@@ -706,7 +706,8 @@ public sealed class MobileMainMenuSystem : ModSystem
         new(SafeMenuText(131, "Achievements"), () =>
         {
             SoundEngine.PlaySound(SoundID.MenuOpen);
-            Main.OpenAchievements();
+            Main.menuMode = 888;
+            Main.MenuUI.SetState(Main.AchievementsMenu);
         }),
         new(SafeMenuText(14, "Settings"), () =>
         {

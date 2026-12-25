@@ -862,15 +862,6 @@ public sealed class HudRuntimeBridge
     {
         switch (control)
         {
-            case HudControlId.HotbarCollapseToggle:
-                if (isUp &&
-                    CurrentLayout.HotbarCollapseToggle.IsVisible &&
-                    CurrentLayout.HotbarCollapseToggle.HitRect.Contains(screenPos.X, screenPos.Y))
-                {
-                    HotbarExpanded = !HotbarExpanded;
-                }
-                break;
-
             case HudControlId.MoveStick when _moveStickFingerId == fingerId:
                 _moveStickScreenPos = screenPos;
                 _hasMoveStickUpdate = true;
