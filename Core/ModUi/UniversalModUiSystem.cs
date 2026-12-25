@@ -25,6 +25,7 @@ public sealed class UniversalModUiSystem : ModSystem
 {
     public static ModUiGestureTranslator GestureTranslator { get; } = new();
     public static ImeFocusDebouncer ImeDebouncer { get; } = new();
+    public static ImeTextOwnerState TextOwner { get; } = new();
     public static VirtualCursorState VirtualCursor { get; } = new();
 
     private static bool _uiTouchHeld;
@@ -33,9 +34,18 @@ public sealed class UniversalModUiSystem : ModSystem
     private static PointF _cursorLastPos;
     private static bool _injectRightClickPulse;
     private static bool _injectLeftClickPulse;
+    private static bool _imeLastFailed;
 
     public static bool IsUiClickAuthorized =>
         _injectLeftClickPulse || VirtualCursor.DragLock;
+
+    public static void SetTextOwner(
+        ImeTextOwnerKind kind,
+        string ownerId,
+        bool isFocused,
+        bool isSensitive = false,
+        bool isObscured = true) =>
+        TextOwner.SetTextOwner(kind, ownerId, isFocused, isSensitive, isObscured);
 
     public static void CancelContext() => ResetContext();
 
@@ -52,6 +62,10 @@ public sealed class UniversalModUiSystem : ModSystem
             PlayerInput.Triggers.Current.MouseLeft = false;
         }
         GestureTranslator.Cancel();
+        TextOwner.Cancel();
+        TextOwner.SetTextOwner(ImeTextOwnerKind.None, string.Empty, false, false, false);
+        ImeDebouncer.Update(false, Environment.TickCount64 + 300);
+        TrySetSdlTextInput(active: false);
     }
 
     public override void Load()
@@ -131,10 +145,45 @@ public sealed class UniversalModUiSystem : ModSystem
             PlayerInput.Triggers.Current.MouseLeft = true;
         }
 
-        bool wantsTextInput = touchActive && (Main.drawingPlayerChat || Main.editSign || Main.editChest || PlayerInput.WritingText);
+        SyncFocusedTextOwner(touchActive);
+
+        bool wantsTextInput = touchActive && TextOwner.IsFocused;
         bool? transition = ImeDebouncer.Update(wantsTextInput, Environment.TickCount64);
         if (transition.HasValue)
             TrySetSdlTextInput(transition.Value);
+    }
+
+    private static void SyncFocusedTextOwner(bool touchActive)
+    {
+        if (!touchActive)
+        {
+            SetTextOwner(ImeTextOwnerKind.None, string.Empty, isFocused: false, isSensitive: false, isObscured: false);
+            return;
+        }
+
+        if (Main.drawingPlayerChat)
+        {
+            SetTextOwner(ImeTextOwnerKind.PlayerChat, "vanilla:chat", isFocused: true, isSensitive: false, isObscured: true);
+            if (!TextOwner.IsComposing)
+                TextOwner.CommitText(Main.chatText ?? string.Empty);
+        }
+        else if (Main.editSign)
+        {
+            SetTextOwner(ImeTextOwnerKind.Sign, "vanilla:sign", isFocused: true, isSensitive: false, isObscured: true);
+        }
+        else if (Main.editChest)
+        {
+            SetTextOwner(ImeTextOwnerKind.Chest, "vanilla:chest", isFocused: true, isSensitive: false, isObscured: true);
+        }
+        else if (PlayerInput.WritingText)
+        {
+            if (TextOwner.OwnerKind != ImeTextOwnerKind.KnownModField)
+                SetTextOwner(ImeTextOwnerKind.UnknownOrSensitive, "native:writing", isFocused: true, isSensitive: false, isObscured: false);
+        }
+        else
+        {
+            SetTextOwner(ImeTextOwnerKind.None, string.Empty, isFocused: false, isSensitive: false, isObscured: false);
+        }
     }
 
     public static bool HitTest(PointF pos, out string targetId, out bool isConsumed)
@@ -146,7 +195,8 @@ public sealed class UniversalModUiSystem : ModSystem
         if (!config.Enabled || TouchEngineSystem.CurrentMode != InputMode.Touch)
             return false;
 
-        // 1. Own UI: Top-docked Mirror Bar Confirm / Cancel buttons
+        // 1. Own UI: Top-docked Mirror Bar Confirm / Cancel buttons (only for known non-sensitive obscured owner)
+        if (ImeDebouncer.MirrorBarVisible && TextOwner.ShouldMirror)
         if (ImeDebouncer.MirrorBarVisible)
         {
             var (confirm, cancel) = GetMirrorBarButtons();
@@ -164,8 +214,8 @@ public sealed class UniversalModUiSystem : ModSystem
             }
         }
 
-        // 2. Own UI: Manual KB toggle button when UI/Menu is open
-        if (!TouchEngineSystem.HudBridge.IsGameplayHudVisible)
+        // 2. Own UI: Manual KB toggle button when UI/Menu is open or IME failed
+        if (!TouchEngineSystem.HudBridge.IsGameplayHudVisible || _imeLastFailed)
         {
             Rectangle kbRect = GetManualKbButtonRect();
             if (kbRect.Contains((int)pos.X, (int)pos.Y))
@@ -226,11 +276,30 @@ public sealed class UniversalModUiSystem : ModSystem
                 return;
 
             if (targetId == "modui:ime_cancel")
-                Main.chatText = string.Empty;
+            {
+                if (Main.drawingPlayerChat)
+                    Main.chatText = string.Empty;
 
-            Main.drawingPlayerChat = false;
-            Main.editSign = false;
-            Main.editChest = false;
+                Main.drawingPlayerChat = false;
+                Main.editSign = false;
+                Main.editChest = false;
+                TextOwner.Cancel();
+            }
+            else if (TextOwner.ShouldMirror && !TextOwner.IsComposing)
+            {
+                if (Main.drawingPlayerChat)
+                    Main.inputTextEnter = true;
+                else if (Main.editSign || Main.editChest)
+                    Main.inputTextEnter = true;
+
+                TextOwner.Cancel();
+            }
+            else
+            {
+                return;
+            }
+
+            SetTextOwner(ImeTextOwnerKind.None, string.Empty, isFocused: false, isSensitive: false, isObscured: false);
             ImeDebouncer.Update(false, Environment.TickCount64 + 300);
             TrySetSdlTextInput(false);
             return;
@@ -393,21 +462,41 @@ public sealed class UniversalModUiSystem : ModSystem
             spriteBatch.Draw(atlas, new Rectangle((int)_uiTouchPos.X - 24, (int)_uiTouchPos.Y - 24, 48, 48), rSrc, Color.Gold);
         }
 
-        // Manual KB button on UI / Menu screens
-        if (!TouchEngineSystem.HudBridge.IsGameplayHudVisible)
+        // V9 translucent right-side chat panel when player chat is open
+        if (Main.drawingPlayerChat && !Main.gameMenu)
+        {
+            RectF safe = TouchEngineSystem.CurrentSafeArea;
+            int panelW = Math.Clamp((int)(safe.Width * 0.42f), 260, 480);
+            int panelH = Math.Clamp((int)(safe.Height * 0.55f), 180, 340);
+            RectF chatRectF = SafeAreaViewportAdapter.ClampActionBar(
+                new RectF(safe.X + safe.Width - panelW - 8, safe.Y + safe.Height - panelH - 56, panelW, panelH),
+                safe);
+            var chatRect = new Rectangle((int)chatRectF.X, (int)chatRectF.Y, (int)chatRectF.Width, (int)chatRectF.Height);
+            Rectangle whiteSrc = new(HudAtlasMap.WhitePixel.X, HudAtlasMap.WhitePixel.Y, HudAtlasMap.WhitePixel.Width, HudAtlasMap.WhitePixel.Height);
+            spriteBatch.Draw(atlas, chatRect, whiteSrc, new Color(29, 37, 68) * 0.80f);
+            HudAtlas.DrawPanel(spriteBatch, chatRect, Color.White * 0.85f);
+
+            var inputBox = new Rectangle(chatRect.X + 8, chatRect.Bottom - 40, chatRect.Width - 16, 32);
+            spriteBatch.Draw(atlas, inputBox, whiteSrc, new Color(16, 22, 42) * 0.90f);
+            string chatDisplay = ImeTextTransfer.TruncateAtGraphemeBoundary(Main.chatText ?? string.Empty, 48);
+            spriteBatch.DrawString(font, chatDisplay.Length > 0 ? chatDisplay : "_", new Vector2(inputBox.X + 8, inputBox.Y + 6), Color.White, 0f, Vector2.Zero, 0.78f, SpriteEffects.None, 0f);
+        }
+
+        // Manual KB button on UI / Menu screens (or after IME failure)
+        if (!TouchEngineSystem.HudBridge.IsGameplayHudVisible || _imeLastFailed)
             DrawBtn(spriteBatch, atlas, font, src, GetManualKbButtonRect(), "KB");
 
-        // Top-docked Mirror Bar when virtual keyboard is active
-        if (ImeDebouncer.MirrorBarVisible)
+        // Top-docked Mirror Bar only for known, focused, obscured, non-sensitive text owner
+        if (ImeDebouncer.MirrorBarVisible && TextOwner.ShouldMirror)
         {
             RectF safe = TouchEngineSystem.CurrentSafeArea;
             RectF barF = SafeAreaViewportAdapter.ClampActionBar(
-                new RectF(safe.X + 8, safe.Y + 8, Math.Max(220, safe.Width - 180), 36),
+                new RectF(safe.X + 8, safe.Y + 8, Math.Max(220, safe.Width - 180), 44),
                 safe);
             var barRect = new Rectangle((int)barF.X, (int)barF.Y, (int)barF.Width, (int)barF.Height);
-            spriteBatch.Draw(atlas, barRect, src, new Color(18, 26, 44, 235));
-            string text = Main.drawingPlayerChat ? Main.chatText : string.Empty;
-            spriteBatch.DrawString(font, text.Length > 0 ? text : "Typing...", new Vector2(barRect.X + 10, barRect.Y + 8), Color.White, 0f, Vector2.Zero, 0.8f, SpriteEffects.None, 0f);
+            spriteBatch.Draw(atlas, barRect, src, new Color(29, 37, 68, 235));
+            string text = ImeTextTransfer.TruncateAtGraphemeBoundary(TextOwner.MirrorText, 64);
+            spriteBatch.DrawString(font, text.Length > 0 ? text : "...", new Vector2(barRect.X + 10, barRect.Y + 11), Color.White, 0f, Vector2.Zero, 0.8f, SpriteEffects.None, 0f);
 
             var (confirm, cancel) = GetMirrorBarButtons();
             DrawBtn(spriteBatch, atlas, font, src, confirm, "OK");
@@ -429,15 +518,21 @@ public sealed class UniversalModUiSystem : ModSystem
     private static Rectangle GetManualKbButtonRect()
     {
         RectF safe = TouchEngineSystem.CurrentSafeArea;
-        return new Rectangle((int)(safe.X + safe.Width - 56), (int)safe.Y + 8, 48, 34);
+        RectF clamped = SafeAreaViewportAdapter.ClampActionBar(
+            new RectF(safe.X + safe.Width - 60, safe.Y + 8, 52, 44),
+            safe);
+        return new Rectangle((int)clamped.X, (int)clamped.Y, (int)clamped.Width, (int)clamped.Height);
     }
 
     private static (Rectangle Confirm, Rectangle Cancel) GetMirrorBarButtons()
     {
         RectF safe = TouchEngineSystem.CurrentSafeArea;
-        int x = (int)(safe.X + safe.Width - 160);
-        int y = (int)safe.Y + 8;
-        return (new Rectangle(x, y, 52, 36), new Rectangle(x + 58, y, 44, 36));
+        RectF group = SafeAreaViewportAdapter.ClampActionBar(
+            new RectF(safe.X + safe.Width - 168, safe.Y + 8, 102, 44),
+            safe);
+        int x = (int)group.X;
+        int y = (int)group.Y;
+        return (new Rectangle(x, y, 52, 44), new Rectangle(x + 56, y, 46, 44));
     }
 
     private static List<(string Label, Rectangle Rect, Action OnClick)> GetVirtualCursorPadButtons()
@@ -486,7 +581,9 @@ public sealed class UniversalModUiSystem : ModSystem
             if (active)
             {
                 RectF safe = TouchEngineSystem.CurrentSafeArea;
-                var rect = new SDL.SDL_Rect { x = (int)safe.X + 8, y = (int)safe.Y + 8, w = Math.Max(100, (int)safe.Width - 180), h = 36 };
+                var rect = Main.drawingPlayerChat && !Main.gameMenu
+                    ? new SDL.SDL_Rect { x = (int)(safe.X + safe.Width - 360), y = (int)(safe.Y + safe.Height - 96), w = 340, h = 40 }
+                    : new SDL.SDL_Rect { x = (int)safe.X + 8, y = (int)safe.Y + 8, w = Math.Max(100, (int)safe.Width - 180), h = 44 };
                 SDL.SDL_SetTextInputRect(ref rect);
                 SDL.SDL_StartTextInput();
             }
@@ -494,9 +591,11 @@ public sealed class UniversalModUiSystem : ModSystem
             {
                 SDL.SDL_StopTextInput();
             }
+            _imeLastFailed = false;
         }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or TypeLoadException)
         {
+            _imeLastFailed = true;
         }
     }
 }
