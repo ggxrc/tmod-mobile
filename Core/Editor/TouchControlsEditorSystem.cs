@@ -12,10 +12,12 @@ using Terraria.ModLoader;
 using Terraria.UI;
 using tModMobile.Common.Config;
 using tModMobile.Core.Assets;
+using tModMobile.Core.ModUi;
 using tModMobile.Core.Touch;
 using tModMobile.Domain.Editor;
 using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
+using tModMobile.Domain.ModUi;
 using InputMode = tModMobile.Domain.Input.InputMode;
 
 namespace tModMobile.Core.Editor;
@@ -70,6 +72,9 @@ public sealed class TouchControlsEditorSystem : ModSystem
     public static LayoutProfile ActiveProfileForHud => Session.IsOpen ? Session.WorkingCopy : Profiles.ActiveProfile;
 
     private static bool _paletteOpen;
+    private static bool _resetConfirmOpen;
+    private static bool _isRenamingProfile;
+    private static string _renameBuffer = string.Empty;
     private static long? _dragFingerId;
     private static PointF _lastDragPos;
     private static bool _draggingControl;
@@ -88,10 +93,30 @@ public sealed class TouchControlsEditorSystem : ModSystem
     public override void Unload()
     {
         if (Session.IsOpen)
-            Session.Cancel();
-        _paletteOpen = false;
-        _dragFingerId = null;
-        _draggingControl = false;
+            Session.CancelCollection();
+        CloseTransientState();
+    }
+
+    public override void PostUpdateInput()
+    {
+        if (Main.dedServ || !Session.IsOpen || !_isRenamingProfile)
+            return;
+
+        if (Main.inputTextEscape)
+        {
+            EndProfileRename(commit: false);
+            return;
+        }
+
+        if (Main.inputTextEnter || !UniversalModUiSystem.TextOwner.IsFocused)
+        {
+            EndProfileRename(commit: Main.inputTextEnter);
+            return;
+        }
+
+        _renameBuffer = Main.GetInputText(_renameBuffer);
+        if (!UniversalModUiSystem.TextOwner.IsComposing)
+            UniversalModUiSystem.TextOwner.CommitText(_renameBuffer);
     }
 
     public static void LoadProfiles()
@@ -129,27 +154,26 @@ public sealed class TouchControlsEditorSystem : ModSystem
         if (!Main.gameMenu && Main.InGameUI?.CurrentState != null)
             Main.InGameUI.SetState(null);
 
-        _paletteOpen = false;
-        _dragFingerId = null;
-        _draggingControl = false;
-        Session.Open(Profiles.ActiveProfile);
+        CloseTransientState();
+        Session.Open(Profiles);
     }
 
     public static void ApplyEditor()
     {
-        LayoutProfile? applied = Session.Apply();
+        EndProfileRename(commit: _isRenamingProfile);
+        LayoutProfileCollection? applied = Session.ApplyCollection();
         if (applied == null)
             return;
 
-        Profiles.Profiles[Profiles.ActiveIndex] = applied;
+        Profiles = applied;
         SaveProfiles();
-        _paletteOpen = false;
+        CloseTransientState();
     }
 
     public static void CancelEditor()
     {
-        Session.Cancel();
-        _paletteOpen = false;
+        Session.CancelCollection();
+        CloseTransientState();
     }
 
     public static void CycleActiveProfile()
@@ -158,10 +182,60 @@ public sealed class TouchControlsEditorSystem : ModSystem
         SaveProfiles();
     }
 
+    private static void BeginProfileRename()
+    {
+        if (!Session.IsOpen)
+            return;
+
+        _isRenamingProfile = true;
+        _renameBuffer = Session.WorkingCopy.Name;
+        UniversalModUiSystem.SetTextOwner(
+            ImeTextOwnerKind.KnownModField,
+            "editor:profile_name",
+            isFocused: true,
+            isSensitive: false,
+            isObscured: true);
+        UniversalModUiSystem.TextOwner.CommitText(_renameBuffer);
+    }
+
+    private static void EndProfileRename(bool commit)
+    {
+        if (!_isRenamingProfile)
+            return;
+
+        if (commit)
+            Session.RenameActiveProfile(_renameBuffer);
+
+        _isRenamingProfile = false;
+        _renameBuffer = string.Empty;
+        UniversalModUiSystem.SetTextOwner(
+            ImeTextOwnerKind.None,
+            string.Empty,
+            isFocused: false,
+            isSensitive: false,
+            isObscured: false);
+    }
+
+    private static void CloseTransientState()
+    {
+        EndProfileRename(commit: false);
+        _paletteOpen = false;
+        _resetConfirmOpen = false;
+        _dragFingerId = null;
+        _draggingControl = false;
+    }
+
     public static void ProcessTouchEvent(RawTouchEvent evt, PointF pos)
     {
         if (!Session.IsOpen)
             return;
+
+        if (_resetConfirmOpen)
+        {
+            if (evt.Phase == TouchPhase.Down)
+                TryHandleResetConfirmClick(pos);
+            return;
+        }
 
         if (evt.Phase == TouchPhase.Down)
         {
@@ -181,6 +255,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
             {
                 Session.SelectedCustomButtonId = customButtons[customIdx].Spec.Id;
                 Session.SelectedControl = HudControlId.None;
+                Session.EndControlDrag();
                 _dragFingerId = evt.FingerId;
                 _lastDragPos = pos;
                 _draggingControl = true;
@@ -192,6 +267,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
             {
                 Session.SelectedControl = HudControlId.CycleProfile;
                 Session.SelectedCustomButtonId = null;
+                Session.BeginControlDrag();
                 _dragFingerId = evt.FingerId;
                 _lastDragPos = pos;
                 _draggingControl = true;
@@ -203,6 +279,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
             {
                 Session.SelectedControl = hit;
                 Session.SelectedCustomButtonId = null;
+                Session.BeginControlDrag();
                 _dragFingerId = evt.FingerId;
                 _lastDragPos = pos;
                 _draggingControl = true;
@@ -242,6 +319,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
         {
             _dragFingerId = null;
             _draggingControl = false;
+            Session.EndControlDrag();
         }
     }
 
@@ -260,15 +338,15 @@ public sealed class TouchControlsEditorSystem : ModSystem
             x += w + gap;
         }
 
-        Add("<", 34f, () => { Profiles.ActiveIndex = (Profiles.ActiveIndex - 1 + Profiles.Profiles.Count) % Profiles.Profiles.Count; Session.Open(Profiles.ActiveProfile); });
-        Add(Session.WorkingCopy.Name, 110f, () => { });
-        Add(">", 34f, () => { Profiles.CycleNext(); Session.Open(Profiles.ActiveProfile); });
-        Add("+New", 54f, () => { Profiles.CreateProfile($"Custom {Profiles.Profiles.Count + 1}"); Session.Open(Profiles.ActiveProfile); });
+        Add("<", 34f, () => { EndProfileRename(commit: false); Session.CyclePreviousProfile(); });
+        Add(_isRenamingProfile ? _renameBuffer : Session.WorkingCopy.Name, 110f, BeginProfileRename);
+        Add(">", 34f, () => { EndProfileRename(commit: false); Session.CycleNextProfile(); });
+        Add("+New", 54f, () => { EndProfileRename(commit: false); Session.CreateProfile($"Custom {Session.WorkingProfiles.Profiles.Count + 1}"); });
         Add(Session.WorkingCopy.SnapToGrid ? "Snap:ON" : "Snap:OFF", 84f, () => Session.WorkingCopy.SnapToGrid = !Session.WorkingCopy.SnapToGrid);
         Add(Session.WorkingCopy.MoveStickSwipeUpJump ? "SwUp:ON" : "SwUp:OFF", 84f, () => Session.WorkingCopy.MoveStickSwipeUpJump = !Session.WorkingCopy.MoveStickSwipeUpJump);
         Add(Session.WorkingCopy.MoveStickSwipeDownDrop ? "SwDn:ON" : "SwDn:OFF", 84f, () => Session.WorkingCopy.MoveStickSwipeDownDrop = !Session.WorkingCopy.MoveStickSwipeDownDrop);
         Add(_paletteOpen ? "Palette*" : "Palette", 80f, () => _paletteOpen = !_paletteOpen);
-        Add("Reset", 62f, () => Session.ResetToDefault());
+        Add("Reset", 62f, () => _resetConfirmOpen = true);
         Add("Cancel", 68f, CancelEditor);
         Add("Apply", 64f, ApplyEditor);
         return list;
@@ -380,6 +458,46 @@ public sealed class TouchControlsEditorSystem : ModSystem
         return list;
     }
 
+    private static List<(string Label, Rectangle Rect, Action OnClick)> BuildResetConfirmButtons()
+    {
+        RectF safe = TouchEngineSystem.CurrentSafeArea;
+        float panelW = 360f;
+        float panelH = 128f;
+        float px = safe.X + (safe.Width - panelW) * 0.5f;
+        float py = safe.Y + (safe.Height - panelH) * 0.5f;
+
+        float btnW = 160f;
+        float btnH = 44f;
+        float btnY = py + panelH - btnH - 14f;
+
+        return new List<(string, Rectangle, Action)>
+        {
+            ("Restaurar controles", new Rectangle((int)(px + 14f), (int)btnY, (int)btnW, (int)btnH), () =>
+            {
+                Session.ResetToDefault();
+                _resetConfirmOpen = false;
+            }),
+            ("Manter controles", new Rectangle((int)(px + panelW - btnW - 14f), (int)btnY, (int)btnW, (int)btnH), () =>
+            {
+                _resetConfirmOpen = false;
+            })
+        };
+    }
+
+    private static bool TryHandleResetConfirmClick(PointF pos)
+    {
+        foreach (var btn in BuildResetConfirmButtons())
+        {
+            if (btn.Rect.Contains((int)pos.X, (int)pos.Y))
+            {
+                btn.OnClick();
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool TryHandleTopBarClick(PointF pos)
     {
         foreach (var btn in BuildTopBarButtons())
@@ -467,6 +585,32 @@ public sealed class TouchControlsEditorSystem : ModSystem
             if (_paletteOpen)
             {
                 foreach (var btn in BuildPaletteButtons())
+                    DrawButton(spriteBatch, atlas, font, src, btn.Rect, btn.Label);
+            }
+
+            if (_resetConfirmOpen)
+            {
+                RectF safe = TouchEngineSystem.CurrentSafeArea;
+                float panelW = 360f;
+                float panelH = 128f;
+                var panelRect = new Rectangle(
+                    (int)(safe.X + (safe.Width - panelW) * 0.5f),
+                    (int)(safe.Y + (safe.Height - panelH) * 0.5f),
+                    (int)panelW,
+                    (int)panelH);
+                spriteBatch.Draw(atlas, panelRect, src, new Color(18, 24, 44, 245));
+                spriteBatch.DrawString(
+                    font,
+                    "Restaurar os controles deste perfil?",
+                    new Vector2(panelRect.X + 16, panelRect.Y + 18),
+                    Color.White,
+                    0f,
+                    Vector2.Zero,
+                    0.82f,
+                    SpriteEffects.None,
+                    0f);
+
+                foreach (var btn in BuildResetConfirmButtons())
                     DrawButton(spriteBatch, atlas, font, src, btn.Rect, btn.Label);
             }
         }

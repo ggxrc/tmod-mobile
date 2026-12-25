@@ -51,4 +51,88 @@ public class EditorSessionStateTests
         Assert.Empty(session.WorkingCopy.Overrides);
         Assert.Empty(session.WorkingCopy.CustomButtons);
     }
+
+    [Fact]
+    public void CreateRenameSwitchResetAndCancel_LeavesOriginalCollectionUnchanged()
+    {
+        LayoutProfileCollection original = LayoutProfileStore.CreateDefaultCollection();
+        original.ActiveIndex = 1;
+        original.Profiles[1].GetOrCreateOverride(HudControlId.Jump).OffsetX = 16f;
+
+        var session = new EditorSessionState();
+        session.Open(original);
+
+        Assert.Equal("Construção", session.WorkingCopy.Name);
+
+        LayoutProfile? created = session.CreateProfile("Chefe");
+        Assert.NotNull(created);
+        Assert.Equal(5, session.WorkingProfiles.Profiles.Count);
+        Assert.Equal(4, session.ActiveIndex);
+        Assert.Equal("Chefe", session.WorkingCopy.Name);
+
+        Assert.False(session.RenameActiveProfile("   "));
+        Assert.Equal("Chefe", session.WorkingCopy.Name);
+
+        Assert.True(session.RenameActiveProfile("  Chefe — Ação é ç  "));
+        Assert.Equal("Chefe — Ação é ç", session.WorkingCopy.Name);
+
+        session.SelectedControl = HudControlId.Jump;
+        session.NudgeSelectedControl(32f, 0f);
+        session.CyclePreviousProfile();
+        Assert.Equal(3, session.ActiveIndex);
+        Assert.Equal("Custom", session.WorkingCopy.Name);
+
+        session.SelectProfile(1);
+        session.ResetToDefault();
+        Assert.Empty(session.WorkingCopy.Overrides);
+        Assert.Equal("Construção", session.WorkingCopy.Name);
+
+        LayoutProfileCollection? restored = session.CancelCollection();
+        Assert.False(session.IsOpen);
+        Assert.NotNull(restored);
+        Assert.Equal(4, restored!.Profiles.Count);
+        Assert.Equal(1, restored.ActiveIndex);
+        Assert.Equal(16f, restored.Profiles[1].GetOverride(HudControlId.Jump)!.OffsetX);
+        Assert.Equal(4, original.Profiles.Count);
+        Assert.Equal(1, original.ActiveIndex);
+        Assert.Equal(16f, original.Profiles[1].GetOverride(HudControlId.Jump)!.OffsetX);
+    }
+
+    [Fact]
+    public void NudgeSelectedControl_AccumulatesBeforeSnappingAndUsesRoundToEven()
+    {
+        Assert.Equal(0f, EditorSessionState.Snap(8f, 16, enabled: true));
+        Assert.Equal(32f, EditorSessionState.Snap(24f, 16, enabled: true));
+
+        var profile = new LayoutProfile { Name = "Combate", SnapToGrid = true, GridSizePx = 16 };
+        var session = new EditorSessionState();
+        session.Open(profile);
+        session.SelectedControl = HudControlId.Jump;
+
+        session.NudgeSelectedControl(5f, 0f);
+        Assert.Equal(0f, session.WorkingCopy.GetOverride(HudControlId.Jump)!.OffsetX);
+
+        session.NudgeSelectedControl(5f, 0f);
+        session.NudgeSelectedControl(5f, 0f);
+        Assert.Equal(16f, session.WorkingCopy.GetOverride(HudControlId.Jump)!.OffsetX);
+
+        session.WorkingCopy.SnapToGrid = false;
+        session.SelectedControl = HudControlId.Grapple;
+        session.NudgeSelectedControl(12.375f, -4.125f);
+        Assert.Equal(12.375f, session.WorkingCopy.GetOverride(HudControlId.Grapple)!.OffsetX);
+        Assert.Equal(-4.125f, session.WorkingCopy.GetOverride(HudControlId.Grapple)!.OffsetY);
+    }
+
+    [Fact]
+    public void OpenCollection_WithInvalidActiveIndex_NormalizesWorkingCopyToZero()
+    {
+        LayoutProfileCollection col = LayoutProfileStore.CreateDefaultCollection();
+        col.ActiveIndex = 99;
+
+        var session = new EditorSessionState();
+        session.Open(col);
+
+        Assert.Equal(0, session.ActiveIndex);
+        Assert.Equal("Combate", session.WorkingCopy.Name);
+    }
 }

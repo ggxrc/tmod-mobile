@@ -82,6 +82,16 @@ public sealed class LayoutProfile
     }
 }
 
+public enum LayoutLoadStatus
+{
+    Loaded = 0,
+    MissingFile = 1,
+    Empty = 2,
+    InvalidJson = 3,
+    EmptyCollection = 4,
+    IoError = 5
+}
+
 public sealed class LayoutProfileCollection
 {
     public int ActiveIndex { get; set; }
@@ -99,6 +109,24 @@ public sealed class LayoutProfileCollection
 
             return Profiles[ActiveIndex];
         }
+    }
+
+    public LayoutProfileCollection Clone()
+    {
+        var copy = new LayoutProfileCollection
+        {
+            ActiveIndex = ActiveIndex,
+            Profiles = new List<LayoutProfile>(Profiles.Count)
+        };
+
+        for (int i = 0; i < Profiles.Count; i++)
+        {
+            if (Profiles[i] != null)
+                copy.Profiles.Add(Profiles[i].Clone());
+        }
+
+        LayoutProfileStore.Validate(copy);
+        return copy;
     }
 
     public LayoutProfile CycleNext()
@@ -158,58 +186,99 @@ public static class LayoutProfileStore
         return JsonSerializer.Serialize(collection, JsonOptions);
     }
 
-    public static LayoutProfileCollection DeserializeOrDefault(string? json)
+    public static bool TryDeserialize(
+        string? json,
+        out LayoutProfileCollection collection,
+        out LayoutLoadStatus status)
     {
         if (string.IsNullOrWhiteSpace(json))
-            return CreateDefaultCollection();
+        {
+            status = LayoutLoadStatus.Empty;
+            collection = CreateDefaultCollection();
+            return false;
+        }
 
         try
         {
             LayoutProfileCollection? loaded = JsonSerializer.Deserialize<LayoutProfileCollection>(json, JsonOptions);
-            if (loaded == null || loaded.Profiles == null || loaded.Profiles.Count == 0)
-                return CreateDefaultCollection();
+            if (loaded == null || loaded.Profiles == null)
+            {
+                status = LayoutLoadStatus.InvalidJson;
+                collection = CreateDefaultCollection();
+                return false;
+            }
+
+            loaded.Profiles.RemoveAll(p => p is null);
+            if (loaded.Profiles.Count == 0)
+            {
+                status = LayoutLoadStatus.EmptyCollection;
+                collection = CreateDefaultCollection();
+                return false;
+            }
 
             Validate(loaded);
-            return loaded;
+            status = LayoutLoadStatus.Loaded;
+            collection = loaded;
+            return true;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
-            return CreateDefaultCollection();
+            status = LayoutLoadStatus.InvalidJson;
+            collection = CreateDefaultCollection();
+            return false;
         }
+    }
+
+    public static LayoutProfileCollection DeserializeOrDefault(string? json)
+    {
+        TryDeserialize(json, out LayoutProfileCollection collection, out _);
+        return collection;
     }
 
     public static void Validate(LayoutProfileCollection collection)
     {
-        if (collection.Profiles == null || collection.Profiles.Count == 0)
+        collection.Profiles ??= new List<LayoutProfile>();
+        collection.Profiles.RemoveAll(p => p is null);
+        if (collection.Profiles.Count == 0)
             collection.Profiles = CreateDefaultProfiles();
 
         if (collection.ActiveIndex < 0 || collection.ActiveIndex >= collection.Profiles.Count)
             collection.ActiveIndex = 0;
 
+        static float FiniteOr(float value, float fallback) => float.IsFinite(value) ? value : fallback;
+
         foreach (LayoutProfile profile in collection.Profiles)
         {
-            if (string.IsNullOrWhiteSpace(profile.Name))
-                profile.Name = "Profile";
+            profile.Name = string.IsNullOrWhiteSpace(profile.Name) ? "Profile" : profile.Name.Trim();
 
             profile.GridSizePx = Math.Clamp(profile.GridSizePx, 4, 64);
-            profile.CycleProfileX = Math.Clamp(profile.CycleProfileX, 0f, 1f);
-            profile.CycleProfileY = Math.Clamp(profile.CycleProfileY, 0f, 1f);
+            profile.CycleProfileX = Math.Clamp(FiniteOr(profile.CycleProfileX, 0.50f), 0f, 1f);
+            profile.CycleProfileY = Math.Clamp(FiniteOr(profile.CycleProfileY, 0.08f), 0f, 1f);
             profile.Overrides ??= new List<ControlLayoutOverride>();
+            profile.Overrides.RemoveAll(o => o is null);
             profile.CustomButtons ??= new List<CustomKeybindButtonSpec>();
+            profile.CustomButtons.RemoveAll(b => b is null);
 
             foreach (ControlLayoutOverride ov in profile.Overrides)
             {
-                ov.Scale = Math.Clamp(ov.Scale, 0.5f, 2.5f);
-                ov.Opacity = Math.Clamp(ov.Opacity, 0.1f, 1.0f);
+                ov.OffsetX = FiniteOr(ov.OffsetX, 0f);
+                ov.OffsetY = FiniteOr(ov.OffsetY, 0f);
+                ov.Scale = Math.Clamp(FiniteOr(ov.Scale, 1.0f), 0.5f, 2.5f);
+                ov.Opacity = Math.Clamp(FiniteOr(ov.Opacity, 1.0f), 0.1f, 1.0f);
             }
 
             foreach (CustomKeybindButtonSpec btn in profile.CustomButtons)
             {
-                btn.NormalizedX = Math.Clamp(btn.NormalizedX, 0f, 1f);
-                btn.NormalizedY = Math.Clamp(btn.NormalizedY, 0f, 1f);
-                btn.Scale = Math.Clamp(btn.Scale, 0.5f, 2.5f);
-                btn.Opacity = Math.Clamp(btn.Opacity, 0.1f, 1.0f);
+                btn.NormalizedX = Math.Clamp(FiniteOr(btn.NormalizedX, 0.72f), 0f, 1f);
+                btn.NormalizedY = Math.Clamp(FiniteOr(btn.NormalizedY, 0.35f), 0f, 1f);
+                btn.Scale = Math.Clamp(FiniteOr(btn.Scale, 1.0f), 0.5f, 2.5f);
+                btn.Opacity = Math.Clamp(FiniteOr(btn.Opacity, 0.85f), 0.1f, 1.0f);
                 btn.Label ??= string.Empty;
+                btn.ModName ??= string.Empty;
+                btn.KeybindName ??= string.Empty;
+                btn.ColorHex = string.IsNullOrWhiteSpace(btn.ColorHex) ? "#D7E1F0" : btn.ColorHex.Trim();
+                if (string.IsNullOrWhiteSpace(btn.Id))
+                    btn.Id = Guid.NewGuid().ToString("N");
             }
         }
     }
