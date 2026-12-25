@@ -7,6 +7,7 @@ using Terraria;
 using Terraria.ModLoader;
 using Terraria.UI;
 using tModMobile.Common.Config;
+using tModMobile.Core.Assets;
 using tModMobile.Core.Touch;
 using tModMobile.Domain.Hud;
 using InputMode = tModMobile.Domain.Input.InputMode;
@@ -96,10 +97,18 @@ public sealed class MobileHudSystem : ModSystem
             config);
     }
 
-    private static bool ShouldSuppressCursor() =>
-        !ForceShowVirtualCursor &&
-        ModContent.GetInstance<MobileConfig>().Enabled &&
-        TouchEngineSystem.CurrentMode == InputMode.Touch;
+    private static bool ShouldSuppressCursor()
+    {
+        if (!ModContent.GetInstance<MobileConfig>().Enabled ||
+            TouchEngineSystem.CurrentMode != InputMode.Touch)
+        {
+            return false;
+        }
+
+        // When ForceShowVirtualCursor is active with the authorial atlas loaded,
+        // suppress the vanilla cursor so only the single authorial pixel-art cursor renders.
+        return ForceShowVirtualCursor ? HudAtlas.IsLoaded : true;
+    }
 
     private static void OnDrawCursor(On_Main.orig_DrawCursor orig, Vector2 bonus, bool smart)
     {

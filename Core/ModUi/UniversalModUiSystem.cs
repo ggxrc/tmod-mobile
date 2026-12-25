@@ -45,7 +45,12 @@ public sealed class UniversalModUiSystem : ModSystem
         _cursorFingerId = null;
         _injectRightClickPulse = false;
         _injectLeftClickPulse = false;
-        VirtualCursor.DragLock = false;
+        if (VirtualCursor.SyncEnabled(false))
+        {
+            Main.mouseLeft = false;
+            Main.mouseLeftRelease = true;
+            PlayerInput.Triggers.Current.MouseLeft = false;
+        }
         GestureTranslator.Cancel();
     }
 
@@ -63,8 +68,7 @@ public sealed class UniversalModUiSystem : ModSystem
             return;
 
         MobileHudSystem.ForceShowVirtualCursor = false;
-        _uiTouchHeld = false;
-        _cursorFingerId = null;
+        ResetContext();
         TrySetSdlTextInput(active: false);
     }
 
@@ -75,14 +79,34 @@ public sealed class UniversalModUiSystem : ModSystem
 
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
         bool touchActive = config.Enabled && TouchEngineSystem.CurrentMode == InputMode.Touch;
+        bool cursorAllowed = touchActive && config.VirtualCursorFallback && HudAtlas.IsLoaded;
 
-        MobileHudSystem.ForceShowVirtualCursor = touchActive && config.VirtualCursorFallback;
+        if (VirtualCursor.SyncEnabled(cursorAllowed))
+        {
+            // E48 / T-06-10: Release DragLock and mouseLeft before resuming direct touch.
+            _cursorFingerId = null;
+            _injectLeftClickPulse = false;
+            _injectRightClickPulse = false;
+            Main.mouseLeft = false;
+            Main.mouseLeftRelease = true;
+            PlayerInput.Triggers.Current.MouseLeft = false;
+        }
+
+        MobileHudSystem.ForceShowVirtualCursor = cursorAllowed;
 
         if (touchActive && _uiTouchHeld)
         {
             ModUiGestureResult hold = GestureTranslator.UpdateHold(Environment.TickCount64, config.LongPressMs);
             if (hold.Action == ModUiActionKind.RightClick)
                 _injectRightClickPulse = true;
+        }
+
+        if (cursorAllowed)
+        {
+            Main.mouseX = (int)VirtualCursor.X;
+            Main.mouseY = (int)VirtualCursor.Y;
+            PlayerInput.MouseX = Main.mouseX;
+            PlayerInput.MouseY = Main.mouseY;
         }
 
         if (_injectLeftClickPulse)
@@ -101,10 +125,8 @@ public sealed class UniversalModUiSystem : ModSystem
             _injectRightClickPulse = false;
         }
 
-        if (touchActive && config.VirtualCursorFallback && VirtualCursor.DragLock)
+        if (cursorAllowed && VirtualCursor.DragLock)
         {
-            Main.mouseX = (int)VirtualCursor.X;
-            Main.mouseY = (int)VirtualCursor.Y;
             Main.mouseLeft = true;
             PlayerInput.Triggers.Current.MouseLeft = true;
         }
@@ -154,7 +176,8 @@ public sealed class UniversalModUiSystem : ModSystem
             }
         }
 
-        // 3. Own UI: Virtual Cursor pad & drag-to-glide
+        // 3. Own UI: Virtual Cursor pad & drag-to-glide (only when authorial atlas is loaded)
+        if (config.VirtualCursorFallback && HudAtlas.IsLoaded)
         if (config.VirtualCursorFallback)
         {
             foreach (var btn in GetVirtualCursorPadButtons())
@@ -391,15 +414,15 @@ public sealed class UniversalModUiSystem : ModSystem
             DrawBtn(spriteBatch, atlas, font, src, cancel, "X");
         }
 
-        // Virtual Cursor fallback pad & crosshair
-        if (config.VirtualCursorFallback)
+        // Virtual Cursor fallback pad & authorial pixel-art pointer
+        if (config.VirtualCursorFallback && HudAtlas.IsLoaded)
         {
             foreach (var btn in GetVirtualCursorPadButtons())
                 DrawBtn(spriteBatch, atlas, font, src, btn.Rect, btn.Label);
 
-            AtlasRect cross = HudAtlasMap.StickCenterCross;
-            var cSrc = new Rectangle(cross.X, cross.Y, cross.Width, cross.Height);
-            spriteBatch.Draw(atlas, new Rectangle((int)VirtualCursor.X - 12, (int)VirtualCursor.Y - 12, 24, 24), cSrc, Color.Gold);
+            AtlasRect cursor = HudAtlasMap.Cursor;
+            var cSrc = new Rectangle(cursor.X, cursor.Y, cursor.Width, cursor.Height);
+            spriteBatch.Draw(atlas, new Rectangle((int)VirtualCursor.X, (int)VirtualCursor.Y, 24, 24), cSrc, Color.White);
         }
     }
 
@@ -420,15 +443,21 @@ public sealed class UniversalModUiSystem : ModSystem
     private static List<(string Label, Rectangle Rect, Action OnClick)> GetVirtualCursorPadButtons()
     {
         RectF safe = TouchEngineSystem.CurrentSafeArea;
-        int x = (int)(safe.X + safe.Width - 190);
-        int y = (int)(safe.Y + safe.Height - 92);
+        const int padW = 212;
+        const int padH = 92;
+        const int footerReserve = 64;
+        RectF clamped = SafeAreaViewportAdapter.ClampActionBar(
+            new RectF(safe.X + safe.Width - padW - 8, safe.Y + safe.Height - padH - footerReserve, padW, padH),
+            safe);
+        int x = (int)clamped.X;
+        int y = (int)clamped.Y;
         return new List<(string, Rectangle, Action)>
         {
-            ("L-Clk", new Rectangle(x, y, 58, 38), () => { Main.mouseX = (int)VirtualCursor.X; Main.mouseY = (int)VirtualCursor.Y; _injectLeftClickPulse = true; }),
-            ("R-Clk", new Rectangle(x + 62, y, 58, 38), () => { Main.mouseX = (int)VirtualCursor.X; Main.mouseY = (int)VirtualCursor.Y; _injectRightClickPulse = true; }),
-            (VirtualCursor.DragLock ? "Lock*" : "Lock", new Rectangle(x + 124, y, 58, 38), () => VirtualCursor.DragLock = !VirtualCursor.DragLock),
-            ("Scr+", new Rectangle(x, y + 42, 88, 38), () => ApplyUiScroll(16f)),
-            ("Scr-", new Rectangle(x + 94, y + 42, 88, 38), () => ApplyUiScroll(-16f))
+            ("Esq", new Rectangle(x, y, 64, 44), () => { Main.mouseX = (int)VirtualCursor.X; Main.mouseY = (int)VirtualCursor.Y; PlayerInput.MouseX = Main.mouseX; PlayerInput.MouseY = Main.mouseY; _injectLeftClickPulse = true; }),
+            ("Dir", new Rectangle(x + 68, y, 64, 44), () => { Main.mouseX = (int)VirtualCursor.X; Main.mouseY = (int)VirtualCursor.Y; PlayerInput.MouseX = Main.mouseX; PlayerInput.MouseY = Main.mouseY; _injectRightClickPulse = true; }),
+            (VirtualCursor.DragLock ? "Soltar" : "Arrastar", new Rectangle(x + 136, y, 76, 44), () => VirtualCursor.DragLock = !VirtualCursor.DragLock),
+            ("Rolar+", new Rectangle(x, y + 48, 104, 44), () => ApplyUiScroll(16f)),
+            ("Rolar-", new Rectangle(x + 108, y + 48, 104, 44), () => ApplyUiScroll(-16f))
         };
     }
 
