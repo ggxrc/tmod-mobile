@@ -28,7 +28,7 @@ Requirements for initial release. Each maps to exactly one roadmap phase.
 - [x] **HUD-04**: User can trigger quick action buttons (**Quick Heal**, **Quick Mana**, **Quick Buff**, **Mount**) wired to vanilla trigger logic with visual cooldown/state feedback (such as Potion Sickness countdown).
 - [x] **HUD-05**: The default for unconfigured players is the video layout with **two columns of five slots** and quick potions by the left stick. Preserve existing profiles and the horizontal and vertical options. Tap selects a slot without a world click. Collapse and expand remain available.
 - [ ] **HUD-06**: User can zoom the game camera via two-finger **Pinch-to-Zoom** on open world space (plus optional `+`/`-` zoom buttons) and interact with the **Minimap & Fullscreen Map** via tap-to-open/close, one-finger pan, and two-finger pinch-to-zoom while preserving modded map icons.
-- [ ] **HUD-07**: Hide combat controls on menus, chests, shops, dialogs, map, chat and modal mod windows. With the ordinary inventory open, keep movement and contextual actions available as in the video. Cancel existing attacks on entry and prevent stray attacks and world clicks on either transition.
+- [x] **HUD-07**: Hide combat controls on menus, chests, shops, dialogs, map, chat and modal mod windows. With the ordinary inventory open, keep movement and contextual actions available as in the video. Cancel existing attacks on entry and prevent stray attacks and world clicks on either transition.
 
 ### Touch Controls Editor & Mod Keybind Buttons
 
@@ -46,9 +46,9 @@ Requirements for initial release. Each maps to exactly one roadmap phase.
 
 ### Faithful Mobile Inventory, Containers & Menus
 
-- [ ] **SCRN-01**: User navigates a Terraria Mobile 1.4.4-style **Tabbed Inventory Shell** (Inventory/Backpack, Crafting with category filters, Equipment & Loadouts 1–3, Housing with room query & NPC assignment, Bestiary, and Journey Duplication) while preserving vanilla `GameInterfaceLayer` anchor names (`"Vanilla: Inventory"`).
-- [ ] **SCRN-02**: User performs full touch item manipulation: tap to select (highlight + item info summary), double-tap or drag to move/equip/transfer, **Split Stack** with slider, **Trash** (respecting Favorite lock), **Favorite**, **Sort**, and chest bulk actions (**Quick Stack / Deposit All / Loot All / Restock**).
-- [ ] **SCRN-03**: **Chests** and **NPC Shops** are touch-adapted with large tap targets, accidental-tap protection for high-value Buy/Sell actions, tap-to-craft-one, and hold-to-craft-many.
+- [x] **SCRN-01**: User navigates a Terraria Mobile 1.4.4-style **Tabbed Inventory Shell** (Inventory/Backpack, Crafting with category filters, Equipment & Loadouts 1–3, Housing with room query & NPC assignment, Bestiary, and Journey Duplication) while preserving vanilla `GameInterfaceLayer` anchor names (`"Vanilla: Inventory"`).
+- [x] **SCRN-02**: User performs full touch item manipulation: tap to select (highlight + item info summary), double-tap or drag to move/equip/transfer, **Split Stack** with slider, **Trash** (respecting Favorite lock), **Favorite**, **Sort**, and chest bulk actions (**Quick Stack / Deposit All / Loot All / Restock**).
+- [x] **SCRN-03**: **Chests** and **NPC Shops** are touch-adapted with large tap targets, accidental-tap protection for high-value Buy/Sell actions, tap-to-craft-one, and hold-to-craft-many.
 - [ ] **SCRN-04**: **Main Menus** (Title, Player/World Select & Creation with working virtual keyboard, and Settings) are adapted for touch with enlarged tap targets, inertial drag-to-scroll lists, and safe-area margins.
 
 ### Authorial Pixel-Art Visuals
@@ -101,7 +101,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | HUD-04 | Phase 2 | Complete |
 | HUD-05 | Phase 2 | Complete |
 | HUD-06 | Phase 2 | Pending |
-| HUD-07 | Phase 2 | Pending |
+| HUD-07 | Phase 2 | Complete |
 | VISL-01 | Phase 2 | Complete |
 | EDIT-01 | Phase 3 | Pending |
 | EDIT-02 | Phase 3 | Complete |
@@ -111,9 +111,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | MODU-03 | Phase 4 | Pending |
 | MODU-04 | Phase 4 | Pending |
 | MODU-05 | Phase 4 | Pending |
-| SCRN-01 | Phase 5 | Pending |
-| SCRN-02 | Phase 5 | Pending |
-| SCRN-03 | Phase 5 | Pending |
+| SCRN-01 | Phase 5 | Complete |
+| SCRN-02 | Phase 5 | Complete |
+| SCRN-03 | Phase 5 | Complete |
 | SCRN-04 | Phase 5 | Pending |
 
 **Coverage:**
