@@ -26,9 +26,9 @@ Requirements for initial release. Each maps to exactly one roadmap phase.
 - [ ] **HUD-02**: User aims and uses items with a virtual Aim/Use joystick faithfully matching Terraria Mobile 1.4.4 `Aim Only` vs `Aim & Use` modes (`By Item Type`, `Global`, `Always Aim Only`, `Always Aim & Use`), on-screen mode toggle, and auto-swing/auto-use support.
 - [ ] **HUD-03**: User can operate dedicated mobile action buttons: **Jump** (hold for wings/boots), **Grapple** (directional aim-and-release grapple stick with preview line or one-tap button), **Interact** (context-sensitive chests/doors/NPCs/pylons/stations), **Smart Cursor** toggle, and **Lock-On** target cycle/lock.
 - [ ] **HUD-04**: User can trigger quick action buttons (**Quick Heal**, **Quick Mana**, **Quick Buff**, **Mount**) wired to vanilla trigger logic with visual cooldown/state feedback (such as Potion Sickness countdown).
-- [ ] **HUD-05**: User can select items via a 10-slot **Touch Hotbar** configurable in **Horizontal or Vertical** orientation, with direct tap-to-select (without leaking world clicks) and optional collapse/expand.
+- [ ] **HUD-05**: The default for unconfigured players is the video layout with **two columns of five slots** and quick potions by the left stick. Preserve existing profiles and the horizontal and vertical options. Tap selects a slot without a world click. Collapse and expand remain available.
 - [ ] **HUD-06**: User can zoom the game camera via two-finger **Pinch-to-Zoom** on open world space (plus optional `+`/`-` zoom buttons) and interact with the **Minimap & Fullscreen Map** via tap-to-open/close, one-finger pan, and two-finger pinch-to-zoom while preserving modded map icons.
-- [ ] **HUD-07**: Gameplay HUD controls automatically hide whenever menus, inventory, chests, or modal mod UI windows are open.
+- [ ] **HUD-07**: Hide combat controls on menus, chests, shops, dialogs, map, chat and modal mod windows. With the ordinary inventory open, keep movement and contextual actions available as in the video. Cancel existing attacks on entry and prevent stray attacks and world clicks on either transition.
 
 ### Touch Controls Editor & Mod Keybind Buttons
 
@@ -42,7 +42,7 @@ Requirements for initial release. Each maps to exactly one roadmap phase.
 - [ ] **MODU-02**: Universal touch gesture translator enables interaction with any `UIState`/`UIElement` or `LegacyGameInterfaceLayer` (native tModLoader screens and third-party mods): **tap** = left-click, **long-press** (with radial ring feedback) = right-click, **drag** = list scroll (`ScrollWheelDeltaForUI`) or drag-pan, and **double-tap** = double-click.
 - [ ] **MODU-03**: Responsive viewport framing and safe-area hitbox adaptation keep native tModLoader screens (**Mod Browser**, **Manage Mods**, **Mod Configs**, **Chat**) and third-party mod windows usable on `2400x1080` High DPI with bottom action bars (Apply, Reload, Back) reachable inside safe-area insets.
 - [ ] **MODU-04**: **Automatic virtual keyboard** activates via edge-triggered `SDL_StartTextInput` / `SDL_StopTextInput` (with focus debounce) + `SDL_SetTextInputRect` on any vanilla, tML, or modded text input field, renders a top-docked input mirror bar when the soft keyboard covers the target field, and provides a manual Keyboard toggle button as universal fallback.
-- [ ] **MODU-05**: User can toggle an optional **Virtual Cursor / Hover Fallback Mode** via a floating button (drag anywhere to glide a visible cursor triggering hover tooltips, paired with dedicated Left-Click, Right-Click, Drag-Lock, and Scroll buttons) so tiny or hover-dependent mod UIs stay 100% usable.
+- [ ] **MODU-05**: User can toggle an optional **Virtual Cursor / Hover Fallback Mode** exclusively via `ModConfig` (drag anywhere to glide a visible cursor triggering hover tooltips, paired with dedicated Left-Click, Right-Click, Drag-Lock, and Scroll buttons) so tiny or hover-dependent mod UIs stay 100% usable.
 
 ### Faithful Mobile Inventory, Containers & Menus
 

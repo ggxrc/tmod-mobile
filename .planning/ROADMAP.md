@@ -17,7 +17,7 @@ The roadmap front-loads the highest technical risks — headless CI packaging, p
 - [x] **Phase 3: Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons** - In-game drag/resize/opacity editor with palette and Apply/Cancel/Reset, 4+ persisted JSON profiles with mid-combat cycling, and customizable touch buttons bound to any installed mod's `ModKeybind`.
 - [x] **Phase 4: Universal Mod UI Adapter, Virtual Keyboard & Virtual Cursor Fallback** - Non-destructive `GameInterfaceLayer` preservation, universal tap/long-press/drag gesture translation, responsive safe-area framing for tML/mod UIs, automatic `SDL_StartTextInput` virtual keyboard with mirror bar, and optional Virtual Cursor/Hover fallback mode.
 - [x] **Phase 5: Faithful Mobile Inventory, Containers & Menus** - Tabbed Terraria Mobile 1.4.4 inventory shell, full touch item manipulation, touch-adapted Chests & NPC Shops with high-value tap protection, and touch-adapted Main Menus with inertial scrolling and safe-area margins.
-- [ ] **Phase 6: Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)** - Awaiting user reference screenshots/photos to finalize visual layout, iconography, spacing, and pixel-art polish across HUD, Editor, Mod UI overlays, Inventory, Chests/Shops, and Menus.
+- [ ] **Phase 6: Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)** - Finalizar a interface de toque com base nas seis imagens e no vídeo, do título ao jogo e às telas dos mods.
 
 ## Phase Details
 
@@ -55,7 +55,7 @@ Plans:
   2. Player can walk, swim, fly, jump (swipe-up/hold-up), dash (double-tap lateral), and drop through platforms (swipe-down) with the movement joystick (fixed or dynamic) while debuffs (`Confused`, `Frozen`) behave identically to vanilla, and simultaneously aim/use items with the Aim/Use joystick in both `Aim Only` and `Aim & Use` modes (including mode toggle and auto-swing).
   3. Player can operate Jump, Grapple (aim-and-release stick with preview line or one-tap), Interact, Smart Cursor, Lock-On, Quick Heal/Mana/Buff/Mount (with visible Potion Sickness / cooldown feedback), and a 10-slot Horizontal or Vertical Touch Hotbar (collapsible, zero world click leakage).
   4. Two-finger pinch-to-zoom on open world space (and optional `+`/`-` buttons) smoothly zooms the camera; tapping the minimap opens the fullscreen map supporting one-finger pan and two-finger pinch-to-zoom while preserving third-party modded map icons.
-  5. Opening menus, inventory, chests, or modal mod UIs automatically hides gameplay HUD controls and restores them immediately when returning to gameplay; verified via CI `.tmod` + xUnit tests and live play on `SM-A736B` (`2400x1080` safe-area layout).
+  5. Opening menus, inventory, chests, or modal mod UIs hides combat controls and restores them on return. Phase 6 revises HUD-07 for movement and contextual actions in ordinary inventory. Verify via CI `.tmod` + xUnit tests and live play on `SM-A736B` (`2400x1080` safe-area layout).
 **Plans**: TBD
 **UI hint**: yes
 
@@ -81,7 +81,7 @@ Plans:
   1. With `tmod-mobile` active alongside third-party mods, all unknown/custom `GameInterfaceLayer` entries remain intact (no deleted/hidden mod HUDs) and global `Main.UIScaleWanted` is never destructively mutated.
   2. On native tML screens (Mod Browser, Manage Mods, Mod Configs, Chat) and modded `UIState`/`UIElement` panels, players can **tap** to left-click, **long-press** (with visible radial hold ring) to right-click, **drag** to scroll lists or pan panels, and **double-tap** to double-click, with bottom action bars (Apply, Reload, Back) reachable inside `2400x1080` safe-area insets.
   3. Tapping any vanilla, tML, or modded text input activates the OS virtual keyboard via debounced edge-triggered `SDL_StartTextInput` / `SDL_StopTextInput` + `SDL_SetTextInputRect`, displays a top-docked input mirror bar (with Confirm/Cancel) when the soft keyboard covers the field, handles accented characters without focus loops, and offers a manual Keyboard toggle button as fallback.
-  4. Toggling the floating **Virtual Cursor / Hover Fallback Mode** button lets players drag anywhere to glide a visible pixel-art cursor that triggers hover tooltips and operate dedicated Left-Click, Right-Click, Drag-Lock, and Scroll buttons for tiny or hover-dependent mod UIs.
+  4. Enabling **Virtual Cursor / Hover Fallback Mode** in `ModConfig` lets players drag anywhere to glide a visible pixel-art cursor that triggers hover tooltips and operate dedicated Left-Click, Right-Click, Drag-Lock, and Scroll buttons for tiny or hover-dependent mod UIs.
   5. CI builds the `.tmod` and passes xUnit gesture/viewport-adapter tests; verified live on `SM-A736B` across Mod Browser, Manage Mods, Mod Configs, Chat, and at least one heavy third-party mod UI.
 **Plans**: TBD
 **UI hint**: yes
@@ -104,8 +104,15 @@ Plans:
 **Goal**: Finalize visual design, layout spacing, iconography, and pixel-art polish across all screens using the user's reference screenshots/photos to close out v1.
 **Mode:** polish
 **Depends on**: Phase 5
-**Requirements**: Visual close-out of v1 (deferred from Phases 3–5 per user directive)
-**Status**: Awaiting user reference screenshots/photos before discuss/plan.
+**Requirements**: VISL-01, INPT-01, INPT-02, INPT-03, INPT-04, INPT-05, HUD-01, HUD-02, HUD-03, HUD-04, HUD-05, HUD-06, HUD-07, EDIT-01, EDIT-02, EDIT-03, MODU-01, MODU-02, MODU-03, MODU-04, MODU-05, SCRN-01, SCRN-02, SCRN-03, SCRN-04, BUILD-01, BUILD-02
+**Scope**: Visual close-out of v1, including the work deferred from Phases 3–5. IDs above identify the existing acceptance and regression checks. Original ownership remains in REQUIREMENTS.md.
+**UI hint**: yes
+**Success Criteria** (what must be TRUE):
+  1. F1–F5 and V4–V6 guide title, player/world selection and creation, loading, pause, settings and controls. All visible actions operate on real client state. The tML theme, Mods options and original error paths remain available.
+  2. F6 and V1/V7/V8 guide the default two-column hotbar, left-side potions, dual sticks, zoom and map. Existing configurations survive. Moving alone never uses an item.
+  3. V2–V3 guide a 10×5 inventory with movement and deliberate contextual actions. Slot selection, item transfers, crafting, chests and shops preserve items, favorites and funds. Combat does not leak across screens.
+  4. Editing, canceling, saving and reloading profiles work with mod keybinds. V9 guides chat, keyboard and focus. Native and third-party screens stay operable with touch and physical input.
+  5. The original atlas, safe area, single-owner input and client-only package pass automated checks in CI and visual and functional checks on SM-A736B. Source media and private test data stay out of Git and the mod.
 
 ## Progress
 
