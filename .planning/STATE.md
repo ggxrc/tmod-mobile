@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2026.10.3.1
-current_phase: 02
-current_phase_name: Terraria Mobile 1.4.4 Gameplay HUD & Authorial Pixel-Art Atlas
+current_phase: 03
+current_phase_name: Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons
 status: executing
-stopped_at: Phase 02 context gathered
-last_updated: "2026-12-25T12:35:07.571Z"
+stopped_at: Phases 1 & 2 closed out; Phase 6 added for final visual design
+last_updated: "2026-12-25T13:22:00Z"
 last_activity: 2026-12-25
-last_activity_desc: Phase 02 execution started
-state_head: 1cc19b3c00e31dabf556100881c028421accc770
+last_activity_desc: Starting Phase 3 (architecture & functional placement first)
+state_head: d2eb354
 progress:
-  total_phases: 5
-  completed_phases: 0
+  total_phases: 6
+  completed_phases: 2
   total_plans: 7
-  completed_plans: 2
+  completed_plans: 7
 ---
 
 # Project State
@@ -23,16 +23,16 @@ progress:
 See: [.planning/PROJECT.md](file:///root/repo/tmod-mobile/.planning/PROJECT.md) (updated 2026-12-24)
 
 **Core value:** A player on a phone or touchscreen device can play tModLoader end-to-end — from title screens and Mod Browser through combat, bosses, inventory, crafting, and complex modded UIs — with authentic Terraria Mobile responsiveness and zero blocked or unusable interfaces.
-**Current focus:** Phase 02 — Terraria Mobile 1.4.4 Gameplay HUD & Authorial Pixel-Art Atlas
+**Current focus:** Phase 03 — Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons (architecture & functional placement first; final visual design deferred to Phase 6)
 
 ## Current Position
 
-Phase: 02 (Terraria Mobile 1.4.4 Gameplay HUD & Authorial Pixel-Art Atlas) — EXECUTING
-Plan: 1 of 4
-Status: Executing Phase 02
-Last activity: 2026-12-25 — Phase 02 execution started
+Phase: 03 (Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons) — EXECUTING
+Plan: 1 of 1
+Status: Executing Phase 03
+Last activity: 2026-12-25 — Phases 1 & 2 closed out; Phase 6 added for final visual design
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [███░░░░░░░] 33%
 
 ## Performance Metrics
 
@@ -61,6 +61,7 @@ Decisions are logged in PROJECT.md Key Decisions table.
 Recent decisions affecting current work:
 
 - [Init]: Faithful Terraria Mobile 1.4.4 clone + custom `ModKeybind` touch buttons, pure `side = Client`
+- [Phase 3–5]: Architecture & functional placement first; final visual design polish deferred to Phase 6 (awaiting user reference screenshots/photos)
 - [Init]: Option 2 CI build via GitHub Actions (`ubuntu-latest`, pinned `tModLoader v2026.10.3.1`, `0 MB` local `.NET SDK` on Android dev device)
 - [Init]: Strict 4-layer architecture (`Native Input Bridge` → `Pure Domain Core` → `Terraria Runtime Adapter` → `UI & Presentation Layer`)
 - [Init]: Authorial pixel-art UI atlas (`SamplerState.PointClamp`) + vanilla runtime `TextureAssets` (zero ripped APK assets, zero `MagicPixel` placeholders)

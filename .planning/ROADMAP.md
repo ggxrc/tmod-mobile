@@ -12,11 +12,12 @@ The roadmap front-loads the highest technical risks — headless CI packaging, p
 - Integer phases (1, 2, 3, 4, 5): Planned vertical-slice milestone work
 - Decimal phases (e.g., 2.1): Urgent insertions (marked with INSERTED)
 
-- [ ] **Phase 1: CI Pipeline, Pure Domain Core & Native Multi-Touch Engine** - Headless GitHub Actions `.tmod` build + xUnit suite, client-side `buildIgnore` hygiene, pure input/coordinate domain logic, real SDL2 multi-touch bridge, auto/manual Touch ↔ Mouse/KB switching, and diagnostic overlay.
-- [ ] **Phase 2: Terraria Mobile 1.4.4 Gameplay HUD & Authorial Pixel-Art Atlas** - Original pixel-art UI atlas (`PointClamp`) + vanilla icons, dual virtual joysticks, mobile action/quick buttons, horizontal/vertical touch hotbar, pinch-to-zoom, touch minimap/fullscreen map, and HUD auto-hide.
+- [x] **Phase 1: CI Pipeline, Pure Domain Core & Native Multi-Touch Engine** - Headless GitHub Actions `.tmod` build + xUnit suite, client-side `buildIgnore` hygiene, pure input/coordinate domain logic, real SDL2 multi-touch bridge, auto/manual Touch ↔ Mouse/KB switching, and diagnostic overlay.
+- [x] **Phase 2: Terraria Mobile 1.4.4 Gameplay HUD & Authorial Pixel-Art Atlas** - Original pixel-art UI atlas (`PointClamp`) + vanilla icons, dual virtual joysticks, mobile action/quick buttons, horizontal/vertical touch hotbar, pinch-to-zoom, touch minimap/fullscreen map, and HUD auto-hide.
 - [ ] **Phase 3: Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons** - In-game drag/resize/opacity editor with palette and Apply/Cancel/Reset, 4+ persisted JSON profiles with mid-combat cycling, and customizable touch buttons bound to any installed mod's `ModKeybind`.
 - [ ] **Phase 4: Universal Mod UI Adapter, Virtual Keyboard & Virtual Cursor Fallback** - Non-destructive `GameInterfaceLayer` preservation, universal tap/long-press/drag gesture translation, responsive safe-area framing for tML/mod UIs, automatic `SDL_StartTextInput` virtual keyboard with mirror bar, and optional Virtual Cursor/Hover fallback mode.
 - [ ] **Phase 5: Faithful Mobile Inventory, Containers & Menus** - Tabbed Terraria Mobile 1.4.4 inventory shell, full touch item manipulation, touch-adapted Chests & NPC Shops with high-value tap protection, and touch-adapted Main Menus with inertial scrolling and safe-area margins.
+- [ ] **Phase 6: Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)** - Awaiting user reference screenshots/photos to finalize visual layout, iconography, spacing, and pixel-art polish across HUD, Editor, Mod UI overlays, Inventory, Chests/Shops, and Menus.
 
 ## Phase Details
 
@@ -99,18 +100,26 @@ Plans:
 **Plans**: TBD
 **UI hint**: yes
 
+### Phase 6: Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)
+**Goal**: Finalize visual design, layout spacing, iconography, and pixel-art polish across all screens using the user's reference screenshots/photos to close out v1.
+**Mode:** polish
+**Depends on**: Phase 5
+**Requirements**: Visual close-out of v1 (deferred from Phases 3–5 per user directive)
+**Status**: Awaiting user reference screenshots/photos before discuss/plan.
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. CI Pipeline, Pure Domain Core & Native Multi-Touch Engine | 0/0 | Not started | - |
-| 2. Terraria Mobile 1.4.4 Gameplay HUD & Authorial Pixel-Art Atlas | 0/0 | Not started | - |
-| 3. Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons | 0/0 | Not started | - |
-| 4. Universal Mod UI Adapter, Virtual Keyboard & Virtual Cursor Fallback | 0/0 | Not started | - |
-| 5. Faithful Mobile Inventory, Containers & Menus | 0/0 | Not started | - |
+| 1. CI Pipeline, Pure Domain Core & Native Multi-Touch Engine | 3/3 | Complete | 2026-12-25 |
+| 2. Terraria Mobile 1.4.4 Gameplay HUD & Authorial Pixel-Art Atlas | 4/4 | Complete | 2026-12-25 |
+| 3. Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons | 0/1 | Not started | - |
+| 4. Universal Mod UI Adapter, Virtual Keyboard & Virtual Cursor Fallback | 0/1 | Not started | - |
+| 5. Faithful Mobile Inventory, Containers & Menus | 0/1 | Not started | - |
+| 6. Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out) | 0/0 | Awaiting photos | - |
 
 ---
 *Roadmap created: 2026-12-24*
