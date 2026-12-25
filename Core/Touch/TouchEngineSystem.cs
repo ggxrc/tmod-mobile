@@ -7,6 +7,7 @@ using Terraria.ModLoader;
 using tModMobile.Common.Config;
 using tModMobile.Core.Input;
 using tModMobile.Domain.Input;
+using InputMode = tModMobile.Domain.Input.InputMode;
 
 namespace tModMobile.Core.Touch;
 
