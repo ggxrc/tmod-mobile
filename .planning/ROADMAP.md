@@ -114,16 +114,16 @@ Plans:
   4. Editing, canceling, saving and reloading profiles work with mod keybinds. V9 guides chat, keyboard and focus. Native and third-party screens stay operable with touch and physical input.
   5. The original atlas, safe area, single-owner input and client-only package pass automated checks in CI and visual and functional checks on SM-A736B. Source media and private test data stay out of Git and the mod.
 
-**Plans**: 1/13 plans executed
+**Plans**: 4/13 plans executed
 
 Plans:
 **Onda 1**
 - [x] 06-01-PLAN.md — Publicar o atlas autoral com diagnóstico legível e pacote limpo
-- [ ] 06-02-PLAN.md — Resolver o dono de cada toque antes de injetar comandos
+- [x] 06-02-PLAN.md — Resolver o dono de cada toque antes de injetar comandos
 
 **Onda 2**
-- [ ] 06-03-PLAN.md — Abrir uma única navegação do título até a entrada no mundo
-- [ ] 06-04-PLAN.md — Exibir a barra 2×5 sem deslocar perfis anteriores
+- [x] 06-03-PLAN.md — Abrir uma única navegação do título até a entrada no mundo
+- [x] 06-04-PLAN.md — Exibir a barra 2×5 sem deslocar perfis anteriores
 
 **Onda 3**
 - [ ] 06-05-PLAN.md — Navegar em telas de mods, usar o cursor e editar texto sem duplicação
@@ -156,7 +156,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6
 | 3. Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons | 1/1 | Complete (functional) | 2026-12-25 |
 | 4. Universal Mod UI Adapter, Virtual Keyboard & Virtual Cursor Fallback | 1/1 | Complete (functional) | 2026-12-25 |
 | 5. Faithful Mobile Inventory, Containers & Menus | 1/1 | Complete (functional) | 2026-12-25 |
-| 6. Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out) | 1/13 | In Progress | - |
+| 6. Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out) | 4/13 | In Progress | - |
 
 ---
 *Roadmap created: 2026-12-24*

@@ -16,7 +16,7 @@ Requirements for initial release. Each maps to exactly one roadmap phase.
 
 - [ ] **INPT-01**: Mod captures real multi-touch events via SDL2 (`SDL_AddEventWatch` with a statically pinned `SDL_EventFilter` delegate, thread-safe queue drained on the main thread, and desktop pointer fallback) supporting simultaneous multi-finger input without crashes or GC delegate failures.
 - [ ] **INPT-02**: In Touch Mode, mod suppresses duplicate SDL2 synthetic mouse events (`SDL_HINT_TOUCH_MOUSE_EVENTS = "0"`, restored on `Unload()` and Mouse/KB mode) and enforces per-`fingerId` ownership arbitration (`Editor > UI > HUD > Map > World`) so HUD touches never leak clicks into the world.
-- [ ] **INPT-03**: Coordinate conversions (`Normalized 0..1 → Screen → UI → World`) are centralized in a unit-tested `CoordinateMapper` respecting High DPI, RALauncher `renderscale`, `Main.UIScale`, camera zoom, and inverted gravity (`gravDir == -1`), with configurable safe-area/notch padding for `2400x1080`.
+- [x] **INPT-03**: Coordinate conversions (`Normalized 0..1 → Screen → UI → World`) are centralized in a unit-tested `CoordinateMapper` respecting High DPI, RALauncher `renderscale`, `Main.UIScale`, camera zoom, and inverted gravity (`gravDir == -1`), with configurable safe-area/notch padding for `2400x1080`.
 - [ ] **INPT-04**: User can switch automatically (upon detecting finger touch vs physical mouse/keyboard input) or manually between **Touch** and **Mouse/Keyboard** modes, cleanly replacing RALauncher's external touch overlay when Touch Mode is active.
 - [x] **INPT-05**: User can toggle an optional Input Diagnostic Overlay (off by default in `ModConfig`) displaying active finger IDs, coordinates, current input mode, and owning layer for on-device verification.
 
@@ -25,15 +25,15 @@ Requirements for initial release. Each maps to exactly one roadmap phase.
 - [ ] **HUD-01**: User controls player movement with a virtual movement joystick (fixed or dynamic mode) supporting walk, swim, flight, swipe-up/hold-up jump & fly, double-tap lateral dash, and swipe-down platform drop, injected via `ModPlayer.SetControls` while respecting debuffs (`Confused`, `Frozen`).
 - [ ] **HUD-02**: User aims and uses items with a virtual Aim/Use joystick faithfully matching Terraria Mobile 1.4.4 `Aim Only` vs `Aim & Use` modes (`By Item Type`, `Global`, `Always Aim Only`, `Always Aim & Use`), on-screen mode toggle, and auto-swing/auto-use support.
 - [ ] **HUD-03**: User can operate dedicated mobile action buttons: **Jump** (hold for wings/boots), **Grapple** (directional aim-and-release grapple stick with preview line or one-tap button), **Interact** (context-sensitive chests/doors/NPCs/pylons/stations), **Smart Cursor** toggle, and **Lock-On** target cycle/lock.
-- [ ] **HUD-04**: User can trigger quick action buttons (**Quick Heal**, **Quick Mana**, **Quick Buff**, **Mount**) wired to vanilla trigger logic with visual cooldown/state feedback (such as Potion Sickness countdown).
-- [ ] **HUD-05**: The default for unconfigured players is the video layout with **two columns of five slots** and quick potions by the left stick. Preserve existing profiles and the horizontal and vertical options. Tap selects a slot without a world click. Collapse and expand remain available.
+- [x] **HUD-04**: User can trigger quick action buttons (**Quick Heal**, **Quick Mana**, **Quick Buff**, **Mount**) wired to vanilla trigger logic with visual cooldown/state feedback (such as Potion Sickness countdown).
+- [x] **HUD-05**: The default for unconfigured players is the video layout with **two columns of five slots** and quick potions by the left stick. Preserve existing profiles and the horizontal and vertical options. Tap selects a slot without a world click. Collapse and expand remain available.
 - [ ] **HUD-06**: User can zoom the game camera via two-finger **Pinch-to-Zoom** on open world space (plus optional `+`/`-` zoom buttons) and interact with the **Minimap & Fullscreen Map** via tap-to-open/close, one-finger pan, and two-finger pinch-to-zoom while preserving modded map icons.
 - [ ] **HUD-07**: Hide combat controls on menus, chests, shops, dialogs, map, chat and modal mod windows. With the ordinary inventory open, keep movement and contextual actions available as in the video. Cancel existing attacks on entry and prevent stray attacks and world clicks on either transition.
 
 ### Touch Controls Editor & Mod Keybind Buttons
 
 - [ ] **EDIT-01**: User can open an in-game Terraria Mobile 1.4.4-style **Touch Controls Editor** to drag, resize, adjust opacity, toggle grid snap, add/remove controls from a categorized palette, configure swipe-up/down stick behaviors, and confirm via **Apply / Cancel / Reset to Default**.
-- [ ] **EDIT-02**: User can create, edit, and persist **4 or more layout profiles** in JSON (`System.Text.Json`) and switch between them in the editor or mid-combat via an on-screen **Cycle Profile** button.
+- [x] **EDIT-02**: User can create, edit, and persist **4 or more layout profiles** in JSON (`System.Text.Json`) and switch between them in the editor or mid-combat via an on-screen **Cycle Profile** button.
 - [ ] **EDIT-03**: User can add customizable touch buttons bound directly to any installed mod's `ModKeybind` (`KeybindLoader.Keybinds`, e.g., Calamity, Thorium, Fargo's), grouped by mod name, with custom label/icon/color and Tap or Hold trigger mode.
 
 ### Universal Mod UI Adaptation, Virtual Keyboard & Cursor Fallback
@@ -92,19 +92,19 @@ Which phases cover which requirements. Updated during roadmap creation.
 | BUILD-02 | Phase 1 | Complete |
 | INPT-01 | Phase 1 | Pending |
 | INPT-02 | Phase 1 | Pending |
-| INPT-03 | Phase 1 | Pending |
+| INPT-03 | Phase 1 | Complete |
 | INPT-04 | Phase 1 | Pending |
 | INPT-05 | Phase 1 | Complete |
 | HUD-01 | Phase 2 | Pending |
 | HUD-02 | Phase 2 | Pending |
 | HUD-03 | Phase 2 | Pending |
-| HUD-04 | Phase 2 | Pending |
-| HUD-05 | Phase 2 | Pending |
+| HUD-04 | Phase 2 | Complete |
+| HUD-05 | Phase 2 | Complete |
 | HUD-06 | Phase 2 | Pending |
 | HUD-07 | Phase 2 | Pending |
 | VISL-01 | Phase 2 | Complete |
 | EDIT-01 | Phase 3 | Pending |
-| EDIT-02 | Phase 3 | Pending |
+| EDIT-02 | Phase 3 | Complete |
 | EDIT-03 | Phase 3 | Pending |
 | MODU-01 | Phase 4 | Pending |
 | MODU-02 | Phase 4 | Pending |
