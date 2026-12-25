@@ -22,10 +22,41 @@ public sealed class InputInjector
         _quickTapHoldFrame = true;
     }
 
-    public void Update(bool hasPrimaryUnclaimed, PointF primaryScreenPos, bool hasHudClaim)
+    public void Update(
+        bool hasPrimaryUnclaimed,
+        PointF primaryScreenPos,
+        bool hasUiBlockingClaim,
+        bool suppressWorldClick = false,
+        bool aimStickOwnsCursor = false,
+        bool suppressRightClick = false)
     {
-        if (hasHudClaim && !Main.gameMenu && Main.LocalPlayer != null)
+        if (hasUiBlockingClaim && !Main.gameMenu && Main.LocalPlayer != null)
             Main.LocalPlayer.mouseInterface = true;
+
+        if (suppressRightClick)
+        {
+            Main.mouseRight = false;
+            Main.mouseRightRelease = true;
+            PlayerInput.Triggers.Current.MouseRight = false;
+        }
+
+        if (suppressWorldClick)
+        {
+            _quickTapHoldFrame = false;
+            SetMouseLeft(pressed: false, justPressed: false);
+            _isPressed = false;
+            _pendingRelease = false;
+            return;
+        }
+
+        if (aimStickOwnsCursor)
+        {
+            // Keep HudRuntimeBridge's AimAndUse / AimOnly cursor and MouseLeft state intact for Player.ItemCheck.
+            _quickTapHoldFrame = false;
+            _isPressed = false;
+            _pendingRelease = false;
+            return;
+        }
 
         if (_quickTapHoldFrame)
         {

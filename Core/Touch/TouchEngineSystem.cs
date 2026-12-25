@@ -5,7 +5,10 @@ using Terraria;
 using Terraria.GameInput;
 using Terraria.ModLoader;
 using tModMobile.Common.Config;
+using tModMobile.Core.Assets;
+using tModMobile.Core.HUD;
 using tModMobile.Core.Input;
+using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
 using InputMode = tModMobile.Domain.Input.InputMode;
 
@@ -19,6 +22,8 @@ public sealed class TouchEngineSystem : ModSystem
     private static readonly FingerRouter Router = new();
     private static readonly GestureRecognizer Gestures = new();
     private static readonly InputInjector Injector = new();
+
+    public static readonly HudRuntimeBridge HudBridge = new();
 
     private static readonly List<RawTouchEvent> TouchBuffer = new();
     private static readonly List<RawPointerEvent> PointerBuffer = new();
@@ -42,6 +47,7 @@ public sealed class TouchEngineSystem : ModSystem
             return;
 
         Bridge.Initialize();
+        HudAtlas.Load();
     }
 
     public override void Unload()
@@ -49,6 +55,8 @@ public sealed class TouchEngineSystem : ModSystem
         if (Main.dedServ)
             return;
 
+        HudBridge.Reset();
+        HudAtlas.Unload();
         Injector.ReleaseAll();
         Bridge.Shutdown();
         Router.Reset();
@@ -79,6 +87,7 @@ public sealed class TouchEngineSystem : ModSystem
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
         if (!config.Enabled)
         {
+            HudBridge.Reset();
             Injector.ReleaseAll();
             ModeManager.Reset();
             Bridge.SetTouchMouseSuppression(false);
@@ -109,6 +118,8 @@ public sealed class TouchEngineSystem : ModSystem
         else
             Fallback.Poll(TouchBuffer, Environment.TickCount64);
 
+        HudBridge.UpdateLayoutAndVisibility(CurrentViewport, CurrentSafeArea, CurrentResponsiveScale, config, ModeManager.IsTouchMode);
+
         DownThisTick.Clear();
         bool hadQuickTap = false;
         PointF quickTapPos = default;
@@ -117,18 +128,31 @@ public sealed class TouchEngineSystem : ModSystem
         {
             ModeManager.OnTouchEvent(touchEvent);
             PointF screenPos = CoordinateMapper.NormToScreen(touchEvent.NormX, touchEvent.NormY, w, h);
-            TouchLayer owner = Router.Route(touchEvent, screenPos, pos => HitTest(pos, config.ShowDiagnosticOverlay));
+            HudControlId hitControl = HudControlId.None;
+            bool isDiagClaim = false;
+            TouchLayer owner = Router.Route(
+                touchEvent,
+                screenPos,
+                pos => HudBridge.HitTest(pos, config.ShowDiagnosticOverlay, HudClaimTestRect, out hitControl, out isDiagClaim));
 
-            if (touchEvent.Phase == TouchPhase.Down && (owner == TouchLayer.Ui || owner == TouchLayer.World))
+            HudBridge.ProcessTouchEvent(touchEvent, screenPos, owner, hitControl, isDiagClaim, config);
+
+            if (touchEvent.Phase == TouchPhase.Down &&
+                (owner == TouchLayer.Ui || (owner == TouchLayer.World && !HudBridge.SuppressWorldClick)))
+            {
                 DownThisTick.Add(touchEvent.FingerId);
-            else if (touchEvent.Phase == TouchPhase.Up && DownThisTick.Remove(touchEvent.FingerId))
+            }
+            else if (touchEvent.Phase == TouchPhase.Up && DownThisTick.Remove(touchEvent.FingerId) && !HudBridge.SuppressWorldClick)
             {
                 hadQuickTap = true;
                 quickTapPos = screenPos;
             }
 
             if (Gestures.Update(touchEvent, screenPos, owner, CurrentResponsiveScale, config.LongPressMs, out GestureEvent gesture))
+            {
                 LatestGesture = gesture;
+                HudBridge.OnGesture(gesture);
+            }
         }
 
         LongPressBuffer.Clear();
@@ -139,29 +163,40 @@ public sealed class TouchEngineSystem : ModSystem
         CurrentMode = ModeManager.CurrentMode;
         ModeManager.SyncSuppression(Bridge, true);
 
-        if (ModeManager.IsTouchMode && !(PlayerInput.UsingGamepad && TouchBuffer.Count == 0 && Router.ActiveFingers.Count == 0))
+        bool isGamepadIdle = PlayerInput.UsingGamepad && TouchBuffer.Count == 0 && Router.ActiveFingers.Count == 0;
+        if (ModeManager.IsTouchMode && !isGamepadIdle)
         {
+            HudBridge.ApplyTick(CurrentViewport, CurrentResponsiveScale, config, ModeManager.IsTouchMode, Router.ActiveFingers, Gestures);
+            CurrentIntent = HudBridge.LastIntent;
+
+            if (HudBridge.SuppressWorldClick)
+            {
+                DownThisTick.Clear();
+                hadQuickTap = false;
+            }
+
             bool hasPrimary = Router.TryGetPrimaryUnclaimedFinger(out ActiveFinger primary);
-            bool hasHudClaim = Router.HasClaimedLayer(TouchLayer.Hud) || Router.HasClaimedLayer(TouchLayer.Editor);
-            if (!hasPrimary && hadQuickTap)
+            bool hasUiBlockingClaim =
+                Router.HasClaimedLayer(TouchLayer.Editor) ||
+                Router.HasClaimedLayer(TouchLayer.Map) ||
+                (Router.HasClaimedLayer(TouchLayer.Hud) && HudBridge.HasUiBlockingClaim);
+
+            if (!hasPrimary && hadQuickTap && !HudBridge.SuppressWorldClick)
                 Injector.NotifyQuickTap(quickTapPos);
 
-            Injector.Update(hasPrimary, primary.CurrentScreen, hasHudClaim);
+            Injector.Update(
+                hasPrimary,
+                primary.CurrentScreen,
+                hasUiBlockingClaim,
+                suppressWorldClick: HudBridge.SuppressWorldClick,
+                aimStickOwnsCursor: HudBridge.AimStickActive,
+                suppressRightClick: HudBridge.SuppressRightClick);
         }
         else
         {
+            HudBridge.Reset();
+            CurrentIntent = InputIntent.Empty;
             Injector.ReleaseAll();
         }
-    }
-
-    private static TouchLayer HitTest(PointF screenPos, bool overlayVisible)
-    {
-        if (overlayVisible && HudClaimTestRect.Width > 0f && HudClaimTestRect.Height > 0f &&
-            HudClaimTestRect.Contains(screenPos.X, screenPos.Y))
-        {
-            return TouchLayer.Hud;
-        }
-
-        return Main.gameMenu ? TouchLayer.Ui : TouchLayer.World;
     }
 }
