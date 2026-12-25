@@ -166,14 +166,18 @@ public class GestureRecognizerTests
             new ActiveFinger(4, TouchLayer.Map, new PointF(600f, 400f), new PointF(640f, 400f), default, 0, 0)
         };
 
-        // Switching to Map resets baseline (must not compare 200px against World's 150px).
+        // First Map query initializes Map baseline without disturbing World's 150px baseline.
         Assert.Equal(0f, recognizer.ComputePinchDelta(bothStart, 1f, TouchLayer.Map));
         // Map delta ignores World fingers moving simultaneously from 150px to 250px.
         Assert.Equal(40f, recognizer.ComputePinchDelta(bothMapSpread, 1f, TouchLayer.Map), 3);
 
-        // Switching back to World resets baseline (must not compare 250px against Map's 240px).
-        Assert.Equal(0f, recognizer.ComputePinchDelta(bothMapSpread, 1f, TouchLayer.World));
+        // Querying World preserves World's 150px baseline across the Map queries (250 - 150 = 100).
+        Assert.Equal(100f, recognizer.ComputePinchDelta(bothMapSpread, 1f, TouchLayer.World), 3);
         Assert.Equal(20f, recognizer.ComputePinchDelta(bothWorldSpread, 1f, TouchLayer.World), 3);
+
+        // Cancel clears only that layer's pinch baseline.
+        recognizer.Update(new RawTouchEvent(1, TouchPhase.Cancel, 0f, 0f, 0f, 50), new PointF(100f, 100f), TouchLayer.World, 1f, 450, out _);
+        Assert.Equal(0f, recognizer.ComputePinchDelta(bothWorldSpread, 1f, TouchLayer.World));
     }
 
     [Fact]

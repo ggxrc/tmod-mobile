@@ -264,15 +264,8 @@ public static class HudLayoutBuilder
                 minimapRect.Width > 0f &&
                 minimapRect.Height > 0f;
             float zoomSize2 = MathF.Max(minTactile, 44f * baseScale);
-            float zoomGap2 = 8f * baseScale;
-            float zoomStartX2 = safeRight - (2f * zoomSize2 + zoomGap2);
-            float zoomY2 = hasMinimap2 ? minimapRect.Y + minimapRect.Height + 16f * baseScale : safe.Y + 16f * baseScale;
-            var zoomIn2 = SquareControl(HudControlId.ZoomIn, zoomStartX2, zoomY2, zoomSize2, showZoomButtons);
-            var zoomOut2 = SquareControl(HudControlId.ZoomOut, zoomStartX2 + zoomSize2 + zoomGap2, zoomY2, zoomSize2, showZoomButtons);
 
-            float rightTopLimit = showZoomButtons
-                ? zoomY2 + zoomSize2 + 6f * baseScale
-                : (hasMinimap2 ? minimapRect.Y + minimapRect.Height + 6f * baseScale : safe.Y);
+            float rightTopLimit = hasMinimap2 ? minimapRect.Y + minimapRect.Height + 6f * baseScale : safe.Y;
             float maxRightH = MathF.Max(140f * baseScale, safeBottom - rightTopLimit);
             float gsRight = MathF.Min(s, MathF.Min(maxLeftW / 368f, maxRightH / 248f));
             gsRight = MathF.Max(gsRight, minTactile / 60f);
@@ -289,6 +282,15 @@ public static class HudLayoutBuilder
             float subR2 = MathF.Max(minTactile * 0.5f, 30f * gsLeft);
             float topR2R = MathF.Max(minTactile * 0.5f, 40f * gsRight);
             float subR2R = MathF.Max(minTactile * 0.5f, 30f * gsRight);
+
+            float centerX2 = safe.X + safe.Width * 0.5f;
+            float leftClusterRight = moveCenter2.X + colDxL + topR2;
+            float rightClusterLeft = aimCenter2.X - colDxR - topR2R;
+            float zoomY2 = safeBottom - zoomSize2;
+            float zoomOutX2 = Math.Clamp(leftClusterRight + 8f * baseScale, leftClusterRight + 4f, MathF.Max(leftClusterRight + 4f, centerX2 - zoomSize2 - 4f));
+            float zoomInX2 = Math.Clamp(rightClusterLeft - zoomSize2 - 8f * baseScale, MathF.Min(centerX2 + 4f, rightClusterLeft - zoomSize2 - 4f), rightClusterLeft - zoomSize2 - 4f);
+            var zoomOut2 = SquareControl(HudControlId.ZoomOut, zoomOutX2, zoomY2, zoomSize2, showZoomButtons);
+            var zoomIn2 = SquareControl(HudControlId.ZoomIn, zoomInX2, zoomY2, zoomSize2, showZoomButtons);
 
             float topD2 = topR2 * 2f;
             float subD2 = subR2 * 2f;
@@ -317,10 +319,10 @@ public static class HudLayoutBuilder
             var pause2 = SquareControl(HudControlId.Pause, sideX2, grid.OriginY + sideBtnSize2 + grid.Gap, sideBtnSize2);
 
             float chatRightBound = hasMinimap2
-                ? MathF.Min(minimapRect.X - 8f * baseScale, zoomStartX2 - 8f * baseScale)
-                : (showZoomButtons ? zoomStartX2 - 8f * baseScale : safeRight);
+                ? minimapRect.X - 8f * baseScale
+                : safeRight;
             float chatX2 = Math.Clamp(chatRightBound - sideBtnSize2, safe.X, safeRight - sideBtnSize2);
-            float chatY2 = (!hasMinimap2 && showZoomButtons) ? zoomY2 : safe.Y;
+            float chatY2 = safe.Y;
             var chat2 = SquareControl(HudControlId.Chat, chatX2, chatY2, sideBtnSize2);
 
             float closeSize2 = MathF.Max(minTactile, 48f * baseScale);

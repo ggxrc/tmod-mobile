@@ -373,8 +373,11 @@ public sealed class HudRuntimeBridge
         if (worldFingerCount >= 2)
         {
             _worldPinchLatch = true;
-            if (!Main.mapFullscreen && MathF.Abs(worldPinch) > 0f)
-                Main.GameZoomTarget = MathHelper.Clamp(Main.GameZoomTarget + worldPinch * 0.004f, 1.0f, 2.0f);
+            if (!Main.mapFullscreen && float.IsFinite(worldPinch) && MathF.Abs(worldPinch) > 0f)
+            {
+                float currentZoom = float.IsFinite(Main.GameZoomTarget) ? Main.GameZoomTarget : 1f;
+                Main.GameZoomTarget = MathHelper.Clamp(currentZoom + worldPinch * 0.004f, 1.0f, 2.0f);
+            }
         }
         else if (worldFingerCount == 0)
         {
@@ -390,7 +393,7 @@ public sealed class HudRuntimeBridge
                 if (!float.IsFinite(Main.mapFullscreenScale) || Main.mapFullscreenScale <= 0f)
                     Main.mapFullscreenScale = 2.5f;
 
-                if (MathF.Abs(mapPinch) > 0f)
+                if (float.IsFinite(mapPinch) && MathF.Abs(mapPinch) > 0f)
                     Main.mapFullscreenScale = MathHelper.Clamp(Main.mapFullscreenScale * (1f + mapPinch * 0.008f), 1f, 16f);
 
                 PlayerInput.ScrollWheelDelta = 0;
@@ -921,6 +924,12 @@ public sealed class HudRuntimeBridge
             if (Main.mapFullscreen)
             {
                 Main.mapFullscreen = false;
+                _mapFingers.Clear();
+                _mapDragged = false;
+                _mapPinched = false;
+                _pendingMapPanDelta = default;
+                SuppressWorldClick = true;
+                SuppressRightClick = true;
                 SoundEngine.PlaySound(SoundID.MenuClose);
             }
             return;

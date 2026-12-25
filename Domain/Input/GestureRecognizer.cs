@@ -45,9 +45,7 @@ public sealed class GestureRecognizer
     private PointF _lastTapPos;
     private TouchLayer _lastTapOwner;
 
-    private bool _hasPinchBaseline;
-    private float _lastPinchDistance;
-    private TouchLayer _lastPinchLayer = TouchLayer.World;
+    private readonly Dictionary<TouchLayer, float> _pinchBaselines = new();
 
     public bool Update(
         RawTouchEvent evt,
@@ -146,7 +144,10 @@ public sealed class GestureRecognizer
 
             case TouchPhase.Cancel:
             default:
-                _states.Remove(evt.FingerId);
+                if (_states.Remove(evt.FingerId, out FingerState? cancelled))
+                    _pinchBaselines.Remove(cancelled.Owner);
+                else
+                    _pinchBaselines.Remove(owner);
                 return false;
         }
     }
@@ -176,12 +177,6 @@ public sealed class GestureRecognizer
 
     public float ComputePinchDelta(IReadOnlyCollection<ActiveFinger> fingers, float responsiveScale, TouchLayer targetLayer = TouchLayer.World)
     {
-        if (targetLayer != _lastPinchLayer)
-        {
-            _hasPinchBaseline = false;
-            _lastPinchLayer = targetLayer;
-        }
-
         float scale = SanitizeScale(responsiveScale);
         int count = 0;
         ActiveFinger first = default;
@@ -198,7 +193,7 @@ public sealed class GestureRecognizer
                 second = finger;
             else
             {
-                _hasPinchBaseline = false;
+                _pinchBaselines.Remove(targetLayer);
                 return 0f;
             }
 
@@ -207,26 +202,30 @@ public sealed class GestureRecognizer
 
         if (count != 2)
         {
-            _hasPinchBaseline = false;
+            _pinchBaselines.Remove(targetLayer);
             return 0f;
         }
 
         float dx = second.CurrentScreen.X - first.CurrentScreen.X;
         float dy = second.CurrentScreen.Y - first.CurrentScreen.Y;
         float distance = MathF.Sqrt(dx * dx + dy * dy);
-
-        if (!_hasPinchBaseline)
+        if (!float.IsFinite(distance))
         {
-            _lastPinchDistance = distance;
-            _hasPinchBaseline = true;
+            _pinchBaselines.Remove(targetLayer);
             return 0f;
         }
 
-        float rawDelta = distance - _lastPinchDistance;
+        if (!_pinchBaselines.TryGetValue(targetLayer, out float lastDistance))
+        {
+            _pinchBaselines[targetLayer] = distance;
+            return 0f;
+        }
+
+        float rawDelta = distance - lastDistance;
         if (MathF.Abs(rawDelta) < BasePinchDeadzoneDp * scale)
             return 0f;
 
-        _lastPinchDistance = distance;
+        _pinchBaselines[targetLayer] = distance;
         return rawDelta / scale;
     }
 
@@ -234,9 +233,7 @@ public sealed class GestureRecognizer
     {
         _states.Clear();
         _hasLastTap = false;
-        _hasPinchBaseline = false;
-        _lastPinchDistance = 0f;
-        _lastPinchLayer = TouchLayer.World;
+        _pinchBaselines.Clear();
     }
 
     private static float SanitizeScale(float scale) =>
