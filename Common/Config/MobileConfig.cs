@@ -33,6 +33,11 @@ public class MobileConfig : ModConfig
     [Increment(0.05f)]
     public float ControlsOpacity { get; set; } = 0.65f;
 
+    [DefaultValue(1.30f)]
+    [Range(0.75f, 1.75f)]
+    [Increment(0.05f)]
+    public float ControlsScale { get; set; } = 1.30f;
+
     [DefaultValue(MovementStickMode.Dynamic)]
     public MovementStickMode MovementStickMode { get; set; } = MovementStickMode.Dynamic;
 

@@ -118,7 +118,8 @@ public sealed class TouchEngineSystem : ModSystem
         else
             Fallback.Poll(TouchBuffer, Environment.TickCount64);
 
-        HudBridge.UpdateLayoutAndVisibility(CurrentViewport, CurrentSafeArea, CurrentResponsiveScale, config, ModeManager.IsTouchMode);
+        float hudScale = CurrentResponsiveScale * Math.Clamp(config.ControlsScale, 0.75f, 1.75f);
+        HudBridge.UpdateLayoutAndVisibility(CurrentViewport, CurrentSafeArea, hudScale, config, ModeManager.IsTouchMode);
 
         DownThisTick.Clear();
         bool hadQuickTap = false;
@@ -137,12 +138,13 @@ public sealed class TouchEngineSystem : ModSystem
 
             HudBridge.ProcessTouchEvent(touchEvent, screenPos, owner, hitControl, isDiagClaim, config);
 
+            bool allowWorldClick = !HudBridge.IsGameplayHudVisible && !HudBridge.SuppressWorldClick;
             if (touchEvent.Phase == TouchPhase.Down &&
-                (owner == TouchLayer.Ui || (owner == TouchLayer.World && !HudBridge.SuppressWorldClick)))
+                (owner == TouchLayer.Ui || (owner == TouchLayer.World && allowWorldClick)))
             {
                 DownThisTick.Add(touchEvent.FingerId);
             }
-            else if (touchEvent.Phase == TouchPhase.Up && DownThisTick.Remove(touchEvent.FingerId) && !HudBridge.SuppressWorldClick)
+            else if (touchEvent.Phase == TouchPhase.Up && DownThisTick.Remove(touchEvent.FingerId) && allowWorldClick)
             {
                 hadQuickTap = true;
                 quickTapPos = screenPos;
@@ -176,12 +178,15 @@ public sealed class TouchEngineSystem : ModSystem
             }
 
             bool hasPrimary = Router.TryGetPrimaryUnclaimedFinger(out ActiveFinger primary);
+            if (hasPrimary && HudBridge.IsGameplayHudVisible && primary.Owner == TouchLayer.World)
+                hasPrimary = false;
+
             bool hasUiBlockingClaim =
                 Router.HasClaimedLayer(TouchLayer.Editor) ||
                 Router.HasClaimedLayer(TouchLayer.Map) ||
                 (Router.HasClaimedLayer(TouchLayer.Hud) && HudBridge.HasUiBlockingClaim);
 
-            if (!hasPrimary && hadQuickTap && !HudBridge.SuppressWorldClick)
+            if (!hasPrimary && hadQuickTap && !HudBridge.IsGameplayHudVisible && !HudBridge.SuppressWorldClick)
                 Injector.NotifyQuickTap(quickTapPos);
 
             Injector.Update(

@@ -49,6 +49,19 @@ public sealed class MobileHudSystem : ModSystem
 
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
     {
+        if (!Main.dedServ && TouchEngineSystem.HudBridge.IsGameplayHudVisible)
+        {
+            for (int i = 0; i < layers.Count; i++)
+            {
+                string name = layers[i].Name;
+                if (name.Equals("Vanilla: Hotbar", StringComparison.Ordinal) ||
+                    name.Equals("Vanilla: Builder Accessories Bar", StringComparison.Ordinal))
+                {
+                    layers[i].Active = false;
+                }
+            }
+        }
+
         int mouseTextIndex = layers.FindIndex(layer => layer.Name.Equals("Vanilla: Mouse Text", StringComparison.Ordinal));
         int insertIndex = mouseTextIndex >= 0 ? mouseTextIndex : layers.Count;
 
