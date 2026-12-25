@@ -227,7 +227,55 @@ public static class SafeAreaViewportAdapter
                MathF.Abs(previousSafeArea.Width - currentSafeArea.Width) > 0.5f ||
                MathF.Abs(previousSafeArea.Height - currentSafeArea.Height) > 0.5f;
     }
+
+    public static RowLayoutResult LayoutRows(
+        RectF safeArea,
+        float headerHeight,
+        float footerHeight,
+        int rowCount,
+        float rowHeight,
+        float gap,
+        float scrollOffset,
+        float minTouchSize = 44f)
+    {
+        float safeH = MathF.Max(0f, safeArea.Height);
+        float safeW = MathF.Max(0f, safeArea.Width);
+        float effectiveFooterH = MathF.Min(safeH, MathF.Max(0f, footerHeight));
+        float remainingAfterFooter = MathF.Max(0f, safeH - effectiveFooterH);
+        float effectiveHeaderH = MathF.Min(remainingAfterFooter, MathF.Max(0f, headerHeight));
+        float bodyH = MathF.Max(0f, remainingAfterFooter - effectiveHeaderH);
+
+        var headerRect = new RectF(safeArea.X, safeArea.Y, safeW, effectiveHeaderH);
+        var bodyViewport = new RectF(safeArea.X, safeArea.Y + effectiveHeaderH, safeW, bodyH);
+        var footerRect = new RectF(safeArea.X, safeArea.Y + effectiveHeaderH + bodyH, safeW, effectiveFooterH);
+
+        if (rowCount <= 0 || bodyH <= 0f || safeW <= 0f)
+            return new RowLayoutResult(headerRect, bodyViewport, footerRect, Array.Empty<RectF>(), 0f);
+
+        float effectiveRowH = MathF.Max(minTouchSize, rowHeight);
+        float effectiveGap = MathF.Max(0f, gap);
+        float step = effectiveRowH + effectiveGap;
+        float contentHeight = rowCount * effectiveRowH + Math.Max(0, rowCount - 1) * effectiveGap;
+        float maxScroll = MathF.Max(0f, contentHeight - bodyH);
+        float clampedScroll = Math.Clamp(scrollOffset, 0f, maxScroll);
+
+        var rows = new List<RectF>(rowCount);
+        for (int i = 0; i < rowCount; i++)
+        {
+            float y = bodyViewport.Y + i * step - clampedScroll;
+            rows.Add(new RectF(bodyViewport.X, y, safeW, effectiveRowH));
+        }
+
+        return new RowLayoutResult(headerRect, bodyViewport, footerRect, rows, maxScroll);
+    }
 }
+
+public readonly record struct RowLayoutResult(
+    RectF HeaderRect,
+    RectF BodyViewport,
+    RectF FooterRect,
+    IReadOnlyList<RectF> Rows,
+    float MaxScroll);
 
 public static class ModUiLayerPlanner
 {
@@ -412,5 +460,277 @@ public static class ImeTextTransfer
         }
 
         return text[..end];
+    }
+
+    public static string ComputeVisibleTextWindow(string text, int cursorIndex, int maxChars)
+    {
+        if (string.IsNullOrEmpty(text) || maxChars <= 0)
+            return string.Empty;
+
+        int clampedCursor = Math.Clamp(cursorIndex, 0, text.Length);
+        var elements = new List<(int Start, int Length)>();
+        TextElementEnumerator enumerator = StringInfo.GetTextElementEnumerator(text);
+        while (enumerator.MoveNext())
+            elements.Add((enumerator.ElementIndex, enumerator.GetTextElement().Length));
+
+        if (elements.Count <= maxChars)
+            return text;
+
+        int cursorElement = elements.Count - 1;
+        for (int i = 0; i < elements.Count; i++)
+        {
+            if (clampedCursor <= elements[i].Start + elements[i].Length)
+            {
+                cursorElement = i;
+                break;
+            }
+        }
+
+        int endElement = Math.Max(maxChars - 1, cursorElement);
+        if (endElement >= elements.Count)
+            endElement = elements.Count - 1;
+        int startElement = Math.Max(0, endElement - maxChars + 1);
+
+        int startChar = elements[startElement].Start;
+        int endChar = elements[endElement].Start + elements[endElement].Length;
+        return text[startChar..endChar];
+    }
+}
+
+public readonly record struct PauseMenuEntry(
+    string Id,
+    string Label,
+    bool IsEnabled,
+    bool OpensModConfig = false);
+
+public static class PauseMenuPlanner
+{
+    public static bool IsPauseTargetActive(bool inWorld, bool isPaused) => inWorld && isPaused;
+
+    public static IReadOnlyList<PauseMenuEntry> BuildEntries(
+        bool isMultiplayer,
+        bool achievementsAvailable,
+        bool bestiaryAvailable,
+        IReadOnlyList<string>? extraLabels = null)
+    {
+        var list = new List<PauseMenuEntry>(6 + (extraLabels?.Count ?? 0))
+        {
+            new("resume", "Continuar", true),
+            new("controls", "Controles", true, OpensModConfig: true),
+            new("settings", "Configurações", true),
+            new("achievements", "Conquistas", achievementsAvailable),
+            new("bestiary", "Bestiário", bestiaryAvailable),
+            new("save_exit", isMultiplayer ? "Desconectar" : "Salvar e sair", true)
+        };
+
+        if (extraLabels != null)
+        {
+            for (int i = 0; i < extraLabels.Count; i++)
+            {
+                string label = extraLabels[i];
+                if (!string.IsNullOrWhiteSpace(label))
+                    list.Add(new PauseMenuEntry($"extra:{i}", label, true));
+            }
+        }
+
+        return list;
+    }
+
+    public static RowLayoutResult ComputeLayout(
+        RectF safeArea,
+        float responsiveScale,
+        int entryCount,
+        float scrollOffset)
+    {
+        float s = Math.Max(0.5f, responsiveScale);
+        float panelW = MathF.Min(640f * s, safeArea.Width);
+        float panelH = MathF.Min(720f * s, safeArea.Height);
+        float panelX = safeArea.X + (safeArea.Width - panelW) * 0.5f;
+        float panelY = safeArea.Y + (safeArea.Height - panelH) * 0.5f;
+        var panelRect = new RectF(panelX + 20f * s, panelY + 16f * s, MathF.Max(44f * s, panelW - 40f * s), MathF.Max(44f * s, panelH - 32f * s));
+
+        return SafeAreaViewportAdapter.LayoutRows(
+            panelRect,
+            headerHeight: 56f * s,
+            footerHeight: 0f,
+            rowCount: entryCount,
+            rowHeight: 68f * s,
+            gap: 10f * s,
+            scrollOffset: scrollOffset,
+            minTouchSize: 44f * s);
+    }
+}
+
+public enum SettingsOriginKind
+{
+    None = 0,
+    Title = 1,
+    Pause = 2
+}
+
+public readonly record struct SettingsReturnSnapshot(
+    SettingsOriginKind Origin,
+    int CategoryIndex,
+    float ScrollOffset,
+    bool ShouldOpenEditor,
+    bool ShouldOpenIme);
+
+public sealed class SettingsReturnState
+{
+    public SettingsOriginKind Origin { get; private set; } = SettingsOriginKind.None;
+    public int CategoryIndex { get; private set; }
+    public float ScrollOffset { get; private set; }
+
+    public void Enter(SettingsOriginKind origin, int categoryIndex, float scrollOffset)
+    {
+        Origin = origin;
+        CategoryIndex = Math.Max(0, categoryIndex);
+        ScrollOffset = Math.Max(0f, scrollOffset);
+    }
+
+    public void UpdatePosition(int categoryIndex, float scrollOffset)
+    {
+        CategoryIndex = Math.Max(0, categoryIndex);
+        ScrollOffset = Math.Max(0f, scrollOffset);
+    }
+
+    public SettingsReturnSnapshot ReturnToSource()
+    {
+        var snapshot = new SettingsReturnSnapshot(
+            Origin,
+            CategoryIndex,
+            ScrollOffset,
+            ShouldOpenEditor: false,
+            ShouldOpenIme: false);
+        Origin = SettingsOriginKind.None;
+        return snapshot;
+    }
+}
+
+public sealed class SettingsApplyState
+{
+    public string PendingKey { get; private set; } = string.Empty;
+    public bool IsPending { get; private set; }
+    public bool IsSuccess { get; private set; }
+    public bool HasError { get; private set; }
+    public string ErrorMessage { get; private set; } = string.Empty;
+
+    public void BeginPending(string key)
+    {
+        PendingKey = key ?? string.Empty;
+        IsPending = true;
+        IsSuccess = false;
+        HasError = false;
+        ErrorMessage = string.Empty;
+    }
+
+    public void MarkSucceeded()
+    {
+        IsPending = false;
+        IsSuccess = true;
+        HasError = false;
+        ErrorMessage = string.Empty;
+    }
+
+    public void MarkFailed(string message)
+    {
+        IsPending = false;
+        IsSuccess = false;
+        HasError = true;
+        ErrorMessage = string.IsNullOrWhiteSpace(message) ? "Falha ao aplicar alteração." : message;
+    }
+
+    public void Reset()
+    {
+        PendingKey = string.Empty;
+        IsPending = false;
+        IsSuccess = false;
+        HasError = false;
+        ErrorMessage = string.Empty;
+    }
+}
+
+public readonly record struct SettingsPanelLayout(
+    RectF PanelRect,
+    RectF HeaderRect,
+    RectF CategoryStripRect,
+    IReadOnlyList<RectF> CategoryTabs,
+    float MaxCategoryScrollX,
+    RowLayoutResult RowsLayout,
+    RectF BackButtonRect,
+    RectF RestoreButtonRect);
+
+public static class SettingsLayoutPlanner
+{
+    public static SettingsPanelLayout ComputeLayout(
+        RectF safeArea,
+        float responsiveScale,
+        int categoryCount,
+        int selectedCategory,
+        float categoryScrollX,
+        int rowCount,
+        float rowScrollY)
+    {
+        float s = Math.Max(0.5f, responsiveScale);
+        float panelW = MathF.Min(952f * s, safeArea.Width);
+        float panelH = MathF.Min(888f * s, safeArea.Height);
+        float panelX = safeArea.X + (safeArea.Width - panelW) * 0.5f;
+        float panelY = safeArea.Y + (safeArea.Height - panelH) * 0.5f;
+        var panelRect = new RectF(panelX, panelY, panelW, panelH);
+
+        float pad = 20f * s;
+        float headerH = MathF.Max(44f * s, 56f * s);
+        float stripH = MathF.Max(44f * s, 56f * s);
+        float footerBtnH = MathF.Max(44f * s, 52f * s);
+        float footerH = footerBtnH + 16f * s;
+
+        var headerRect = new RectF(panelX + pad, panelY + 12f * s, MathF.Max(44f * s, panelW - pad * 2f), headerH);
+        var stripRect = new RectF(panelX + pad, headerRect.Bottom + 8f * s, headerRect.Width, stripH);
+
+        float tabW = MathF.Max(44f * s, 128f * s);
+        float tabGap = 8f * s;
+        float totalTabsW = categoryCount > 0
+            ? categoryCount * tabW + Math.Max(0, categoryCount - 1) * tabGap
+            : 0f;
+        float maxCatScroll = MathF.Max(0f, totalTabsW - stripRect.Width);
+        float clampedCatScroll = Math.Clamp(categoryScrollX, 0f, maxCatScroll);
+
+        var tabs = new List<RectF>(Math.Max(0, categoryCount));
+        for (int i = 0; i < categoryCount; i++)
+        {
+            float tx = stripRect.X + i * (tabW + tabGap) - clampedCatScroll;
+            tabs.Add(new RectF(tx, stripRect.Y, tabW, stripH));
+        }
+
+        float rowsTop = stripRect.Bottom + 8f * s;
+        float rowsBottom = panelRect.Bottom - footerH - 8f * s;
+        float rowsAreaH = MathF.Max(0f, rowsBottom - rowsTop);
+        var rowsArea = new RectF(panelX + pad, rowsTop, headerRect.Width, rowsAreaH);
+
+        RowLayoutResult rowsLayout = SafeAreaViewportAdapter.LayoutRows(
+            rowsArea,
+            headerHeight: 0f,
+            footerHeight: 0f,
+            rowCount: rowCount,
+            rowHeight: 80f * s,
+            gap: 8f * s,
+            scrollOffset: rowScrollY,
+            minTouchSize: 44f * s);
+
+        float footerY = panelRect.Bottom - footerBtnH - 12f * s;
+        float backW = MathF.Min(panelW * 0.36f, MathF.Max(140f * s, 44f * s));
+        float restoreW = MathF.Min(panelW * 0.44f, MathF.Max(180f * s, 44f * s));
+        var backRect = new RectF(panelX + pad, footerY, backW, footerBtnH);
+        var restoreRect = new RectF(panelRect.Right - pad - restoreW, footerY, restoreW, footerBtnH);
+
+        return new SettingsPanelLayout(
+            panelRect,
+            headerRect,
+            stripRect,
+            tabs,
+            maxCatScroll,
+            rowsLayout,
+            backRect,
+            restoreRect);
     }
 }

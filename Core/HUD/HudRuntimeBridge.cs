@@ -182,7 +182,7 @@ public sealed class HudRuntimeBridge
             DrawingPlayerChat: Main.drawingPlayerChat,
             TalkNpc: player?.talkNPC ?? -1,
             Chest: player?.chest ?? -1,
-            InGameUiOpen: Main.InGameUI?.CurrentState != null);
+            InGameUiOpen: Main.InGameUI?.CurrentState != null || Main.ingameOptionsWindow);
 
         IsGameplayHudVisible = HudVisibilityPolicy.ShouldShowGameplayHud(ctx);
         EffectiveAutoSwing = _sessionAutoSwing;

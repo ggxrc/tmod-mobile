@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using ReLogic.Graphics;
@@ -16,9 +17,11 @@ using Terraria.UI;
 using Terraria.WorldBuilding;
 using tModMobile.Common.Config;
 using tModMobile.Core.Assets;
+using tModMobile.Core.ModUi;
 using tModMobile.Core.Touch;
 using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
+using tModMobile.Domain.ModUi;
 using tModMobile.Domain.Screens;
 using InputMode = tModMobile.Domain.Input.InputMode;
 
@@ -28,16 +31,25 @@ public sealed class MobileMainMenuSystem : ModSystem
 {
     public static InertialScrollPhysics ScrollPhysics { get; } = new();
     private static readonly MenuTapTracker TapTracker = new();
+    private static readonly SettingsReturnState SettingsReturn = new();
+    private static readonly SettingsApplyState SettingsApply = new();
 
     private static long? _dragFingerId;
     private static float _lastDragY;
+    private static float _lastDragX;
     private static int _contextToken;
     private static int _focusedIndex = -1;
     private static int _selectedIndex;
     private static string _lastA1Key = string.Empty;
     private static bool _isTransitioning;
+    private static bool _inWorldSettingsView;
+    private static int _settingsCategoryIndex;
+    private static float _settingsCategoryScrollX;
+    private static bool _confirmRestoreSettings;
 
     private readonly record struct TitleEntry(string Label, Action Execute);
+    private readonly record struct SettingsRowDef(string Key, string Label, Func<string> GetValueText, Func<bool?> GetToggleState, Action StepOrToggle);
+    private readonly record struct SettingsCategoryDef(string Label, IReadOnlyList<SettingsRowDef> Rows);
 
     public static bool IsActive =>
         !Main.dedServ &&
@@ -45,6 +57,19 @@ public sealed class MobileMainMenuSystem : ModSystem
         ModContent.GetInstance<MobileConfig>().Enabled &&
         TouchEngineSystem.CurrentMode == InputMode.Touch &&
         HudAtlas.IsLoaded;
+
+    public static bool IsInWorldMenuActive =>
+        !Main.dedServ &&
+        !Main.gameMenu &&
+        Main.ingameOptionsWindow &&
+        ModContent.GetInstance<MobileConfig>().Enabled &&
+        TouchEngineSystem.CurrentMode == InputMode.Touch &&
+        HudAtlas.IsLoaded;
+
+    public static bool IsTitleSettingsActive =>
+        IsActive &&
+        Main.menuMode == 11 &&
+        Main.MenuUI?.CurrentState == null;
 
     public static MenuScreenKind CurrentScreenKind
     {
@@ -76,14 +101,92 @@ public sealed class MobileMainMenuSystem : ModSystem
         _contextToken++;
         _dragFingerId = null;
         _lastDragY = 0f;
+        _lastDragX = 0f;
         _focusedIndex = -1;
         _selectedIndex = 0;
         _isTransitioning = false;
+        _confirmRestoreSettings = false;
+        if (Main.gameMenu || !Main.ingameOptionsWindow)
+            _inWorldSettingsView = false;
         TapTracker.Reset();
         ScrollPhysics.Reset();
+        SettingsApply.Reset();
 
         if (!Main.gameMenu)
             _lastA1Key = string.Empty;
+    }
+
+    public static void ReturnToSource()
+    {
+        SettingsReturnSnapshot restored = SettingsReturn.ReturnToSource();
+        _settingsCategoryIndex = restored.CategoryIndex;
+        ScrollPhysics.SetPosition(restored.ScrollOffset, 0f, Math.Max(0f, restored.ScrollOffset));
+        _confirmRestoreSettings = false;
+        _isTransitioning = false;
+        TapTracker.Reset();
+        SettingsApply.Reset();
+        UniversalModUiSystem.SetTextOwner(ImeTextOwnerKind.None, string.Empty, isFocused: false, isSensitive: false, isObscured: false);
+
+        if (restored.Origin == SettingsOriginKind.Pause || !Main.gameMenu)
+        {
+            _inWorldSettingsView = false;
+            Main.ingameOptionsWindow = true;
+        }
+        else
+        {
+            Main.menuMode = 0;
+            Main.MenuUI?.SetState(null);
+        }
+    }
+
+    public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
+    {
+        if (Main.dedServ)
+            return;
+
+        // Suppress duplicate drawing of Vanilla: Ingame Options ONLY when our in-world mobile Pause/Settings is active.
+        for (int i = 0; i < layers.Count; i++)
+        {
+            if (string.Equals(layers[i].Name, "Vanilla: Ingame Options", StringComparison.Ordinal))
+            {
+                GameInterfaceLayer original = layers[i];
+                layers[i] = new LegacyGameInterfaceLayer(
+                    original.Name,
+                    () => IsInWorldMenuActive || original.Draw(),
+                    original.ScaleType);
+                break;
+            }
+        }
+
+        var layerNames = new List<string>(layers.Count);
+        for (int i = 0; i < layers.Count; i++)
+            layerNames.Add(layers[i].Name);
+
+        int insertIndex = ModUiLayerPlanner.FindInsertIndex(layerNames, "Vanilla: Mouse Text");
+        layers.Insert(insertIndex, new LegacyGameInterfaceLayer(
+            "tModMobile: Pause & Settings Menu",
+            () =>
+            {
+                if (!IsInWorldMenuActive)
+                    return true;
+
+                Main.spriteBatch.End();
+                try
+                {
+                    Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, null, null);
+                    if (_inWorldSettingsView)
+                        DrawSettingsContent(Main.spriteBatch);
+                    else
+                        DrawPauseContent(Main.spriteBatch);
+                }
+                finally
+                {
+                    Main.spriteBatch.End();
+                    Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, Main.SamplerStateForCursor, null, null);
+                }
+                return true;
+            },
+            InterfaceScaleType.None));
     }
 
     public override void Unload()
@@ -94,13 +197,44 @@ public sealed class MobileMainMenuSystem : ModSystem
 
     public override void PostUpdateInput()
     {
-        if (Main.dedServ || !Main.gameMenu)
+        if (Main.dedServ)
             return;
+
+        if (!Main.gameMenu)
+        {
+            if (IsInWorldMenuActive)
+            {
+                if (_inWorldSettingsView)
+                {
+                    SettingsPanelLayout settingsLayout = BuildCurrentSettingsLayout(out _, out _);
+                    ScrollPhysics.Step(1f / 60f, 0f, settingsLayout.RowsLayout.MaxScroll);
+                }
+                else
+                {
+                    RowLayoutResult pauseLayout = BuildCurrentPauseLayout(out _);
+                    ScrollPhysics.Step(1f / 60f, 0f, pauseLayout.MaxScroll);
+                }
+            }
+            return;
+        }
 
         RecordA1TransitionIfChanged();
 
         if (!IsActive)
             return;
+
+        // 06-07-1: Bind known IME owner when native character/world creation opens UIVirtualKeyboard (T-06-14: never log name).
+        if (Main.MenuUI?.CurrentState is UIVirtualKeyboard)
+            UniversalModUiSystem.SetTextOwner(ImeTextOwnerKind.KnownModField, "menu:virtual_keyboard", isFocused: true, isSensitive: false, isObscured: true);
+
+        if (IsTitleSettingsActive)
+        {
+            if (SettingsReturn.Origin == SettingsOriginKind.None)
+                SettingsReturn.Enter(SettingsOriginKind.Title, _settingsCategoryIndex, ScrollPhysics.Position);
+            SettingsPanelLayout settingsLayout = BuildCurrentSettingsLayout(out _, out _);
+            ScrollPhysics.Step(1f / 60f, 0f, settingsLayout.RowsLayout.MaxScroll);
+            return;
+        }
 
         MenuScreenKind kind = CurrentScreenKind;
         if (kind == MenuScreenKind.ClassicTitle)
@@ -123,8 +257,18 @@ public sealed class MobileMainMenuSystem : ModSystem
         targetId = string.Empty;
         isConsumed = false;
 
+        if (IsInWorldMenuActive)
+        {
+            if (_inWorldSettingsView)
+                return HitTestSettings(pos, out targetId, out isConsumed);
+            return HitTestPause(pos, out targetId, out isConsumed);
+        }
+
         if (!IsActive)
             return false;
+
+        if (IsTitleSettingsActive)
+            return HitTestSettings(pos, out targetId, out isConsumed);
 
         MenuScreenKind kind = CurrentScreenKind;
         if (kind == MenuScreenKind.ClassicTitle)
@@ -222,8 +366,23 @@ public sealed class MobileMainMenuSystem : ModSystem
 
     public static void ProcessTouchEvent(RawTouchEvent evt, PointF pos, string targetId = "")
     {
+        if (IsInWorldMenuActive)
+        {
+            if (_inWorldSettingsView)
+                ProcessSettingsTouch(evt, pos, targetId);
+            else
+                ProcessPauseTouch(evt, pos, targetId);
+            return;
+        }
+
         if (!IsActive)
             return;
+
+        if (IsTitleSettingsActive)
+        {
+            ProcessSettingsTouch(evt, pos, targetId);
+            return;
+        }
 
         MenuScreenKind kind = CurrentScreenKind;
         if (kind == MenuScreenKind.WorldLoad)
@@ -342,6 +501,12 @@ public sealed class MobileMainMenuSystem : ModSystem
         if (HudAtlas.Texture is not { } atlas || FontAssets.MouseText?.Value is not { } font)
             return;
 
+        if (IsTitleSettingsActive)
+        {
+            DrawSettingsContent(spriteBatch);
+            return;
+        }
+
         MenuScreenKind kind = CurrentScreenKind;
         if (kind == MenuScreenKind.ClassicTitle)
             DrawClassicTitle(spriteBatch, atlas, font);
@@ -349,6 +514,632 @@ public sealed class MobileMainMenuSystem : ModSystem
             DrawSelectPanel(spriteBatch, atlas, font, kind);
         else if (kind == MenuScreenKind.WorldLoad)
             DrawWorldLoad(spriteBatch, atlas, font);
+    }
+
+    public static void DrawPauseContent(SpriteBatch spriteBatch)
+    {
+        if (!IsInWorldMenuActive || HudAtlas.Texture is not { } atlas || FontAssets.MouseText?.Value is not { } font)
+            return;
+
+        RowLayoutResult layout = BuildCurrentPauseLayout(out IReadOnlyList<PauseMenuEntry> entries);
+        float s = TouchEngineSystem.CurrentResponsiveScale;
+        Rectangle whiteSrc = new(HudAtlasMap.WhitePixel.X, HudAtlasMap.WhitePixel.Y, HudAtlasMap.WhitePixel.Width, HudAtlasMap.WhitePixel.Height);
+
+        int sw = Math.Max(1, Main.screenWidth);
+        int sh = Math.Max(1, Main.screenHeight);
+        spriteBatch.Draw(atlas, new Rectangle(0, 0, sw, sh), whiteSrc, new Color(10, 13, 18) * 0.64f);
+
+        float panelW = MathF.Min(640f * s, TouchEngineSystem.CurrentSafeArea.Width);
+        float panelH = MathF.Min(720f * s, TouchEngineSystem.CurrentSafeArea.Height);
+        float panelX = TouchEngineSystem.CurrentSafeArea.X + (TouchEngineSystem.CurrentSafeArea.Width - panelW) * 0.5f;
+        float panelY = TouchEngineSystem.CurrentSafeArea.Y + (TouchEngineSystem.CurrentSafeArea.Height - panelH) * 0.5f;
+        var panelRect = new Rectangle((int)panelX, (int)panelY, (int)panelW, (int)panelH);
+        spriteBatch.Draw(atlas, panelRect, whiteSrc, new Color(29, 37, 68) * 0.94f);
+        HudAtlas.DrawPanel(spriteBatch, panelRect, new Color(215, 225, 240), borderScale: s);
+
+        float textScale = MobileMenuLayout.ComputeMenuTextScale(sh) * 0.80f;
+        DrawCenteredLabel(spriteBatch, font, "Pausa", ToRect(layout.HeaderRect), new Color(242, 246, 252), textScale, outline: true);
+
+        string activeId = TapTracker.ActiveId;
+        for (int i = 0; i < entries.Count && i < layout.Rows.Count; i++)
+        {
+            PauseMenuEntry entry = entries[i];
+            RectF clipped = MobileMenuLayout.ClipToViewport(layout.Rows[i], layout.BodyViewport);
+            if (clipped.Width <= 0f || clipped.Height < 14f)
+                continue;
+
+            Rectangle rowRect = ToRect(clipped);
+            string rowId = $"menu:pause:{entry.Id}";
+            bool isPressed = activeId == rowId;
+            Color bg = !entry.IsEnabled
+                ? new Color(29, 37, 68) * 0.54f
+                : (isPressed ? new Color(76, 97, 162) * 0.92f : new Color(50, 66, 122) * 0.80f);
+            Color border = isPressed ? new Color(245, 197, 66) : new Color(215, 225, 240) * (entry.IsEnabled ? 0.85f : 0.45f);
+            spriteBatch.Draw(atlas, rowRect, whiteSrc, bg);
+            HudAtlas.DrawPanel(spriteBatch, rowRect, border, borderScale: s);
+
+            AtlasRect? icon = entry.Id switch
+            {
+                "resume" => HudAtlasMap.GlyphChevron,
+                "controls" => HudAtlasMap.ActionEdit,
+                "settings" => HudAtlasMap.Pause,
+                "achievements" => HudAtlasMap.Star,
+                "bestiary" => HudAtlasMap.TabBestiary,
+                "save_exit" => HudAtlasMap.GlyphMapClose,
+                _ => null
+            };
+
+            int textX = rowRect.X + 14;
+            if (icon.HasValue && rowRect.Height >= 28)
+            {
+                int iconSize = Math.Min(rowRect.Height - 12, (int)(28 * s));
+                var iconRect = new Rectangle(rowRect.X + 12, rowRect.Y + (rowRect.Height - iconSize) / 2, iconSize, iconSize);
+                var iconSrc = new Rectangle(icon.Value.X, icon.Value.Y, icon.Value.Width, icon.Value.Height);
+                spriteBatch.Draw(atlas, iconRect, iconSrc, entry.IsEnabled ? new Color(245, 197, 66) : Color.Gray);
+                textX = iconRect.Right + 10;
+            }
+
+            var labelRect = new Rectangle(textX, rowRect.Y, Math.Max(16, rowRect.Right - textX - 10), rowRect.Height);
+            Color labelColor = !entry.IsEnabled
+                ? Color.Gray
+                : (isPressed ? new Color(255, 224, 125) : new Color(242, 246, 252));
+            DrawCenteredLabel(spriteBatch, font, entry.Label, labelRect, labelColor, textScale * 0.85f, outline: true);
+        }
+    }
+
+    public static void DrawSettingsContent(SpriteBatch spriteBatch)
+    {
+        if (HudAtlas.Texture is not { } atlas || FontAssets.MouseText?.Value is not { } font)
+            return;
+
+        SettingsPanelLayout layout = BuildCurrentSettingsLayout(out IReadOnlyList<SettingsCategoryDef> categories, out int catIndex);
+        float s = TouchEngineSystem.CurrentResponsiveScale;
+        Rectangle whiteSrc = new(HudAtlasMap.WhitePixel.X, HudAtlasMap.WhitePixel.Y, HudAtlasMap.WhitePixel.Width, HudAtlasMap.WhitePixel.Height);
+
+        int sw = Math.Max(1, Main.screenWidth);
+        int sh = Math.Max(1, Main.screenHeight);
+        spriteBatch.Draw(atlas, new Rectangle(0, 0, sw, sh), whiteSrc, new Color(10, 13, 18) * 0.64f);
+
+        Rectangle panelRect = ToRect(layout.PanelRect);
+        spriteBatch.Draw(atlas, panelRect, whiteSrc, new Color(29, 37, 68) * 0.94f);
+        HudAtlas.DrawPanel(spriteBatch, panelRect, new Color(215, 225, 240), borderScale: s);
+
+        float textScale = MobileMenuLayout.ComputeMenuTextScale(sh) * 0.72f;
+        string headerTitle = categories.Count > 0 ? $"Configurações — {categories[catIndex].Label}" : "Configurações";
+        DrawCenteredLabel(spriteBatch, font, headerTitle, ToRect(layout.HeaderRect), new Color(242, 246, 252), textScale, outline: true);
+
+        string activeId = TapTracker.ActiveId;
+        Rectangle stripRect = ToRect(layout.CategoryStripRect);
+        spriteBatch.Draw(atlas, stripRect, whiteSrc, new Color(18, 22, 30) * 0.55f);
+
+        for (int i = 0; i < categories.Count && i < layout.CategoryTabs.Count; i++)
+        {
+            RectF clippedTab = MobileMenuLayout.ClipToViewport(layout.CategoryTabs[i], layout.CategoryStripRect);
+            if (clippedTab.Width < 12f || clippedTab.Height < 12f)
+                continue;
+
+            Rectangle tabRect = ToRect(clippedTab);
+            bool selected = i == catIndex;
+            bool pressed = activeId == $"menu:settings:cat:{i}";
+            Color tabBg = selected ? new Color(76, 97, 162) * 0.92f : (pressed ? new Color(62, 80, 140) * 0.85f : new Color(50, 66, 122) * 0.72f);
+            Color tabBorder = selected ? new Color(245, 197, 66) : new Color(215, 225, 240) * 0.80f;
+            spriteBatch.Draw(atlas, tabRect, whiteSrc, tabBg);
+            HudAtlas.DrawPanel(spriteBatch, tabRect, tabBorder, borderScale: s * 0.85f);
+            DrawCenteredLabel(spriteBatch, font, categories[i].Label, tabRect, selected ? new Color(255, 224, 125) : new Color(242, 246, 252), textScale * 0.72f, outline: true);
+        }
+
+        IReadOnlyList<SettingsRowDef> rows = categories.Count > 0 ? categories[catIndex].Rows : Array.Empty<SettingsRowDef>();
+        for (int i = 0; i < rows.Count && i < layout.RowsLayout.Rows.Count; i++)
+        {
+            RectF clippedRow = MobileMenuLayout.ClipToViewport(layout.RowsLayout.Rows[i], layout.RowsLayout.BodyViewport);
+            if (clippedRow.Width <= 0f || clippedRow.Height < 16f)
+                continue;
+
+            Rectangle rowRect = ToRect(clippedRow);
+            bool pressed = activeId == $"menu:settings:row:{i}";
+            spriteBatch.Draw(atlas, rowRect, whiteSrc, (pressed ? new Color(76, 97, 162) : new Color(50, 66, 122)) * 0.78f);
+            HudAtlas.DrawPanel(spriteBatch, rowRect, pressed ? new Color(245, 197, 66) : new Color(215, 225, 240) * 0.8f, borderScale: s * 0.85f);
+
+            int valW = Math.Clamp((int)(rowRect.Width * 0.34f), 96, 240);
+            var labelRect = new Rectangle(rowRect.X + 12, rowRect.Y, Math.Max(32, rowRect.Width - valW - 24), rowRect.Height);
+            var valueRect = new Rectangle(rowRect.Right - valW - 10, rowRect.Y + 6, valW, Math.Max(20, rowRect.Height - 12));
+
+            DrawCenteredLabel(spriteBatch, font, rows[i].Label, labelRect, new Color(242, 246, 252), textScale * 0.75f, outline: true);
+
+            bool? toggle = rows[i].GetToggleState();
+            if (toggle.HasValue)
+            {
+                Color toggleBg = toggle.Value ? new Color(40, 117, 62) : new Color(145, 50, 67);
+                spriteBatch.Draw(atlas, valueRect, whiteSrc, toggleBg * 0.92f);
+                HudAtlas.DrawPanel(spriteBatch, valueRect, new Color(215, 225, 240), borderScale: s * 0.75f);
+                DrawCenteredLabel(spriteBatch, font, toggle.Value ? "Ligado" : "Desligado", valueRect, new Color(242, 246, 252), textScale * 0.72f, outline: true);
+            }
+            else
+            {
+                spriteBatch.Draw(atlas, valueRect, whiteSrc, new Color(29, 37, 68) * 0.9f);
+                HudAtlas.DrawPanel(spriteBatch, valueRect, new Color(215, 225, 240), borderScale: s * 0.75f);
+                DrawCenteredLabel(spriteBatch, font, rows[i].GetValueText(), valueRect, new Color(255, 224, 125), textScale * 0.72f, outline: true);
+            }
+        }
+
+        if (SettingsApply.HasError)
+        {
+            var errRect = new Rectangle(panelRect.X + 20, ToRect(layout.BackButtonRect).Y - (int)(30 * s), panelRect.Width - 40, (int)(26 * s));
+            DrawCenteredLabel(spriteBatch, font, SettingsApply.ErrorMessage, errRect, new Color(255, 130, 140), textScale * 0.65f, outline: true);
+        }
+
+        DrawFooterButton(spriteBatch, atlas, font, whiteSrc, ToRect(layout.BackButtonRect), "Voltar", activeId == "menu:settings:back", textScale * 0.75f, s);
+        string restoreLabel = _confirmRestoreSettings ? "Confirmar restauração?" : "Restaurar";
+        DrawFooterButton(spriteBatch, atlas, font, whiteSrc, ToRect(layout.RestoreButtonRect), restoreLabel, activeId == "menu:settings:restore", textScale * 0.72f, s);
+    }
+
+    private static bool HitTestPause(PointF pos, out string targetId, out bool isConsumed)
+    {
+        targetId = string.Empty;
+        isConsumed = false;
+        RowLayoutResult layout = BuildCurrentPauseLayout(out IReadOnlyList<PauseMenuEntry> entries);
+
+        for (int i = 0; i < entries.Count && i < layout.Rows.Count; i++)
+        {
+            RectF clipped = MobileMenuLayout.ClipToViewport(layout.Rows[i], layout.BodyViewport);
+            if (clipped.Contains(pos.X, pos.Y))
+            {
+                targetId = $"menu:pause:{entries[i].Id}";
+                isConsumed = true;
+                return true;
+            }
+        }
+
+        if (layout.BodyViewport.Contains(pos.X, pos.Y))
+        {
+            targetId = "menu:pause:scroll";
+            isConsumed = true;
+            return true;
+        }
+
+        targetId = "menu:pause:backdrop";
+        isConsumed = true;
+        return true;
+    }
+
+    private static bool HitTestSettings(PointF pos, out string targetId, out bool isConsumed)
+    {
+        targetId = string.Empty;
+        isConsumed = false;
+        SettingsPanelLayout layout = BuildCurrentSettingsLayout(out IReadOnlyList<SettingsCategoryDef> categories, out int catIndex);
+
+        if (layout.BackButtonRect.Contains(pos.X, pos.Y))
+        {
+            targetId = "menu:settings:back";
+            isConsumed = true;
+            return true;
+        }
+
+        if (layout.RestoreButtonRect.Contains(pos.X, pos.Y))
+        {
+            targetId = "menu:settings:restore";
+            isConsumed = true;
+            return true;
+        }
+
+        for (int i = 0; i < categories.Count && i < layout.CategoryTabs.Count; i++)
+        {
+            RectF clippedTab = MobileMenuLayout.ClipToViewport(layout.CategoryTabs[i], layout.CategoryStripRect);
+            if (clippedTab.Contains(pos.X, pos.Y))
+            {
+                targetId = $"menu:settings:cat:{i}";
+                isConsumed = true;
+                return true;
+            }
+        }
+
+        if (layout.CategoryStripRect.Contains(pos.X, pos.Y))
+        {
+            targetId = "menu:settings:catscroll";
+            isConsumed = true;
+            return true;
+        }
+
+        IReadOnlyList<SettingsRowDef> rows = categories.Count > 0 ? categories[catIndex].Rows : Array.Empty<SettingsRowDef>();
+        for (int i = 0; i < rows.Count && i < layout.RowsLayout.Rows.Count; i++)
+        {
+            RectF clippedRow = MobileMenuLayout.ClipToViewport(layout.RowsLayout.Rows[i], layout.RowsLayout.BodyViewport);
+            if (clippedRow.Contains(pos.X, pos.Y))
+            {
+                targetId = $"menu:settings:row:{i}";
+                isConsumed = true;
+                return true;
+            }
+        }
+
+        if (layout.RowsLayout.BodyViewport.Contains(pos.X, pos.Y))
+        {
+            targetId = "menu:settings:scroll";
+            isConsumed = true;
+            return true;
+        }
+
+        if (layout.PanelRect.Contains(pos.X, pos.Y))
+        {
+            targetId = "menu:settings:panel";
+            isConsumed = true;
+            return true;
+        }
+
+        targetId = "menu:settings:backdrop";
+        isConsumed = true;
+        return true;
+    }
+
+    private static void ProcessPauseTouch(RawTouchEvent evt, PointF pos, string targetId)
+    {
+        float dragSlop = 14f * Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        switch (evt.Phase)
+        {
+            case TouchPhase.Down:
+                _dragFingerId = evt.FingerId;
+                _lastDragY = pos.Y;
+                ScrollPhysics.SetVelocity(0f);
+                if (targetId.StartsWith("menu:pause:", StringComparison.Ordinal) &&
+                    targetId != "menu:pause:scroll" &&
+                    targetId != "menu:pause:backdrop")
+                {
+                    TapTracker.OnDown(evt.FingerId, targetId, pos.X, pos.Y, _contextToken);
+                }
+                break;
+
+            case TouchPhase.Move:
+                if (_dragFingerId == evt.FingerId)
+                {
+                    float dy = pos.Y - _lastDragY;
+                    _lastDragY = pos.Y;
+                    if (TapTracker.OnMove(evt.FingerId, pos.X, pos.Y, dragSlop) || targetId == "menu:pause:scroll")
+                    {
+                        RowLayoutResult layout = BuildCurrentPauseLayout(out _);
+                        if (layout.MaxScroll > 0f)
+                        {
+                            ScrollPhysics.SetPosition(ScrollPhysics.Position - dy, 0f, layout.MaxScroll);
+                            ScrollPhysics.SetVelocity(-dy * 24f);
+                        }
+                    }
+                }
+                break;
+
+            case TouchPhase.Up:
+                if (_dragFingerId == evt.FingerId)
+                    _dragFingerId = null;
+
+                HitTestPause(pos, out string currentHit, out _);
+                if (TapTracker.OnUp(evt.FingerId, currentHit, _contextToken, out string confirmed))
+                    ExecutePauseAction(confirmed);
+                break;
+
+            case TouchPhase.Cancel:
+                if (_dragFingerId == evt.FingerId)
+                    _dragFingerId = null;
+                TapTracker.OnCancel(evt.FingerId);
+                break;
+        }
+    }
+
+    private static void ProcessSettingsTouch(RawTouchEvent evt, PointF pos, string targetId)
+    {
+        float dragSlop = 14f * Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        switch (evt.Phase)
+        {
+            case TouchPhase.Down:
+                _dragFingerId = evt.FingerId;
+                _lastDragY = pos.Y;
+                _lastDragX = pos.X;
+                ScrollPhysics.SetVelocity(0f);
+                if (targetId.StartsWith("menu:settings:", StringComparison.Ordinal) &&
+                    targetId != "menu:settings:scroll" &&
+                    targetId != "menu:settings:catscroll" &&
+                    targetId != "menu:settings:panel" &&
+                    targetId != "menu:settings:backdrop")
+                {
+                    TapTracker.OnDown(evt.FingerId, targetId, pos.X, pos.Y, _contextToken);
+                }
+                break;
+
+            case TouchPhase.Move:
+                if (_dragFingerId == evt.FingerId)
+                {
+                    float dx = pos.X - _lastDragX;
+                    float dy = pos.Y - _lastDragY;
+                    _lastDragX = pos.X;
+                    _lastDragY = pos.Y;
+                    if (TapTracker.OnMove(evt.FingerId, pos.X, pos.Y, dragSlop) ||
+                        targetId == "menu:settings:scroll" ||
+                        targetId == "menu:settings:catscroll")
+                    {
+                        SettingsPanelLayout layout = BuildCurrentSettingsLayout(out _, out _);
+                        if (layout.CategoryStripRect.Contains(pos.X, pos.Y) && layout.MaxCategoryScrollX > 0f)
+                        {
+                            _settingsCategoryScrollX = Math.Clamp(_settingsCategoryScrollX - dx, 0f, layout.MaxCategoryScrollX);
+                        }
+                        else if (layout.RowsLayout.MaxScroll > 0f && layout.RowsLayout.BodyViewport.Contains(pos.X, pos.Y))
+                        {
+                            ScrollPhysics.SetPosition(ScrollPhysics.Position - dy, 0f, layout.RowsLayout.MaxScroll);
+                            ScrollPhysics.SetVelocity(-dy * 24f);
+                        }
+                    }
+                }
+                break;
+
+            case TouchPhase.Up:
+                if (_dragFingerId == evt.FingerId)
+                    _dragFingerId = null;
+
+                HitTestSettings(pos, out string currentHit, out _);
+                if (TapTracker.OnUp(evt.FingerId, currentHit, _contextToken, out string confirmed))
+                    ExecuteSettingsAction(confirmed);
+                break;
+
+            case TouchPhase.Cancel:
+                if (_dragFingerId == evt.FingerId)
+                    _dragFingerId = null;
+                TapTracker.OnCancel(evt.FingerId);
+                break;
+        }
+    }
+
+    private static void ExecutePauseAction(string confirmedId)
+    {
+        switch (confirmedId)
+        {
+            case "menu:pause:resume":
+                Main.ingameOptionsWindow = false;
+                SoundEngine.PlaySound(SoundID.MenuClose);
+                break;
+
+            case "menu:pause:controls":
+                Main.ingameOptionsWindow = false;
+                OpenModConfigScreen();
+                break;
+
+            case "menu:pause:settings":
+                SettingsReturn.Enter(SettingsOriginKind.Pause, _settingsCategoryIndex, ScrollPhysics.Position);
+                _inWorldSettingsView = true;
+                ScrollPhysics.Reset();
+                SoundEngine.PlaySound(SoundID.MenuOpen);
+                break;
+
+            case "menu:pause:achievements":
+                Main.ingameOptionsWindow = false;
+                IngameFancyUI.OpenUIState(Main.AchievementsMenu);
+                SoundEngine.PlaySound(SoundID.MenuOpen);
+                break;
+
+            case "menu:pause:bestiary":
+                Main.ingameOptionsWindow = false;
+                IngameFancyUI.OpenUIState(Main.BestiaryUI);
+                SoundEngine.PlaySound(SoundID.MenuOpen);
+                break;
+
+            case "menu:pause:save_exit":
+                ExecuteSaveAndExit();
+                break;
+        }
+    }
+
+    private static void ExecuteSettingsAction(string confirmedId)
+    {
+        if (confirmedId == "menu:settings:back")
+        {
+            SoundEngine.PlaySound(SoundID.MenuClose);
+            ReturnToSource();
+            return;
+        }
+
+        if (confirmedId == "menu:settings:restore")
+        {
+            if (!_confirmRestoreSettings)
+            {
+                _confirmRestoreSettings = true;
+                SoundEngine.PlaySound(SoundID.MenuTick);
+                return;
+            }
+
+            _confirmRestoreSettings = false;
+            SettingsApply.BeginPending("restore");
+            try
+            {
+                Main.autoSave = true;
+                Main.autoPause = false;
+                Main.showItemText = true;
+                Main.mapEnabled = true;
+                Main.volumeSound = 1f;
+                Main.volumeMusic = 1f;
+                Main.volumeAmbient = 1f;
+                Main.SaveSettings();
+                SettingsApply.MarkSucceeded();
+                SoundEngine.PlaySound(SoundID.MenuTick);
+            }
+            catch (Exception ex)
+            {
+                SettingsApply.MarkFailed(ex.Message);
+            }
+            return;
+        }
+
+        _confirmRestoreSettings = false;
+
+        if (confirmedId.StartsWith("menu:settings:cat:", StringComparison.Ordinal) &&
+            int.TryParse(confirmedId.AsSpan("menu:settings:cat:".Length), out int catIdx))
+        {
+            IReadOnlyList<SettingsCategoryDef> categories = GetSettingsCategories();
+            if (catIdx >= 0 && catIdx < categories.Count)
+            {
+                _settingsCategoryIndex = catIdx;
+                ScrollPhysics.Reset();
+                SettingsReturn.UpdatePosition(catIdx, 0f);
+                SoundEngine.PlaySound(SoundID.MenuTick);
+            }
+            return;
+        }
+
+        if (confirmedId.StartsWith("menu:settings:row:", StringComparison.Ordinal) &&
+            int.TryParse(confirmedId.AsSpan("menu:settings:row:".Length), out int rowIdx))
+        {
+            IReadOnlyList<SettingsCategoryDef> categories = GetSettingsCategories();
+            if (categories.Count == 0)
+                return;
+            int cIdx = Math.Clamp(_settingsCategoryIndex, 0, categories.Count - 1);
+            IReadOnlyList<SettingsRowDef> rows = categories[cIdx].Rows;
+            if (rowIdx >= 0 && rowIdx < rows.Count)
+            {
+                SettingsRowDef row = rows[rowIdx];
+                SettingsApply.BeginPending(row.Key);
+                try
+                {
+                    row.StepOrToggle();
+                    Main.SaveSettings();
+                    SettingsApply.MarkSucceeded();
+                    SoundEngine.PlaySound(SoundID.MenuTick);
+                }
+                catch (Exception ex)
+                {
+                    SettingsApply.MarkFailed(ex.Message);
+                }
+            }
+        }
+    }
+
+    private static void OpenModConfigScreen()
+    {
+        try
+        {
+            if (ModLoader.TryGetMod("tModMobile", out Mod mod))
+            {
+                MobileConfig config = ModContent.GetInstance<MobileConfig>();
+                Type? ifaceType = typeof(ModLoader).Assembly.GetType("Terraria.ModLoader.UI.Interface");
+                FieldInfo? modConfigField = ifaceType?.GetField("modConfig", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                if (modConfigField?.GetValue(null) is UIState uiState)
+                {
+                    MethodInfo? setMod = uiState.GetType().GetMethod("SetMod", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (setMod != null)
+                    {
+                        setMod.Invoke(uiState, new object[] { mod, config });
+                        Main.InGameUI.SetState(uiState);
+                        SoundEngine.PlaySound(SoundID.MenuOpen);
+                        return;
+                    }
+                }
+
+                FieldInfo? modConfigListField = ifaceType?.GetField("modConfigList", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                if (modConfigListField?.GetValue(null) is UIState listState)
+                {
+                    Main.InGameUI.SetState(listState);
+                    SoundEngine.PlaySound(SoundID.MenuOpen);
+                    return;
+                }
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        Main.ingameOptionsWindow = true;
+    }
+
+    private static void ExecuteSaveAndExit()
+    {
+        Main.ingameOptionsWindow = false;
+        ResetContext();
+        SoundEngine.PlaySound(SoundID.MenuClose);
+        if (Main.netMode != NetmodeID.SinglePlayer)
+        {
+            Netplay.Disconnect = true;
+            Main.menuMode = 0;
+        }
+        else
+        {
+            WorldGen.SaveAndQuit();
+        }
+    }
+
+    private static RowLayoutResult BuildCurrentPauseLayout(out IReadOnlyList<PauseMenuEntry> entries)
+    {
+        entries = PauseMenuPlanner.BuildEntries(
+            isMultiplayer: Main.netMode != NetmodeID.SinglePlayer,
+            achievementsAvailable: Main.AchievementsMenu != null,
+            bestiaryAvailable: Main.BestiaryUI != null);
+        return PauseMenuPlanner.ComputeLayout(
+            TouchEngineSystem.CurrentSafeArea,
+            TouchEngineSystem.CurrentResponsiveScale,
+            entries.Count,
+            ScrollPhysics.Position);
+    }
+
+    private static SettingsPanelLayout BuildCurrentSettingsLayout(
+        out IReadOnlyList<SettingsCategoryDef> categories,
+        out int catIndex)
+    {
+        categories = GetSettingsCategories();
+        catIndex = categories.Count > 0 ? Math.Clamp(_settingsCategoryIndex, 0, categories.Count - 1) : 0;
+        int rowCount = categories.Count > 0 ? categories[catIndex].Rows.Count : 0;
+        return SettingsLayoutPlanner.ComputeLayout(
+            TouchEngineSystem.CurrentSafeArea,
+            TouchEngineSystem.CurrentResponsiveScale,
+            categories.Count,
+            catIndex,
+            _settingsCategoryScrollX,
+            rowCount,
+            ScrollPhysics.Position);
+    }
+
+    private static IReadOnlyList<SettingsCategoryDef> GetSettingsCategories()
+    {
+        MobileConfig cfg = ModContent.GetInstance<MobileConfig>();
+        return new SettingsCategoryDef[]
+        {
+            new("Geral", new SettingsRowDef[]
+            {
+                new("autosave", "Salvamento automático", () => Main.autoSave ? "Ligado" : "Desligado", () => Main.autoSave, () => Main.autoSave = !Main.autoSave),
+                new("autopause", "Pausa automática", () => Main.autoPause ? "Ligado" : "Desligado", () => Main.autoPause, () => Main.autoPause = !Main.autoPause),
+                new("itemtext", "Texto de itens", () => Main.showItemText ? "Ligado" : "Desligado", () => Main.showItemText, () => Main.showItemText = !Main.showItemText)
+            }),
+            new("Áudio", new SettingsRowDef[]
+            {
+                new("vol_sfx", "Efeitos sonoros", () => $"{MathF.Round(Main.volumeSound * 100f):0}%", () => null, () => Main.volumeSound = Main.volumeSound >= 0.99f ? 0f : MathF.Round(Math.Clamp(Main.volumeSound + 0.1f, 0f, 1f), 1)),
+                new("vol_music", "Música", () => $"{MathF.Round(Main.volumeMusic * 100f):0}%", () => null, () => Main.volumeMusic = Main.volumeMusic >= 0.99f ? 0f : MathF.Round(Math.Clamp(Main.volumeMusic + 0.1f, 0f, 1f), 1)),
+                new("vol_amb", "Ambiente", () => $"{MathF.Round(Main.volumeAmbient * 100f):0}%", () => null, () => Main.volumeAmbient = Main.volumeAmbient >= 0.99f ? 0f : MathF.Round(Math.Clamp(Main.volumeAmbient + 0.1f, 0f, 1f), 1))
+            }),
+            new("Controles", new SettingsRowDef[]
+            {
+                new("autoswing", "Uso automático", () => cfg.AutoSwingEnabled ? "Ligado" : "Desligado", () => cfg.AutoSwingEnabled, () => cfg.AutoSwingEnabled = !cfg.AutoSwingEnabled),
+                new("zoom_btns", "Botões de zoom", () => cfg.ShowZoomButtons ? "Ligado" : "Desligado", () => cfg.ShowZoomButtons, () => cfg.ShowZoomButtons = !cfg.ShowZoomButtons)
+            }),
+            new("Mapa", new SettingsRowDef[]
+            {
+                new("map_enabled", "Minimapa e mapa", () => Main.mapEnabled ? "Ligado" : "Desligado", () => Main.mapEnabled, () => Main.mapEnabled = !Main.mapEnabled)
+            }),
+            new("Vídeo", new SettingsRowDef[]
+            {
+                new("gfx_qual", "Qualidade gráfica", () => Main.gfxQuality >= 0.75f ? "Alta" : (Main.gfxQuality >= 0.4f ? "Média" : "Baixa"), () => null, () => Main.gfxQuality = Main.gfxQuality >= 0.75f ? 0.25f : (Main.gfxQuality >= 0.4f ? 1f : 0.5f))
+            }),
+            new("Interface", new SettingsRowDef[]
+            {
+                new("armor_rev", "Inverter bônus de armadura", () => Main.ReversedUpDownArmorSetBonuses ? "Ligado" : "Desligado", () => Main.ReversedUpDownArmorSetBonuses, () => Main.ReversedUpDownArmorSetBonuses = !Main.ReversedUpDownArmorSetBonuses)
+            }),
+            new("Cursor", new SettingsRowDef[]
+            {
+                new("opacity", "Opacidade dos controles", () => $"{MathF.Round(cfg.ControlsOpacity * 100f):0}%", () => null, () => cfg.ControlsOpacity = cfg.ControlsOpacity >= 0.99f ? 0.25f : MathF.Round(Math.Clamp(cfg.ControlsOpacity + 0.15f, 0.2f, 1f), 2))
+            }),
+            new("Efeitos", new SettingsRowDef[]
+            {
+                new("itemtext2", "Nomes flutuantes", () => Main.showItemText ? "Ligado" : "Desligado", () => Main.showItemText, () => Main.showItemText = !Main.showItemText)
+            }),
+            new("Avançado", new SettingsRowDef[]
+            {
+                new("diag", "Sobreposição diagnóstica", () => cfg.ShowDiagnosticOverlay ? "Ligado" : "Desligado", () => cfg.ShowDiagnosticOverlay, () => cfg.ShowDiagnosticOverlay = !cfg.ShowDiagnosticOverlay)
+            }),
+            new("Acessibilidade", new SettingsRowDef[]
+            {
+                new("scale", "Escala dos controles", () => $"{cfg.ControlsScale:0.00}×", () => null, () => cfg.ControlsScale = cfg.ControlsScale >= 1.70f ? 0.75f : MathF.Round(Math.Clamp(cfg.ControlsScale + 0.15f, 0.75f, 1.75f), 2))
+            })
+        };
     }
 
     private static void DrawWorldLoad(SpriteBatch spriteBatch, Texture2D atlas, DynamicSpriteFont font)

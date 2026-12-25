@@ -69,7 +69,7 @@ public sealed class TouchEngineSystem : ModSystem
         Main.playerInventory,
         Main.mapFullscreen,
         TouchControlsEditorSystem.IsEditorOpen,
-        Main.InGameUI?.CurrentState != null,
+        Main.InGameUI?.CurrentState != null || Main.ingameOptionsWindow,
         ModeManager.IsTouchMode,
         TouchControlsEditorSystem.Profiles.ActiveIndex,
         Main.instance?.IsActive ?? true,
@@ -319,7 +319,8 @@ public sealed class TouchEngineSystem : ModSystem
         if (MobileInventorySystem.HitTest(pos, out string invId))
             return new TouchTarget(TouchLayer.Ui, invId, Consumed: true);
 
-        if (Main.gameMenu && MobileMainMenuSystem.HitTest(pos, out string menuId, out bool menuConsumed))
+        if ((Main.gameMenu || MobileMainMenuSystem.IsInWorldMenuActive) &&
+            MobileMainMenuSystem.HitTest(pos, out string menuId, out bool menuConsumed))
             return new TouchTarget(TouchLayer.Ui, menuId, Consumed: menuConsumed);
 
         if (UniversalModUiSystem.HitTestExternalUi(pos, out string extId))

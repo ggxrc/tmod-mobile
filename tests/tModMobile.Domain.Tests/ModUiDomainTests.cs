@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using tModMobile.Domain.Input;
 using tModMobile.Domain.ModUi;
 using Xunit;
@@ -252,5 +253,110 @@ public class ModUiDomainTests
         Assert.False(cursor.IsActive);
         Assert.False(cursor.DragLock);
         Assert.False(cursor.SyncEnabled(false));
+    }
+
+    // 06-07-1: SafeAreaViewportAdapter.LayoutRows & accented IME creation field
+    [Fact]
+    public void SafeAreaViewportAdapter_LayoutRows_SeparatesFooterInMinimumArea_AndScrollsToAccentedCursor()
+    {
+        var minSafe = new RectF(20f, 16f, 400f, 260f);
+        RowLayoutResult layout = SafeAreaViewportAdapter.LayoutRows(
+            minSafe,
+            headerHeight: 48f,
+            footerHeight: 56f,
+            rowCount: 8,
+            rowHeight: 36f,
+            gap: 8f,
+            scrollOffset: 24f,
+            minTouchSize: 44f);
+
+        Assert.True(layout.FooterRect.Y >= layout.BodyViewport.Bottom - 0.01f);
+        Assert.True(layout.BodyViewport.Y >= layout.HeaderRect.Bottom - 0.01f);
+        Assert.True(layout.MaxScroll > 0f);
+        Assert.All(layout.Rows, r => Assert.True(r.Height >= 44f - 0.01f));
+
+        // Accented text scroll-to-cursor & field switch cancellation
+        var owner = new ImeTextOwnerState();
+        owner.SetTextOwner(ImeTextOwnerKind.KnownModField, "create:char:name", isFocused: true, isSensitive: false, isObscured: true);
+        owner.CommitText("João Éric Ç");
+        string visible = ImeTextTransfer.ComputeVisibleTextWindow(owner.MirrorText, owner.CursorIndex, maxChars: 6);
+        Assert.Equal("Éric Ç", visible);
+
+        // Confirming/switching to another field cancels prior edit
+        owner.SetTextOwner(ImeTextOwnerKind.KnownModField, "create:world:seed", isFocused: true, isSensitive: false, isObscured: true);
+        Assert.Equal(string.Empty, owner.MirrorText);
+        Assert.False(owner.TryConfirm(out _));
+    }
+
+    // 06-07-2: Pause menu 6 core actions, in-world guard, and extras
+    [Fact]
+    public void PauseMenuPlanner_OrdersSixActions_PreservesExtras_AndRequiresInWorldPause()
+    {
+        Assert.False(PauseMenuPlanner.IsPauseTargetActive(inWorld: false, isPaused: true));
+        Assert.False(PauseMenuPlanner.IsPauseTargetActive(inWorld: true, isPaused: false));
+        Assert.True(PauseMenuPlanner.IsPauseTargetActive(inWorld: true, isPaused: true));
+
+        IReadOnlyList<PauseMenuEntry> entries = PauseMenuPlanner.BuildEntries(
+            isMultiplayer: false,
+            achievementsAvailable: true,
+            bestiaryAvailable: true,
+            extraLabels: new[] { "Mod Extra" });
+
+        Assert.Equal(7, entries.Count);
+        Assert.Equal("Continuar", entries[0].Label);
+        Assert.Equal("Controles", entries[1].Label);
+        Assert.Equal("Configurações", entries[2].Label);
+        Assert.Equal("Conquistas", entries[3].Label);
+        Assert.Equal("Bestiário", entries[4].Label);
+        Assert.Equal("Salvar e sair", entries[5].Label);
+        Assert.Equal("Mod Extra", entries[6].Label);
+
+        var safe = new RectF(96f, 32f, 2208f, 1015f);
+        RowLayoutResult layout = PauseMenuPlanner.ComputeLayout(safe, responsiveScale: 1f, entries.Count, scrollOffset: 0f);
+        Assert.Equal(entries.Count, layout.Rows.Count);
+        Assert.True(layout.BodyViewport.Height > 0f);
+    }
+
+    // 06-07-3: Settings categories (0 or >9), 80s rows, apply state, and ReturnToSource
+    [Fact]
+    public void SettingsLayoutPlanner_PreservesBackWithoutCategories_ScrollsManyCategories_AndRestoresOrigin()
+    {
+        var safe = new RectF(96f, 32f, 2208f, 1015f);
+
+        // 0 categories still keeps Back in footer
+        SettingsPanelLayout emptyCats = SettingsLayoutPlanner.ComputeLayout(
+            safe, responsiveScale: 1f, categoryCount: 0, selectedCategory: 0, categoryScrollX: 0f, rowCount: 1, rowScrollY: 0f);
+        Assert.True(emptyCats.PanelRect.Width <= 952f + 0.01f);
+        Assert.True(emptyCats.PanelRect.Height <= 888f + 0.01f);
+        Assert.True(emptyCats.BackButtonRect.Height >= 44f);
+        Assert.True(emptyCats.RestoreButtonRect.Height >= 44f);
+
+        // >9 categories (12) allows horizontal scroll without limiting to 9
+        SettingsPanelLayout manyCats = SettingsLayoutPlanner.ComputeLayout(
+            safe, responsiveScale: 1f, categoryCount: 12, selectedCategory: 10, categoryScrollX: 400f, rowCount: 14, rowScrollY: 120f);
+        Assert.True(manyCats.MaxCategoryScrollX > 0f);
+        Assert.True(manyCats.RowsLayout.MaxScroll > 0f);
+        Assert.All(manyCats.RowsLayout.Rows, r => Assert.True(r.Height >= 80f - 0.01f));
+
+        // Pending/failed apply never reports success
+        var apply = new SettingsApplyState();
+        apply.BeginPending("volume");
+        Assert.False(apply.IsSuccess);
+        apply.MarkFailed("Erro ao aplicar");
+        Assert.False(apply.IsSuccess);
+        Assert.True(apply.HasError);
+        apply.MarkSucceeded();
+        Assert.True(apply.IsSuccess);
+        Assert.False(apply.HasError);
+
+        // ReturnToSource restores origin/category/scroll and disarms editor/IME
+        var ret = new SettingsReturnState();
+        ret.Enter(SettingsOriginKind.Pause, categoryIndex: 3, scrollOffset: 160f);
+        SettingsReturnSnapshot restored = ret.ReturnToSource();
+        Assert.Equal(SettingsOriginKind.Pause, restored.Origin);
+        Assert.Equal(3, restored.CategoryIndex);
+        Assert.Equal(160f, restored.ScrollOffset);
+        Assert.False(restored.ShouldOpenEditor);
+        Assert.False(restored.ShouldOpenIme);
     }
 }
