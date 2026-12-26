@@ -88,3 +88,36 @@
 - **Substituição de menus e inventário desativada:** `MobileMainMenuSystem` (`IsActive => false`, `IsInWorldMenuActive => false`) e `MobileInventorySystem` (`IsActive => false`, `IsGridReplaced => false`) deixam 100% da UI nativa do Terraria/tModLoader ativa (inventário, equipamento, criação, baús, lojas, menus, configurações, escala da UI e cor do cursor), mantendo apenas a HUD touch de gameplay e o analógico esquerdo durante o inventário.
 - **Toque universal em qualquer UI corrigido:** `HudRuntimeBridge` não engole mais toques fora do analógico esquerdo com inventário aberto; `ModUiGestureTranslator` ganhou `dragThresholdPx` escalado (~24dp) para evitar que tremor de dedo vire rolagem; `UniversalModUiSystem` separa rolagem vertical de arraste horizontal (sliders), suporta clique direito contínuo e mantém `CacheMousePositionForZoom()` sincronizado sem conflito com `InputInjector`.
 - **Atalhos PC no toque:** barra compacta no topo direito (`KB`, `ESC`, e no inventário: `Dir`, `Shift`, `Alt`, `Ctrl`) com envio real de `Keys.Escape` e modificadores nativos.
+
+
+---
+
+## Leva 4 — UAT Manual (pós-CI `51944483563`, 2026-12-26)
+
+> Status: **BUG-14..BUG-19 corrigidos na branch `master` (CI `51957493193`) — aguardando reteste manual no RAL. `BUG-13` (chat) mantido adiado para trabalhar com calma depois.**
+
+- **[BUG-13] Chat completamente quebrado *(adiado — trabalhar com calma depois)***
+  - Abrir o chat levanta a tela para cima, abre o teclado e fecha antes de conseguir digitar.
+  - Mesmo que desse para digitar, não é possível visualizar o que está sendo escrito.
+
+- **[BUG-14] Escala da interface (`UIScale`) não muda nada**
+  - Ajustar a escala da interface entre 100% e 200% mantém o mesmo tamanho visual na tela.
+  - Requisito: a escala da interface deve afetar igualmente a UI do **mod** e a do **Terraria**.
+
+- **[BUG-15] Cursor `+` e ícone da picareta ficam flickando (piscando)**
+  - Ao equipar/segurar uma picareta, o símbolo `+` da mira e o ícone ficam flickando em vez de permanecerem fixos.
+
+- **[BUG-16] Toque inconsistente no inventário e proposta de gestos configuráveis**
+  - Segurar o dedo sobre um item no inventário pega e devolve ao lugar (às vezes trocando de posição com outro item).
+  - Pegar um item no inventário e tocar fora não permite usar/jogar o item; soltar o item está confuso/imprevisível.
+  - Sugestão: oferecer uma lista de gestos configuráveis para o jogador escolher a função de cada gesto (melhorar a previsibilidade geral do toque).
+
+- **[BUG-17] Não é possível trocar a resolução (só aparece uma opção)**
+  - Requisito recorrente do usuário: precisa permitir alterar a resolução (não ficar preso a apenas uma opção).
+
+- **[BUG-18] Não dá para rolar (scroll) a interface do Terraria arrastando o dedo**
+  - Deslizar o dedo verticalmente sobre listas/menus não rola o conteúdo; atualmente só funciona arrastando a barra de rolagem lateral.
+
+- **[BUG-19] Interfaces pequenas demais (aproveitar melhor a tela no mobile)**
+  - Interfaces em geral devem ser maiores; listas/cards de personagem e mundo devem ser ainda maiores, aproveitando toda a área disponível da tela.
+  - Inclui a tela de `ModConfig` e os botões de atalho no topo (também pequenos).
