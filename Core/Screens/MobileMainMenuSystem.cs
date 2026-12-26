@@ -2331,7 +2331,19 @@ public sealed class MobileMainMenuSystem : ModSystem
                     {
                         if (!string.IsNullOrWhiteSpace(newName))
                         {
-                            try { data.Rename(newName.Trim()); } catch (Exception) { }
+                            try
+                            {
+                                string trimmed = newName.Trim();
+                                MethodInfo? rename = data.GetType().GetMethod("Rename", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(string) }, null);
+                                if (rename != null)
+                                    rename.Invoke(data, new object[] { trimmed });
+                                else
+                                    ShowSelectStatus("Renomear indisponível para este arquivo.");
+                            }
+                            catch (Exception)
+                            {
+                                ShowSelectStatus("Falha ao renomear arquivo.");
+                            }
                         }
                         Main.MenuUI.SetState(returnState);
                     },
