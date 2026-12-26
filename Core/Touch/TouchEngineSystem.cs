@@ -13,6 +13,7 @@ using tModMobile.Core.ModUi;
 using tModMobile.Core.Screens;
 using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
+using tModMobile.Domain.ModUi;
 using InputMode = tModMobile.Domain.Input.InputMode;
 
 namespace tModMobile.Core.Touch;
@@ -144,7 +145,7 @@ public sealed class TouchEngineSystem : ModSystem
 
         CurrentViewport = new ViewportSnapshot(w, h, Main.UIScale, zoom, Main.screenPosition.X, Main.screenPosition.Y, gravDir);
         CurrentResponsiveScale = CoordinateMapper.ComputeResponsiveScale(h);
-        CurrentUiScaleFactor = tModMobile.Domain.ModUi.NativeUiScaleMath.ComputeUnifiedModScale(CurrentResponsiveScale, Main.UIScale);
+        CurrentUiScaleFactor = NativeUiScaleMath.ComputeUnifiedModScale(CurrentResponsiveScale, Main.UIScale);
         CurrentSafeArea = CoordinateMapper.ComputeSafeArea(w, h, config.SafeMarginHorizontalPercent, config.SafeMarginVerticalPercent);
 
         if (ModeManager.ApplyPreference(config.InputPreference))
@@ -162,7 +163,7 @@ public sealed class TouchEngineSystem : ModSystem
         else
             Fallback.Poll(TouchBuffer, Environment.TickCount64);
 
-        float hudScale = tModMobile.Domain.ModUi.NativeUiScaleMath.ComputeUnifiedHudScale(CurrentResponsiveScale, Main.UIScale, config.ControlsScale);
+        float hudScale = NativeUiScaleMath.ComputeUnifiedHudScale(CurrentResponsiveScale, Main.UIScale, config.ControlsScale);
         CurrentMode = ModeManager.CurrentMode;
         HudBridge.UpdateLayoutAndVisibility(CurrentViewport, CurrentSafeArea, hudScale, config, ModeManager.IsTouchMode);
 
