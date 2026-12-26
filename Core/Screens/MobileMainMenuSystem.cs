@@ -20,6 +20,7 @@ using Terraria.ModLoader;
 using Terraria.ModLoader.Config;
 using Terraria.Social;
 using Terraria.UI;
+using Terraria.Utilities;
 using Terraria.WorldBuilding;
 using tModMobile.Common.Config;
 using tModMobile.Core.Assets;
@@ -1465,7 +1466,7 @@ public sealed class MobileMainMenuSystem : ModSystem
                 new("mod_cfg", "Config do tModMobile", () => "Abrir", () => null, () => OpenModConfigScreen(allMods: false)),
                 new("autoswing", "Uso automático", () => cfg.AutoSwingEnabled ? "Ligado" : "Desligado", () => cfg.AutoSwingEnabled, () => cfg.AutoSwingEnabled = !cfg.AutoSwingEnabled, SavesModConfig: true),
                 new("stick_mode", "Modo do analógico", () => cfg.MovementStickMode == MovementStickMode.Dynamic ? "Dinâmico" : "Fixo", () => null,
-                    () => cfg.MovementStickMode = cfg.MovementStickMode == MovementStickMode.Dynamic ? MovementStickMode.Static : MovementStickMode.Dynamic, SavesModConfig: true),
+                    () => cfg.MovementStickMode = cfg.MovementStickMode == MovementStickMode.Dynamic ? MovementStickMode.Fixed : MovementStickMode.Dynamic, SavesModConfig: true),
                 new("aim_mode", "Modo de mira", () => cfg.AimUseMode switch { AimUseMode.AimOnly => "Só mirar", AimUseMode.AimAndUse => "Mirar e usar", _ => "Por item" }, () => null,
                     () => cfg.AimUseMode = (AimUseMode)(((int)cfg.AimUseMode + 1) % 3), SavesModConfig: true),
                 new("hotbar_ori", "Orientação da hotbar", () => cfg.HotbarOrientation == HotbarOrientation.TwoColumns ? "2 colunas" : "Horizontal", () => null,
@@ -1487,9 +1488,9 @@ public sealed class MobileMainMenuSystem : ModSystem
             }),
             new("Interface", new SettingsRowDef[]
             {
-                new("ui_scale", "Escala da UI", () => $"{Main.UIScaleWanted:0.00}×", () => null,
-                    () => Main.UIScaleWanted = Main.UIScaleWanted >= 1.95f ? 0.5f : MathF.Round(Main.UIScaleWanted + 0.1f, 2),
-                    0.5f, 2.0f, 0.05f, () => Main.UIScaleWanted, v => Main.UIScaleWanted = v),
+                new("ui_scale", "Escala da UI", () => $"{Main.UIScale:0.00}×", () => null,
+                    () => Main.UIScale = Main.UIScale >= 1.95f ? 0.5f : MathF.Round(Main.UIScale + 0.1f, 2),
+                    0.5f, 2.0f, 0.05f, () => Main.UIScale, v => Main.UIScale = v),
                 new("map_enabled", "Minimapa e mapa", () => Main.mapEnabled ? "Ligado" : "Desligado", () => Main.mapEnabled, () => Main.mapEnabled = !Main.mapEnabled),
                 new("map_style", "Estilo do mapa", () => Main.mapStyle switch { 1 => "Minimapa", 2 => "Sobreposto", _ => "Desligado" }, () => null,
                     () => Main.mapStyle = (Main.mapStyle + 1) % 3),
@@ -1507,7 +1508,7 @@ public sealed class MobileMainMenuSystem : ModSystem
                     () => cfg.ControlsScale = cfg.ControlsScale >= 1.70f ? 0.75f : MathF.Round(Math.Clamp(cfg.ControlsScale + 0.1f, 0.75f, 1.75f), 2),
                     0.75f, 1.75f, 0.05f, () => cfg.ControlsScale, v => cfg.ControlsScale = v, SavesModConfig: true),
                 new("cursor_color", "Cor do cursor", () => $"#{Main.cursorColor.R:X2}{Main.cursorColor.G:X2}{Main.cursorColor.B:X2}", () => null, CycleCursorColor),
-                new("thick_mouse", "Borda grossa do cursor", () => Main.ThickMouse ? "Ligado" : "Desligado", () => Main.ThickMouse, () => Main.ThickMouse = !Main.ThickMouse)
+                new("thick_mouse", "Borda grossa do cursor", () => Main.ThickMouse ? "Ligado" : "Desligado", () => Main.ThickMouse, ToggleThickMouse)
             }),
             new("Efeitos", new SettingsRowDef[]
             {
@@ -1584,6 +1585,21 @@ public sealed class MobileMainMenuSystem : ModSystem
             }
         }
         Main.cursorColor = CursorColorPresets[idx];
+    }
+
+    private static void ToggleThickMouse()
+    {
+        FieldInfo? field = typeof(Main).GetField("thickMouse", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        if (field != null)
+        {
+            bool current = (bool)(field.GetValue(null) ?? false);
+            field.SetValue(null, !current);
+            return;
+        }
+
+        PropertyInfo? prop = typeof(Main).GetProperty("ThickMouse", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        if (prop != null && prop.CanWrite)
+            prop.SetValue(null, !Main.ThickMouse);
     }
 
     private static void DrawWorldLoad(SpriteBatch spriteBatch, Texture2D atlas, DynamicSpriteFont font)
@@ -2320,8 +2336,9 @@ public sealed class MobileMainMenuSystem : ModSystem
                         Main.MenuUI.SetState(returnState);
                     },
                     () => Main.MenuUI.SetState(returnState),
-                    maxInputLength: isPlayer ? 20 : 27,
+                    inputMode: 0,
                     allowEmpty: false);
+                kb.SetMaxInputLength(isPlayer ? 20 : 27);
                 Main.MenuUI.SetState(kb);
                 SoundEngine.PlaySound(SoundID.MenuOpen);
             }
@@ -2371,12 +2388,20 @@ public sealed class MobileMainMenuSystem : ModSystem
                 {
                     if (isPlayer)
                     {
-                        Main.ErasePlayer(delIndex);
+                        MethodInfo? erasePlayer = typeof(Main).GetMethod("ErasePlayer", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                        if (erasePlayer != null)
+                            erasePlayer.Invoke(null, new object[] { delIndex });
+                        else
+                            FileUtilities.Delete(data.Path, data.IsCloudSave);
                         Main.LoadPlayers();
                     }
                     else
                     {
-                        Main.EraseWorld(delIndex);
+                        MethodInfo? eraseWorld = typeof(Main).GetMethod("EraseWorld", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                        if (eraseWorld != null)
+                            eraseWorld.Invoke(null, new object[] { delIndex });
+                        else
+                            FileUtilities.Delete(data.Path, data.IsCloudSave);
                         Main.LoadWorlds();
                     }
                     SoundEngine.PlaySound(SoundID.MenuClose);
@@ -2571,7 +2596,7 @@ public sealed class MobileMainMenuSystem : ModSystem
                         if (!string.IsNullOrWhiteSpace(txt))
                             _worldCreateName = txt.Trim();
                         Main.MenuUI.SetState(returnState);
-                    }, () => Main.MenuUI.SetState(returnState), 27, allowEmpty: false));
+                    }, () => Main.MenuUI.SetState(returnState), 0, allowEmpty: false));
                     break;
                 case "menu:create:random":
                     _worldCreateName = $"Terra {Main.rand.Next(100, 9999)}";
@@ -2582,7 +2607,7 @@ public sealed class MobileMainMenuSystem : ModSystem
                     {
                         _worldCreateSeed = txt?.Trim() ?? string.Empty;
                         Main.MenuUI.SetState(returnState);
-                    }, () => Main.MenuUI.SetState(returnState), 60, allowEmpty: true));
+                    }, () => Main.MenuUI.SetState(returnState), 0, allowEmpty: true));
                     break;
                 case "menu:create:opt:0":
                     _worldCreateSize = (_worldCreateSize + 1) % 3;
@@ -2615,7 +2640,7 @@ public sealed class MobileMainMenuSystem : ModSystem
                     if (!string.IsNullOrWhiteSpace(txt))
                         player.name = txt.Trim();
                     Main.MenuUI.SetState(returnState);
-                }, () => Main.MenuUI.SetState(returnState), 20, allowEmpty: false));
+                }, () => Main.MenuUI.SetState(returnState), 0, allowEmpty: false));
                 break;
             case "menu:create:random":
                 player.skinVariant = Main.rand.Next(10);
