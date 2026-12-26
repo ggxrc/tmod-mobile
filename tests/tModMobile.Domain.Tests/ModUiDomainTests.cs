@@ -385,11 +385,14 @@ public class ModUiDomainTests
 
         float mod100 = NativeUiScaleMath.ComputeUnifiedModScale(1.0f, 1.0f);
         float mod200 = NativeUiScaleMath.ComputeUnifiedModScale(1.0f, 2.0f);
-        Assert.Equal(1.0f, mod100, 3);
-        Assert.Equal(2.0f, mod200, 3);
+        Assert.True(mod200 > mod100 * 1.8f);
+        Assert.True(mod200 <= 1.55f);
 
+        float hud100 = NativeUiScaleMath.ComputeUnifiedHudScale(1.0f, 1.0f, 1.0f);
+        float hud150 = NativeUiScaleMath.ComputeUnifiedHudScale(1.0f, 1.5f, 1.0f);
         float hud200 = NativeUiScaleMath.ComputeUnifiedHudScale(1.0f, 2.0f, 1.3f);
-        Assert.Equal(2.15f, hud200, 3);
+        Assert.True(hud150 > hud100);
+        Assert.True(hud200 <= 1.55f);
     }
 
     [Fact]

@@ -55,7 +55,6 @@ public sealed class UniversalModUiSystem : ModSystem
     private static bool _uiHorizontalDrag;
     private static bool _uiScrollbarDirectDrag;
     private static bool _uiLongPressActionFired;
-    private static bool _uiTouchOutsideInventory;
     private static bool _hasDeferredTap;
     private static PointF _deferredTapPos;
     private static long _deferredTapDeadlineMs;
@@ -134,7 +133,6 @@ public sealed class UniversalModUiSystem : ModSystem
         _uiHorizontalDrag = false;
         _uiScrollbarDirectDrag = false;
         _uiLongPressActionFired = false;
-        _uiTouchOutsideInventory = false;
         _hasDeferredTap = false;
         _pendingUiScrollScreenDy = 0f;
         _scrollVelocityY = 0f;
@@ -219,35 +217,6 @@ public sealed class UniversalModUiSystem : ModSystem
             !_uiScrollbarDirectDrag &&
             !_uiLongPressActionFired &&
             !_uiTwoFingerTriggered &&
-            !_uiDownThisTick &&
-            !Main.gameMenu &&
-            Main.playerInventory &&
-            Main.LocalPlayer != null &&
-            !Main.LocalPlayer.mouseInterface)
-        {
-            _uiTouchOutsideInventory = true;
-            if (_modRightClickActive)
-            {
-                _uiMouseRightHeld = true;
-                _uiMouseRightJustPressed = true;
-                _uiMouseRightPendingRelease = false;
-            }
-            else
-            {
-                _uiMouseLeftHeld = true;
-                _uiMouseLeftJustPressed = true;
-                _uiMouseLeftPendingRelease = false;
-            }
-        }
-
-        if (touchActive &&
-            _uiTouchHeld &&
-            !_uiIsScrolling &&
-            !_uiHorizontalDrag &&
-            !_uiScrollbarDirectDrag &&
-            !_uiTouchOutsideInventory &&
-            !_uiLongPressActionFired &&
-            !_uiTwoFingerTriggered &&
             !_modRightClickActive &&
             config.UiLongPressGesture != UiGestureAction.None)
         {
@@ -328,6 +297,13 @@ public sealed class UniversalModUiSystem : ModSystem
             PlayerInput.Triggers.Old.MouseLeft = true;
             _uiMouseLeftPendingRelease = false;
         }
+        else if (touchActive && !TouchEngineSystem.HudBridge.IsGameplayHudVisible)
+        {
+            Main.mouseLeft = false;
+            Main.mouseLeftRelease = true;
+            PlayerInput.Triggers.Current.MouseLeft = false;
+            PlayerInput.Triggers.Old.MouseLeft = false;
+        }
 
         _uiDownThisTick = false;
 
@@ -357,6 +333,13 @@ public sealed class UniversalModUiSystem : ModSystem
             PlayerInput.Triggers.Old.MouseRight = true;
             _uiMouseRightPendingRelease = false;
             _releaseRightClickNextTick = false;
+        }
+        else if (touchActive && !TouchEngineSystem.HudBridge.IsGameplayHudVisible)
+        {
+            Main.mouseRight = false;
+            Main.mouseRightRelease = true;
+            PlayerInput.Triggers.Current.MouseRight = false;
+            PlayerInput.Triggers.Old.MouseRight = false;
         }
 
         bool shiftNow = _modShiftActive || _pulseShiftTicks > 0;
@@ -642,7 +625,6 @@ public sealed class UniversalModUiSystem : ModSystem
                     _uiHorizontalDrag = false;
                     _uiLongPressActionFired = false;
                     _uiTwoFingerTriggered = false;
-                    _uiTouchOutsideInventory = false;
                     _uiTouchDownPos = pos;
                     _uiTouchPos = pos;
                     _lastScrollMoveMs = now;
@@ -670,7 +652,7 @@ public sealed class UniversalModUiSystem : ModSystem
                     if (_uiScrollbarDirectDrag || _uiTwoFingerTriggered)
                         return;
 
-                    if (_uiHorizontalDrag || _uiTouchOutsideInventory)
+                    if (_uiHorizontalDrag)
                     {
                         if (!_modRightClickActive && !_uiMouseLeftHeld)
                         {
@@ -681,9 +663,13 @@ public sealed class UniversalModUiSystem : ModSystem
                         return;
                     }
 
+                    bool isInventoryGrid = !Main.gameMenu &&
+                                           Main.playerInventory &&
+                                           !Main.ingameOptionsWindow &&
+                                           Main.InGameUI?.CurrentState == null;
                     float totalDx = pos.X - _uiTouchDownPos.X;
                     float totalDy = pos.Y - _uiTouchDownPos.Y;
-                    float scrollThreshold = MathF.Max(18f, 20f * s);
+                    float scrollThreshold = isInventoryGrid ? MathF.Max(28f, 30f * s) : MathF.Max(18f, 20f * s);
                     float sliderThreshold = MathF.Max(14f, 16f * s);
 
                     if (!_uiIsScrolling)
@@ -700,7 +686,8 @@ public sealed class UniversalModUiSystem : ModSystem
                             _scrollVelocityY = Math.Clamp(totalDy / (dtMs / 1000f), -2800f, 2800f);
                             _lastScrollMoveMs = now;
                         }
-                        else if (!_uiLongPressActionFired &&
+                        else if (!isInventoryGrid &&
+                                 !_uiLongPressActionFired &&
                                  MathF.Abs(totalDx) >= sliderThreshold &&
                                  MathF.Abs(totalDx) > MathF.Abs(totalDy) * 1.15f)
                         {
@@ -749,12 +736,11 @@ public sealed class UniversalModUiSystem : ModSystem
                         return;
                     }
 
-                    if (_uiScrollbarDirectDrag || _uiHorizontalDrag || _uiTouchOutsideInventory)
+                    if (_uiScrollbarDirectDrag || _uiHorizontalDrag)
                     {
                         ReleaseHeldUiButtons();
                         _uiScrollbarDirectDrag = false;
                         _uiHorizontalDrag = false;
-                        _uiTouchOutsideInventory = false;
                         return;
                     }
 
@@ -825,7 +811,6 @@ public sealed class UniversalModUiSystem : ModSystem
                     _uiScrollbarDirectDrag = false;
                     _uiLongPressActionFired = false;
                     _uiTwoFingerTriggered = false;
-                    _uiTouchOutsideInventory = false;
                     _scrollVelocityY = 0f;
                     ReleaseHeldUiButtons();
                     GestureTranslator.Cancel();
@@ -891,8 +876,8 @@ public sealed class UniversalModUiSystem : ModSystem
         if (atlas == null || font == null)
             return;
 
-        float s = Math.Max(0.75f, TouchEngineSystem.CurrentUiScaleFactor);
-        float textScale = Math.Clamp(0.88f * s, 0.65f, 1.8f);
+        float s = Math.Clamp(TouchEngineSystem.CurrentUiScaleFactor, 0.7f, 1.55f);
+        float textScale = Math.Clamp(0.82f * s, 0.65f, 1.25f);
         AtlasRect pill = HudAtlasMap.BadgePill;
         var src = new Rectangle(pill.X, pill.Y, pill.Width, pill.Height);
         AtlasRect border = HudAtlasMap.BadgePillBorder;
@@ -992,15 +977,15 @@ public sealed class UniversalModUiSystem : ModSystem
             return list;
 
         RectF safe = TouchEngineSystem.CurrentSafeArea;
-        float s = Math.Max(0.75f, TouchEngineSystem.CurrentUiScaleFactor);
-        int h = Math.Max(48, (int)MathF.Round(54f * s));
-        int gap = Math.Max(6, (int)MathF.Round(8f * s));
+        float s = Math.Clamp(TouchEngineSystem.CurrentUiScaleFactor, 0.7f, 1.55f);
+        int h = Math.Clamp((int)MathF.Round(46f * s), 38, 66);
+        int gap = Math.Max(5, (int)MathF.Round(6f * s));
         int y = (int)MathF.Round(safe.Y + 8);
         int right = (int)MathF.Round(safe.X + safe.Width - 8);
 
         void AddRight(string id, string label, int baseWidth, bool active, Action onClick)
         {
-            int w = Math.Max(baseWidth, (int)MathF.Round(baseWidth * s));
+            int w = Math.Max(44, (int)MathF.Round(baseWidth * s));
             RectF clamped = SafeAreaViewportAdapter.ClampActionBar(new RectF(right - w, y, w, h), safe);
             var rect = new Rectangle((int)clamped.X, (int)clamped.Y, (int)clamped.Width, (int)clamped.Height);
             list.Add((id, label, rect, active, onClick));
@@ -1008,15 +993,17 @@ public sealed class UniversalModUiSystem : ModSystem
         }
 
         if (showKb)
-            AddRight("kb", "KB", 66, ImeDebouncer.IsTextInputActive, ToggleVirtualKeyboardManual);
+            AddRight("kb", "KB", 54, ImeDebouncer.IsTextInputActive, ToggleVirtualKeyboardManual);
         if (showEsc)
-            AddRight("esc", "ESC", 72, false, ExecuteEscapeShortcut);
+            AddRight("esc", "ESC", 58, false, ExecuteEscapeShortcut);
         if (showInvMods)
         {
-            AddRight("dir", "Dir", 66, _modRightClickActive, () => _modRightClickActive = !_modRightClickActive);
-            AddRight("shift", "Shift", 80, _modShiftActive, () => _modShiftActive = !_modShiftActive);
-            AddRight("alt", "Alt", 66, _modAltActive, () => _modAltActive = !_modAltActive);
-            AddRight("ctrl", "Ctrl", 72, _modCtrlActive, () => _modCtrlActive = !_modCtrlActive);
+            AddRight("dir", "Dir", 54, _modRightClickActive, () => _modRightClickActive = !_modRightClickActive);
+            AddRight("shift", "Shift", 66, _modShiftActive, () => _modShiftActive = !_modShiftActive);
+            AddRight("alt", "Alt", 54, _modAltActive, () => _modAltActive = !_modAltActive);
+            AddRight("ctrl", "Ctrl", 58, _modCtrlActive, () => _modCtrlActive = !_modCtrlActive);
+            if (!Main.mouseItem.IsAir)
+                AddRight("drop", "Jogar", 68, true, DropHeldMouseItem);
         }
 
         return list;
@@ -1132,6 +1119,12 @@ public sealed class UniversalModUiSystem : ModSystem
             _uiMouseRightJustPressed = false;
             _uiMouseRightPendingRelease = true;
         }
+    }
+
+    private static void DropHeldMouseItem()
+    {
+        if (!Main.gameMenu && Main.LocalPlayer != null && !Main.mouseItem.IsAir)
+            Main.LocalPlayer.DropSelectedItem();
     }
 
     private static void ExecuteUiGesture(UiGestureAction action, PointF pos, bool holdContinuous)

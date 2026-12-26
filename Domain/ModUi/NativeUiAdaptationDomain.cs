@@ -20,6 +20,7 @@ public static class NativeUiScaleMath
 {
     public const float MinUiScale = 0.5f;
     public const float MaxUiScale = 2.0f;
+    public const float ReferenceUiScale = 1.45f;
     public const float MinVirtualUiWidth = 600f;
     public const float MinVirtualUiHeight = 450f;
 
@@ -42,13 +43,13 @@ public static class NativeUiScaleMath
         float u = float.IsFinite(mainUiScale) && mainUiScale > 0.1f
             ? Math.Clamp(mainUiScale, MinUiScale, MaxUiScale)
             : 1f;
-        return Math.Clamp(r * u, 0.5f, 2.5f);
+        return Math.Clamp(r * (u / ReferenceUiScale), 0.5f, 1.55f);
     }
 
     public static float ComputeUnifiedHudScale(float responsiveScale, float mainUiScale, float controlsScale)
     {
         float c = float.IsFinite(controlsScale) ? Math.Clamp(controlsScale, 0.75f, 1.75f) : 1f;
-        return Math.Clamp(ComputeUnifiedModScale(responsiveScale, mainUiScale) * c, 0.5f, 2.15f);
+        return Math.Clamp(ComputeUnifiedModScale(responsiveScale, mainUiScale) * c, 0.55f, 1.55f);
     }
 }
 

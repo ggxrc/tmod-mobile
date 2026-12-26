@@ -66,6 +66,8 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
         On_Main.SetDisplayMode += OnSetDisplayMode;
         On_UserInterface.Update += OnUserInterfaceUpdate;
+        On_Main.DrawInterface += OnDrawInterface;
+        On_Main.DrawMenu += OnDrawMenu;
     }
 
     public override void Unload()
@@ -74,6 +76,8 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         {
             On_Main.SetDisplayMode -= OnSetDisplayMode;
             On_UserInterface.Update -= OnUserInterfaceUpdate;
+            On_Main.DrawInterface -= OnDrawInterface;
+            On_Main.DrawMenu -= OnDrawMenu;
         }
 
         _layoutBackups = new ConditionalWeakTable<UIState, LayoutBackup>();
@@ -111,8 +115,8 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         if (_pendingRecalculateUi)
         {
             _pendingRecalculateUi = false;
-            Main.MenuUI?.Recalculate();
-            Main.InGameUI?.Recalculate();
+            RecalculateWithUiZoom(Main.MenuUI);
+            RecalculateWithUiZoom(Main.InGameUI);
         }
     }
 
@@ -217,6 +221,52 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         Main.FixUIScale();
     }
 
+    private static void OnDrawInterface(On_Main.orig_DrawInterface orig, Main self, GameTime gameTime)
+    {
+        orig(self, gameTime);
+        ConsumeTouchClickEdgesAfterDraw();
+    }
+
+    private static void OnDrawMenu(On_Main.orig_DrawMenu orig, Main self, GameTime gameTime)
+    {
+        orig(self, gameTime);
+        ConsumeTouchClickEdgesAfterDraw();
+    }
+
+    private static void ConsumeTouchClickEdgesAfterDraw()
+    {
+        if (Main.dedServ ||
+            TouchEngineSystem.CurrentMode != InputMode.Touch ||
+            ModContent.GetInstance<MobileConfig>() is not { Enabled: true })
+        {
+            return;
+        }
+
+        if (Main.mouseLeft)
+            Main.mouseLeftRelease = false;
+        if (Main.mouseRight)
+            Main.mouseRightRelease = false;
+    }
+
+    private static void RecalculateWithUiZoom(UserInterface? ui)
+    {
+        if (ui?.CurrentState == null)
+            return;
+
+        var (origW, _) = GetLogicalScreenSize();
+        bool wasUnscaled = Main.UIScale > 1.01f && MathF.Abs(Main.screenWidth - origW) <= 2f;
+        PlayerInput.SetZoom_UI();
+        try
+        {
+            ui.Recalculate();
+        }
+        finally
+        {
+            if (wasUnscaled)
+                PlayerInput.SetZoom_Unscaled();
+        }
+    }
+
     private static void OnUserInterfaceUpdate(On_UserInterface.orig_Update orig, UserInterface self, GameTime time)
     {
         if (Main.dedServ)
@@ -229,7 +279,16 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         if (self.CurrentState != null)
         {
             bool shouldAdapt = config.Enabled && TouchEngineSystem.CurrentMode == InputMode.Touch;
-            ApplyOrRestoreStateLayout(self.CurrentState, shouldAdapt);
+            bool layoutChanged = ApplyOrRestoreStateLayout(self.CurrentState, shouldAdapt);
+
+            var (origW, origH) = GetLogicalScreenSize();
+            float uiScale = MathF.Max(0.5f, Main.UIScale);
+            float expectedUiW = origW / uiScale;
+            float expectedUiH = origH / uiScale;
+            CalculatedStyle curDims = self.CurrentState.GetDimensions();
+            bool dimsMismatch = MathF.Abs(curDims.Width - expectedUiW) > 2f || MathF.Abs(curDims.Height - expectedUiH) > 2f;
+            if (layoutChanged || dimsMismatch)
+                RecalculateWithUiZoom(self);
         }
 
         bool isActiveUi = (Main.gameMenu && self == Main.MenuUI) || (!Main.gameMenu && self == Main.InGameUI);
@@ -251,31 +310,36 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         orig(self, time);
     }
 
-    private static void ApplyOrRestoreStateLayout(UIState state, bool shouldAdapt)
+    private static bool ApplyOrRestoreStateLayout(UIState state, bool shouldAdapt)
     {
         if (!_layoutBackups.TryGetValue(state, out LayoutBackup? backup))
         {
             if (!shouldAdapt)
-                return;
+                return false;
 
             backup = CaptureAndAdapt(state);
             if (backup != null)
+            {
                 _layoutBackups.Add(state, backup);
-            return;
+                return true;
+            }
+            return false;
         }
 
         if (shouldAdapt && !backup.IsAdapted)
         {
             ApplyBackupSpec(state, backup);
             backup.IsAdapted = true;
-            state.Recalculate();
+            return true;
         }
         else if (!shouldAdapt && backup.IsAdapted)
         {
             RestoreBackup(backup);
             backup.IsAdapted = false;
-            state.Recalculate();
+            return true;
         }
+
+        return false;
     }
 
     private static LayoutBackup? CaptureAndAdapt(UIState state)
@@ -316,7 +380,6 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
         ApplyBackupSpec(state, backup);
         backup.IsAdapted = true;
-        state.Recalculate();
         return backup;
     }
 
