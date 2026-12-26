@@ -130,20 +130,9 @@ public sealed class MobileMainMenuSystem : ModSystem
 
     private readonly record struct SettingsCategoryDef(string Label, IReadOnlyList<SettingsRowDef> Rows);
 
-    public static bool IsActive =>
-        !Main.dedServ &&
-        Main.gameMenu &&
-        ModContent.GetInstance<MobileConfig>()?.Enabled == true &&
-        TouchEngineSystem.CurrentMode == InputMode.Touch &&
-        HudAtlas.IsLoaded;
+    public static bool IsActive => false;
 
-    public static bool IsInWorldMenuActive =>
-        !Main.dedServ &&
-        !Main.gameMenu &&
-        Main.ingameOptionsWindow &&
-        ModContent.GetInstance<MobileConfig>()?.Enabled == true &&
-        TouchEngineSystem.CurrentMode == InputMode.Touch &&
-        HudAtlas.IsLoaded;
+    public static bool IsInWorldMenuActive => false;
 
     public static bool IsTitleSettingsActive =>
         IsActive &&

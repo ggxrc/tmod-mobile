@@ -77,3 +77,14 @@
 
 - **[BUG-12] Botão de clique direito (Interagir) não mantém o clique ao segurar**
   - Segurar o botão de clique direito não mantém o pressionamento contínuo (comportamento anormal / apenas pulso).
+
+
+---
+
+## Leva 3 — Pivô para UI Nativa Adaptada + Toque Universal + Barra de Atalhos PC (2026-12-26)
+
+> Status: **corrigido na branch `master` — aguardando reteste manual no RAL**.
+
+- **Substituição de menus e inventário desativada:** `MobileMainMenuSystem` (`IsActive => false`, `IsInWorldMenuActive => false`) e `MobileInventorySystem` (`IsActive => false`, `IsGridReplaced => false`) deixam 100% da UI nativa do Terraria/tModLoader ativa (inventário, equipamento, criação, baús, lojas, menus, configurações, escala da UI e cor do cursor), mantendo apenas a HUD touch de gameplay e o analógico esquerdo durante o inventário.
+- **Toque universal em qualquer UI corrigido:** `HudRuntimeBridge` não engole mais toques fora do analógico esquerdo com inventário aberto; `ModUiGestureTranslator` ganhou `dragThresholdPx` escalado (~24dp) para evitar que tremor de dedo vire rolagem; `UniversalModUiSystem` separa rolagem vertical de arraste horizontal (sliders), suporta clique direito contínuo e mantém `CacheMousePositionForZoom()` sincronizado sem conflito com `InputInjector`.
+- **Atalhos PC no toque:** barra compacta no topo direito (`KB`, `ESC`, e no inventário: `Dir`, `Shift`, `Alt`, `Ctrl`) com envio real de `Keys.Escape` e modificadores nativos.

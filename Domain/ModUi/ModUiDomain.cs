@@ -52,7 +52,11 @@ public sealed class ModUiGestureTranslator
         LongPressProgress = 0f;
     }
 
-    public ModUiGestureResult OnMove(PointF pos, long timestampMs, int longPressMs = (int)LongPressThresholdMs)
+    public ModUiGestureResult OnMove(
+        PointF pos,
+        long timestampMs,
+        int longPressMs = (int)LongPressThresholdMs,
+        float dragThresholdPx = DragThresholdPx)
     {
         if (!_down)
             return new ModUiGestureResult(ModUiActionKind.None, 0f, 0f);
@@ -61,9 +65,12 @@ public sealed class ModUiGestureTranslator
         float dy = pos.Y - _lastPos.Y;
         _lastPos = pos;
 
+        float threshold = float.IsFinite(dragThresholdPx) && dragThresholdPx > 0f
+            ? dragThresholdPx
+            : DragThresholdPx;
         float totalDx = pos.X - _downPos.X;
         float totalDy = pos.Y - _downPos.Y;
-        if (!_dragged && (totalDx * totalDx + totalDy * totalDy) > DragThresholdPx * DragThresholdPx)
+        if (!_dragged && (totalDx * totalDx + totalDy * totalDy) > threshold * threshold)
             _dragged = true;
 
         if (_dragged)

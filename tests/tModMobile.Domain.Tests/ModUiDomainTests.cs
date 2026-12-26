@@ -29,6 +29,22 @@ public class ModUiDomainTests
     }
 
     [Fact]
+    public void ModUiGestureTranslator_RespectsScaledDragThreshold_SoSmallWobbleStillClicks()
+    {
+        var tr = new ModUiGestureTranslator();
+
+        tr.OnDown(new PointF(100, 100), 1000);
+        ModUiGestureResult wobble = tr.OnMove(new PointF(100, 115), 1040, dragThresholdPx: 24f);
+        Assert.Equal(ModUiActionKind.None, wobble.Action);
+        Assert.Equal(ModUiActionKind.LeftClick, tr.OnUp(1080).Action);
+
+        tr.OnDown(new PointF(100, 100), 1500);
+        ModUiGestureResult drag = tr.OnMove(new PointF(100, 130), 1540, dragThresholdPx: 24f);
+        Assert.Equal(ModUiActionKind.Scroll, drag.Action);
+        Assert.Equal(ModUiActionKind.None, tr.OnUp(1580).Action);
+    }
+
+    [Fact]
     public void ImeFocusDebouncer_PreventsRapidFocusLoops()
     {
         var ime = new ImeFocusDebouncer();

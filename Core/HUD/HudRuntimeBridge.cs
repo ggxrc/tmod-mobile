@@ -289,32 +289,15 @@ public sealed class HudRuntimeBridge
 
         if (!IsGameplayHudVisible && CanMoveInInventory)
         {
-            if (CurrentLayout.Jump.ContainsHit(screenPos))
-            {
-                control = HudControlId.Jump;
-                return TouchLayer.Hud;
-            }
-
             if (CurrentLayout.MoveStick.ContainsHit(screenPos))
             {
                 control = HudControlId.MoveStick;
                 return TouchLayer.Hud;
             }
 
-            if (CurrentLayout.MoveMode == MovementStickMode.Dynamic &&
-                CurrentLayout.MoveDynamicZone.Contains(screenPos.X, screenPos.Y))
-            {
-                RectF? worldStrip = Core.Screens.MobileInventorySystem.CurrentLayout?.WorldVisibleBottomRect;
-                if (!worldStrip.HasValue || worldStrip.Value.Contains(screenPos.X, screenPos.Y))
-                {
-                    control = HudControlId.MoveStick;
-                    return TouchLayer.Hud;
-                }
-            }
-
-            // Block attack, aim stick, grapple, mod keybinds, and world clicks on the inventory surface.
+            // Let all other touches fall through to UniversalModUiSystem / native Terraria UI.
             control = HudControlId.None;
-            return TouchLayer.Hud;
+            return TouchLayer.Ui;
         }
 
         return Main.gameMenu ? TouchLayer.Ui : TouchLayer.World;
@@ -517,8 +500,6 @@ public sealed class HudRuntimeBridge
             HasAimCursor = false;
             AimCursorIsTileTarget = false;
             ModKeybindBridge.ReleaseOwnedKeys();
-            SuppressWorldClick = true;
-            SuppressRightClick = true;
             ReleaseInjectedMouse();
 
             MovementStickOutput invMove = default;
@@ -530,7 +511,7 @@ public sealed class HudRuntimeBridge
             bool invMoveRight = invMove.MoveRight;
             bool invMoveUp = invProfile.MoveStickSwipeUpJump && invMove.SwipeUpJump;
             bool invMoveDown = invProfile.MoveStickSwipeDownDrop && invMove.SwipeDownDrop;
-            bool invJumpHeld = HasFingerForControl(HudControlId.Jump) || invMoveUp;
+            bool invJumpHeld = invMoveUp;
             bool invJumpPressed = _jumpPressedThisTick || (invJumpHeld && !_prevInjectedJump);
 
             TriggersSet invCurrent = PlayerInput.Triggers.Current;
@@ -698,35 +679,45 @@ public sealed class HudRuntimeBridge
         else if ((hasWorldTouch || worldQuickTap) && !SuppressWorldClick)
         {
             PointF rawWorld = CoordinateMapper.ScreenToWorld(worldTouchScreen, vp);
-            AimCursorResolution res = AimCursorLogic.ResolveWorldTouchTarget(
-                playerCenter,
-                rawWorld,
-                _cursorMode,
-                isTool,
-                ResolveCurrentAimOrFacingDir(player));
-            _lastAimDir = res.Direction;
-            _lastAimMag = res.Magnitude;
-            if (_cursorMode == AimCursorMode.PrecisionTile)
+            if (player.mouseInterface)
             {
-                _hasPinnedWorldTarget = true;
-                _pinnedWorldTarget = res.WorldTarget;
+                // Keep exact cursor position over floating third-party mod UIs during gameplay.
+                resolvedAimWorld = rawWorld;
+                resolvedIsTileTarget = false;
+                hasActiveWorldAim = true;
             }
             else
             {
-                _hasPinnedWorldTarget = false;
-            }
-
-            resolvedAimWorld = res.WorldTarget;
-            resolvedIsTileTarget = res.IsTileSnapped;
-            hasActiveWorldAim = true;
-
-            if (heldItem != null && heldItem.type > 0 && configuredAimMode != AimUseMode.AimOnly)
-            {
-                useItemHeld = true;
-                if (EffectiveAutoSwing && !heldItem.autoReuse && !heldItem.channel &&
-                    player.itemAnimation == 0 && player.reuseDelay == 0)
+                AimCursorResolution res = AimCursorLogic.ResolveWorldTouchTarget(
+                    playerCenter,
+                    rawWorld,
+                    _cursorMode,
+                    isTool,
+                    ResolveCurrentAimOrFacingDir(player));
+                _lastAimDir = res.Direction;
+                _lastAimMag = res.Magnitude;
+                if (_cursorMode == AimCursorMode.PrecisionTile)
                 {
-                    autoSwingPulse = true;
+                    _hasPinnedWorldTarget = true;
+                    _pinnedWorldTarget = res.WorldTarget;
+                }
+                else
+                {
+                    _hasPinnedWorldTarget = false;
+                }
+
+                resolvedAimWorld = res.WorldTarget;
+                resolvedIsTileTarget = res.IsTileSnapped;
+                hasActiveWorldAim = true;
+
+                if (heldItem != null && heldItem.type > 0 && configuredAimMode != AimUseMode.AimOnly)
+                {
+                    useItemHeld = true;
+                    if (EffectiveAutoSwing && !heldItem.autoReuse && !heldItem.channel &&
+                        player.itemAnimation == 0 && player.reuseDelay == 0)
+                    {
+                        autoSwingPulse = true;
+                    }
                 }
             }
         }

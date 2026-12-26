@@ -298,26 +298,35 @@ public sealed class TouchEngineSystem : ModSystem
             }
             else
             {
-                if (!hasPrimary && hadQuickTap && !HudBridge.SuppressWorldClick)
-                    Injector.NotifyQuickTap(quickTapPos);
+                if (UniversalModUiSystem.HasActiveUiTouch)
+                {
+                    HasUnclaimedWorldUse = false;
+                    if (hasUiBlockingClaim && !Main.gameMenu && Main.LocalPlayer != null)
+                        Main.LocalPlayer.mouseInterface = true;
+                }
+                else
+                {
+                    if (!hasPrimary && hadQuickTap && !HudBridge.SuppressWorldClick)
+                        Injector.NotifyQuickTap(quickTapPos);
 
-                HasUnclaimedWorldUse =
-                    (hasPrimary && primary.Owner == TouchLayer.World) ||
-                    (!hasPrimary && hadQuickTap && !HudBridge.SuppressWorldClick);
+                    HasUnclaimedWorldUse =
+                        (hasPrimary && primary.Owner == TouchLayer.World) ||
+                        (!hasPrimary && hadQuickTap && !HudBridge.SuppressWorldClick);
 
-                Injector.Update(
-                    hasPrimary,
-                    primary.CurrentScreen,
-                    hasUiBlockingClaim,
-                    suppressWorldClick: HudBridge.SuppressWorldClick,
-                    aimStickOwnsCursor: HudBridge.AimStickActive,
-                    suppressRightClick: HudBridge.SuppressRightClick,
-                    suppressUnclaimedMouseLeft: WorldClickGate.ShouldSuppressMouseLeft(
-                        ModeManager.IsTouchMode,
-                        CurrentIntent.UseItemHeld || CurrentIntent.AutoSwingPulse,
+                    Injector.Update(
                         hasPrimary,
-                        hadQuickTap,
-                        UniversalModUiSystem.IsUiClickAuthorized));
+                        primary.CurrentScreen,
+                        hasUiBlockingClaim,
+                        suppressWorldClick: HudBridge.SuppressWorldClick,
+                        aimStickOwnsCursor: HudBridge.AimStickActive,
+                        suppressRightClick: HudBridge.SuppressRightClick,
+                        suppressUnclaimedMouseLeft: WorldClickGate.ShouldSuppressMouseLeft(
+                            ModeManager.IsTouchMode,
+                            CurrentIntent.UseItemHeld || CurrentIntent.AutoSwingPulse,
+                            hasPrimary,
+                            hadQuickTap,
+                            UniversalModUiSystem.IsUiClickAuthorized));
+                }
             }
         }
         else
