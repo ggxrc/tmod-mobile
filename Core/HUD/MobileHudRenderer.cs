@@ -120,7 +120,6 @@ public static class MobileHudRenderer
         BeginPointClamp(spriteBatch);
         try
         {
-            DrawAimCursor(spriteBatch, atlas, bridge, vp, s, idleAlpha);
             DrawMovementStick(spriteBatch, atlas, layout, bridge, idleAlpha, pressedAlpha);
 
             // Right stick visible in rest/idle state (never active in inventory).
