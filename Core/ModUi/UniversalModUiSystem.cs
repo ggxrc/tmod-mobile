@@ -430,6 +430,7 @@ public sealed class UniversalModUiSystem : ModSystem
                     Main.mouseY = (int)pos.Y;
                     PlayerInput.MouseX = Main.mouseX;
                     PlayerInput.MouseY = Main.mouseY;
+                    PlayerInput.CacheMousePositionForZoom();
                     GestureTranslator.OnDown(pos, now);
                     break;
                 case TouchPhase.Move:
@@ -440,6 +441,7 @@ public sealed class UniversalModUiSystem : ModSystem
                     Main.mouseY = (int)pos.Y;
                     PlayerInput.MouseX = Main.mouseX;
                     PlayerInput.MouseY = Main.mouseY;
+                    PlayerInput.CacheMousePositionForZoom();
                     ModUiGestureResult mv = GestureTranslator.OnMove(pos, now, config.LongPressMs);
                     if (mv.Action == ModUiActionKind.Scroll)
                     {
@@ -464,6 +466,7 @@ public sealed class UniversalModUiSystem : ModSystem
                     Main.mouseY = (int)pos.Y;
                     PlayerInput.MouseX = Main.mouseX;
                     PlayerInput.MouseY = Main.mouseY;
+                    PlayerInput.CacheMousePositionForZoom();
                     ModUiGestureResult up = GestureTranslator.OnUp(now);
                     if (_uiDownThisTick && (up.Action == ModUiActionKind.LeftClick || up.Action == ModUiActionKind.DoubleClick))
                     {

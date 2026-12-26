@@ -1502,8 +1502,8 @@ public sealed class MobileMainMenuSystem : ModSystem
             new("Interface", new SettingsRowDef[]
             {
                 new("ui_scale", "Escala da UI", () => $"{Main.UIScale:0.00}×", () => null,
-                    () => Main.UIScale = Main.UIScale >= 1.95f ? 0.5f : MathF.Round(Main.UIScale + 0.1f, 2),
-                    0.5f, 2.0f, 0.05f, () => Main.UIScale, v => Main.UIScale = v),
+                    () => SetVanillaUiScale(Main.UIScale >= 1.95f ? 0.5f : MathF.Round(Main.UIScale + 0.1f, 2)),
+                    0.5f, 2.0f, 0.05f, () => Main.UIScale, SetVanillaUiScale),
                 new("map_enabled", "Minimapa e mapa", () => Main.mapEnabled ? "Ligado" : "Desligado", () => Main.mapEnabled, () => Main.mapEnabled = !Main.mapEnabled),
                 new("map_style", "Estilo do mapa", () => Main.mapStyle switch { 1 => "Minimapa", 2 => "Sobreposto", _ => "Desligado" }, () => null,
                     () => Main.mapStyle = (Main.mapStyle + 1) % 3),
@@ -1520,7 +1520,7 @@ public sealed class MobileMainMenuSystem : ModSystem
                 new("scale", "Escala dos controles", () => $"{cfg.ControlsScale:0.00}×", () => null,
                     () => cfg.ControlsScale = cfg.ControlsScale >= 1.70f ? 0.75f : MathF.Round(Math.Clamp(cfg.ControlsScale + 0.1f, 0.75f, 1.75f), 2),
                     0.75f, 1.75f, 0.05f, () => cfg.ControlsScale, v => cfg.ControlsScale = v, SavesModConfig: true),
-                new("cursor_color", "Cor do cursor", () => $"#{Main.cursorColor.R:X2}{Main.cursorColor.G:X2}{Main.cursorColor.B:X2}", () => null, CycleCursorColor),
+                new("cursor_color", "Cor do cursor", () => $"#{Main.mouseColor.R:X2}{Main.mouseColor.G:X2}{Main.mouseColor.B:X2}", () => null, CycleCursorColor),
                 new("thick_mouse", "Borda grossa do cursor", () => Main.ThickMouse ? "Ligado" : "Desligado", () => Main.ThickMouse, ToggleThickMouse)
             }),
             new("Efeitos", new SettingsRowDef[]
@@ -1591,13 +1591,23 @@ public sealed class MobileMainMenuSystem : ModSystem
         int idx = 0;
         for (int i = 0; i < CursorColorPresets.Length; i++)
         {
-            if (CursorColorPresets[i] == Main.cursorColor)
+            if (CursorColorPresets[i] == Main.mouseColor)
             {
                 idx = (i + 1) % CursorColorPresets.Length;
                 break;
             }
         }
-        Main.cursorColor = CursorColorPresets[idx];
+        Main.mouseColor = CursorColorPresets[idx];
+        Main.cursorColor = Main.mouseColor;
+    }
+
+    private static void SetVanillaUiScale(float value)
+    {
+        float clamped = Math.Clamp(value, 0.5f, 2.0f);
+        Main.UIScale = clamped;
+        FieldInfo? field = typeof(Main).GetField("UIScaleWanted", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)
+            ?? typeof(Main).GetField("_uiScaleWanted", BindingFlags.Static | BindingFlags.NonPublic);
+        field?.SetValue(null, clamped);
     }
 
     private static void ToggleThickMouse()

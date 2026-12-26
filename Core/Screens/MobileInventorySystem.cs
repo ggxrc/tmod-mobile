@@ -46,14 +46,9 @@ public sealed class MobileInventorySystem : ModSystem
     private static int _selectedRecipeIndex = -1;
     private static int _craftPageOffset;
 
-    public static bool IsActive =>
-        !Main.dedServ &&
-        !Main.gameMenu &&
-        Main.playerInventory &&
-        ModContent.GetInstance<MobileConfig>().Enabled &&
-        TouchEngineSystem.CurrentMode == InputMode.Touch;
+    public static bool IsActive => false;
 
-    public static bool IsGridReplaced => IsActive && HudAtlas.IsLoaded && InventoryState.ActiveTab == MobileInventoryTab.Inventory;
+    public static bool IsGridReplaced => false;
 
     public static void ResetContext()
     {
@@ -103,12 +98,15 @@ public sealed class MobileInventorySystem : ModSystem
             "tModMobile: Mobile Screens Shell",
             () =>
             {
-                if (IsActive && HudAtlas.IsLoaded)
+                if (!Main.dedServ &&
+                    !Main.gameMenu &&
+                    Main.playerInventory &&
+                    HudAtlas.IsLoaded &&
+                    ModContent.GetInstance<MobileConfig>().Enabled &&
+                    TouchEngineSystem.CurrentMode == InputMode.Touch &&
+                    TouchEngineSystem.HudBridge.CanMoveInInventory)
                 {
-                    RefreshLayoutAndSelection();
-                    DrawInventoryContent(Main.spriteBatch);
-                    if (TouchEngineSystem.HudBridge.CanMoveInInventory)
-                        Core.HUD.MobileHudRenderer.DrawInventorySticks(Main.spriteBatch, TouchEngineSystem.HudBridge, ModContent.GetInstance<MobileConfig>());
+                    Core.HUD.MobileHudRenderer.DrawInventorySticks(Main.spriteBatch, TouchEngineSystem.HudBridge, ModContent.GetInstance<MobileConfig>());
                 }
                 return true;
             },
