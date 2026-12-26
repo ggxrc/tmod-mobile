@@ -45,8 +45,25 @@ public sealed class UniversalModUiSystem : ModSystem
     private static bool _modShiftActive;
     private static bool _modAltActive;
     private static bool _modCtrlActive;
+    private static int _pulseShiftTicks;
+    private static int _pulseAltTicks;
+    private static int _pulseCtrlTicks;
     private static bool _injectEscapePulse;
     private static bool _releaseRightClickNextTick;
+    private static long? _uiSecondFingerId;
+    private static bool _uiTwoFingerTriggered;
+    private static bool _uiHorizontalDrag;
+    private static bool _uiScrollbarDirectDrag;
+    private static bool _uiLongPressActionFired;
+    private static bool _uiTouchOutsideInventory;
+    private static bool _hasDeferredTap;
+    private static PointF _deferredTapPos;
+    private static long _deferredTapDeadlineMs;
+    private static float _pendingUiScrollScreenDy;
+    private static PointF _pendingUiScrollScreenPos;
+    private static float _scrollVelocityY;
+    private static long _lastScrollMoveMs;
+    private static readonly InventoryScrollAccumulator _invScrollAccum = new();
     private static PointF _uiTouchDownPos;
     private static PointF _uiTouchPos;
     private static long? _cursorFingerId;
@@ -54,6 +71,22 @@ public sealed class UniversalModUiSystem : ModSystem
     private static bool _injectRightClickPulse;
     private static bool _injectLeftClickPulse;
     private static bool _imeLastFailed;
+
+    public static bool ConsumePendingUiScroll(out float deltaUiPx, out Vector2 posUi)
+    {
+        if (MathF.Abs(_pendingUiScrollScreenDy) < 0.01f)
+        {
+            deltaUiPx = 0f;
+            posUi = Vector2.Zero;
+            return false;
+        }
+
+        float uiScale = MathF.Max(0.5f, Main.UIScale);
+        deltaUiPx = _pendingUiScrollScreenDy / uiScale;
+        posUi = new Vector2(_pendingUiScrollScreenPos.X / uiScale, _pendingUiScrollScreenPos.Y / uiScale);
+        _pendingUiScrollScreenDy = 0f;
+        return true;
+    }
 
     public static bool IsUiClickAuthorized =>
         _uiMouseLeftHeld || _uiMouseLeftJustPressed || _injectLeftClickPulse ||
@@ -91,8 +124,22 @@ public sealed class UniversalModUiSystem : ModSystem
         _modShiftActive = false;
         _modAltActive = false;
         _modCtrlActive = false;
+        _pulseShiftTicks = 0;
+        _pulseAltTicks = 0;
+        _pulseCtrlTicks = 0;
         _injectEscapePulse = false;
         _releaseRightClickNextTick = false;
+        _uiSecondFingerId = null;
+        _uiTwoFingerTriggered = false;
+        _uiHorizontalDrag = false;
+        _uiScrollbarDirectDrag = false;
+        _uiLongPressActionFired = false;
+        _uiTouchOutsideInventory = false;
+        _hasDeferredTap = false;
+        _pendingUiScrollScreenDy = 0f;
+        _scrollVelocityY = 0f;
+        _lastScrollMoveMs = 0;
+        _invScrollAccum.Reset();
         _cursorFingerId = null;
         _injectRightClickPulse = false;
         _injectLeftClickPulse = false;
@@ -164,16 +211,77 @@ public sealed class UniversalModUiSystem : ModSystem
             _modCtrlActive = false;
         }
 
-        if (touchActive && _uiTouchHeld && !_modRightClickActive)
+        long nowMs = Environment.TickCount64;
+        if (touchActive &&
+            _uiTouchHeld &&
+            !_uiIsScrolling &&
+            !_uiHorizontalDrag &&
+            !_uiScrollbarDirectDrag &&
+            !_uiLongPressActionFired &&
+            !_uiTwoFingerTriggered &&
+            !_uiDownThisTick &&
+            !Main.gameMenu &&
+            Main.playerInventory &&
+            Main.LocalPlayer != null &&
+            !Main.LocalPlayer.mouseInterface)
         {
-            ModUiGestureResult hold = GestureTranslator.UpdateHold(Environment.TickCount64, config.LongPressMs);
+            _uiTouchOutsideInventory = true;
+            if (_modRightClickActive)
+            {
+                _uiMouseRightHeld = true;
+                _uiMouseRightJustPressed = true;
+                _uiMouseRightPendingRelease = false;
+            }
+            else
+            {
+                _uiMouseLeftHeld = true;
+                _uiMouseLeftJustPressed = true;
+                _uiMouseLeftPendingRelease = false;
+            }
+        }
+
+        if (touchActive &&
+            _uiTouchHeld &&
+            !_uiIsScrolling &&
+            !_uiHorizontalDrag &&
+            !_uiScrollbarDirectDrag &&
+            !_uiTouchOutsideInventory &&
+            !_uiLongPressActionFired &&
+            !_uiTwoFingerTriggered &&
+            !_modRightClickActive &&
+            config.UiLongPressGesture != UiGestureAction.None)
+        {
+            ModUiGestureResult hold = GestureTranslator.UpdateHold(nowMs, config.LongPressMs);
             if (hold.Action == ModUiActionKind.RightClick)
             {
-                _uiMouseLeftHeld = false;
-                _uiMouseLeftJustPressed = false;
-                _uiMouseLeftPendingRelease = true;
-                _injectRightClickPulse = true;
+                _uiLongPressActionFired = true;
+                ExecuteUiGesture(config.UiLongPressGesture, _uiTouchPos, holdContinuous: true);
             }
+        }
+
+        if (_hasDeferredTap && nowMs > _deferredTapDeadlineMs)
+        {
+            _hasDeferredTap = false;
+            _uiTouchPos = _deferredTapPos;
+            SetCursorTo(_uiTouchPos);
+            _injectLeftClickPulse = true;
+        }
+
+        if (!_uiTouchHeld && MathF.Abs(_scrollVelocityY) > 25f)
+        {
+            _pendingUiScrollScreenDy += _scrollVelocityY * (1f / 60f);
+            _scrollVelocityY *= 0.86f;
+        }
+
+        if (!Main.gameMenu &&
+            Main.playerInventory &&
+            Main.InGameUI?.CurrentState == null &&
+            MathF.Abs(_pendingUiScrollScreenDy) > 0.01f)
+        {
+            int wheelDelta = _invScrollAccum.Accumulate(_pendingUiScrollScreenDy);
+            if (wheelDelta != 0)
+                PlayerInput.ScrollWheelDelta += wheelDelta;
+            _pendingUiScrollScreenDy = 0f;
         }
 
         if (cursorAllowed)
@@ -251,14 +359,17 @@ public sealed class UniversalModUiSystem : ModSystem
             _releaseRightClickNextTick = false;
         }
 
-        if (_modShiftActive || _modAltActive || _modCtrlActive || _injectEscapePulse)
+        bool shiftNow = _modShiftActive || _pulseShiftTicks > 0;
+        bool altNow = _modAltActive || _pulseAltTicks > 0;
+        bool ctrlNow = _modCtrlActive || _pulseCtrlTicks > 0;
+        if (shiftNow || altNow || ctrlNow || _injectEscapePulse)
         {
             var keys = new List<Keys>(Main.keyState.GetPressedKeys());
-            if (_modShiftActive && !keys.Contains(Keys.LeftShift))
+            if (shiftNow && !keys.Contains(Keys.LeftShift))
                 keys.Add(Keys.LeftShift);
-            if (_modAltActive && !keys.Contains(Main.FavoriteKey))
+            if (altNow && !keys.Contains(Main.FavoriteKey))
                 keys.Add(Main.FavoriteKey);
-            if (_modCtrlActive && !keys.Contains(Keys.LeftControl))
+            if (ctrlNow && !keys.Contains(Keys.LeftControl))
                 keys.Add(Keys.LeftControl);
             if (_injectEscapePulse)
             {
@@ -274,6 +385,10 @@ public sealed class UniversalModUiSystem : ModSystem
             }
             Main.keyState = new KeyboardState(keys.ToArray());
         }
+
+        if (_pulseShiftTicks > 0) _pulseShiftTicks--;
+        if (_pulseAltTicks > 0) _pulseAltTicks--;
+        if (_pulseCtrlTicks > 0) _pulseCtrlTicks--;
 
         SyncFocusedTextOwner(touchActive);
 
@@ -499,143 +614,220 @@ public sealed class UniversalModUiSystem : ModSystem
         if (targetId == "modui:gesture")
         {
             long now = Environment.TickCount64;
+            float s = Math.Max(0.75f, TouchEngineSystem.CurrentUiScaleFactor);
             switch (evt.Phase)
             {
                 case TouchPhase.Down:
+                    _scrollVelocityY = 0f;
                     if (_uiTouchFingerId.HasValue)
+                    {
+                        if (!_uiSecondFingerId.HasValue &&
+                            !_uiIsScrolling &&
+                            !_uiHorizontalDrag &&
+                            !_uiScrollbarDirectDrag &&
+                            config.UiTwoFingerTapGesture != UiGestureAction.None)
+                        {
+                            _uiSecondFingerId = evt.FingerId;
+                            _uiTwoFingerTriggered = true;
+                            GestureTranslator.Cancel();
+                            ExecuteUiGesture(config.UiTwoFingerTapGesture, _uiTouchDownPos, holdContinuous: false);
+                        }
                         return;
+                    }
+
                     _uiTouchFingerId = evt.FingerId;
                     _uiTouchHeld = true;
                     _uiDownThisTick = true;
                     _uiIsScrolling = false;
+                    _uiHorizontalDrag = false;
+                    _uiLongPressActionFired = false;
+                    _uiTwoFingerTriggered = false;
+                    _uiTouchOutsideInventory = false;
                     _uiTouchDownPos = pos;
                     _uiTouchPos = pos;
-                    if (_modRightClickActive)
-                    {
-                        _uiMouseRightHeld = true;
-                        _uiMouseRightJustPressed = true;
-                        _uiMouseRightPendingRelease = false;
-                    }
-                    else
+                    _lastScrollMoveMs = now;
+                    SetCursorTo(pos);
+
+                    _uiScrollbarDirectDrag = NativeUiAdaptationSystem.IsPointOverScrollbar(pos);
+                    if (_uiScrollbarDirectDrag)
                     {
                         _uiMouseLeftHeld = true;
                         _uiMouseLeftJustPressed = true;
                         _uiMouseLeftPendingRelease = false;
                     }
-                    Main.mouseX = (int)pos.X;
-                    Main.mouseY = (int)pos.Y;
-                    PlayerInput.MouseX = Main.mouseX;
-                    PlayerInput.MouseY = Main.mouseY;
-                    PlayerInput.CacheMousePositionForZoom();
+
                     GestureTranslator.OnDown(pos, now);
                     break;
+
                 case TouchPhase.Move:
                     if (_uiTouchFingerId != evt.FingerId)
                         return;
+
+                    PointF prevPos = _uiTouchPos;
                     _uiTouchPos = pos;
-                    Main.mouseX = (int)pos.X;
-                    Main.mouseY = (int)pos.Y;
-                    PlayerInput.MouseX = Main.mouseX;
-                    PlayerInput.MouseY = Main.mouseY;
-                    PlayerInput.CacheMousePositionForZoom();
-                    float scaledDragThreshold = MathF.Max(22f, 24f * TouchEngineSystem.CurrentResponsiveScale);
-                    ModUiGestureResult mv = GestureTranslator.OnMove(pos, now, config.LongPressMs, scaledDragThreshold);
-                    if (mv.Action == ModUiActionKind.Scroll)
+                    SetCursorTo(pos);
+
+                    if (_uiScrollbarDirectDrag || _uiTwoFingerTriggered)
+                        return;
+
+                    if (_uiHorizontalDrag || _uiTouchOutsideInventory)
                     {
-                        if (!_uiIsScrolling &&
-                            MathF.Abs(pos.Y - _uiTouchDownPos.Y) > MathF.Abs(pos.X - _uiTouchDownPos.X) * 1.25f)
+                        if (!_modRightClickActive && !_uiMouseLeftHeld)
+                        {
+                            _uiMouseLeftHeld = true;
+                            _uiMouseLeftJustPressed = true;
+                            _uiMouseLeftPendingRelease = false;
+                        }
+                        return;
+                    }
+
+                    float totalDx = pos.X - _uiTouchDownPos.X;
+                    float totalDy = pos.Y - _uiTouchDownPos.Y;
+                    float scrollThreshold = MathF.Max(18f, 20f * s);
+                    float sliderThreshold = MathF.Max(14f, 16f * s);
+
+                    if (!_uiIsScrolling)
+                    {
+                        if (!_uiLongPressActionFired &&
+                            MathF.Abs(totalDy) >= scrollThreshold &&
+                            MathF.Abs(totalDy) >= MathF.Abs(totalDx) * 0.9f)
                         {
                             _uiIsScrolling = true;
-                            if (_uiMouseLeftHeld)
-                            {
-                                _uiMouseLeftHeld = false;
-                                _uiMouseLeftJustPressed = false;
-                                _uiMouseLeftPendingRelease = true;
-                            }
-                            if (_uiMouseRightHeld)
-                            {
-                                _uiMouseRightHeld = false;
-                                _uiMouseRightJustPressed = false;
-                                _uiMouseRightPendingRelease = true;
-                            }
-                            ApplyUiScroll(mv.ScrollDeltaY);
+                            GestureTranslator.Cancel();
+                            _pendingUiScrollScreenDy += totalDy;
+                            _pendingUiScrollScreenPos = pos;
+                            long dtMs = Math.Max(8, now - _lastScrollMoveMs);
+                            _scrollVelocityY = Math.Clamp(totalDy / (dtMs / 1000f), -2800f, 2800f);
+                            _lastScrollMoveMs = now;
                         }
-                        else if (_uiIsScrolling)
+                        else if (!_uiLongPressActionFired &&
+                                 MathF.Abs(totalDx) >= sliderThreshold &&
+                                 MathF.Abs(totalDx) > MathF.Abs(totalDy) * 1.15f)
                         {
-                            ApplyUiScroll(mv.ScrollDeltaY);
+                            _uiHorizontalDrag = true;
+                            GestureTranslator.Cancel();
+                            _uiMouseLeftHeld = true;
+                            _uiMouseLeftJustPressed = true;
+                            _uiMouseLeftPendingRelease = false;
+                        }
+                        else
+                        {
+                            _ = GestureTranslator.OnMove(pos, now, config.LongPressMs, MathF.Max(22f, 24f * s));
                         }
                     }
-                    else if (mv.Action == ModUiActionKind.RightClick && !_modRightClickActive)
+                    else
                     {
-                        _uiMouseLeftHeld = false;
-                        _uiMouseLeftJustPressed = false;
-                        _uiMouseLeftPendingRelease = true;
-                        _injectRightClickPulse = true;
+                        float dy = pos.Y - prevPos.Y;
+                        _pendingUiScrollScreenDy += dy;
+                        _pendingUiScrollScreenPos = pos;
+                        long dtMs = Math.Max(8, now - _lastScrollMoveMs);
+                        float instantVel = dy / (dtMs / 1000f);
+                        _scrollVelocityY = Math.Clamp(_scrollVelocityY * 0.5f + instantVel * 0.5f, -2800f, 2800f);
+                        _lastScrollMoveMs = now;
                     }
                     break;
+
                 case TouchPhase.Up:
+                    if (_uiSecondFingerId == evt.FingerId)
+                    {
+                        _uiSecondFingerId = null;
+                        return;
+                    }
                     if (_uiTouchFingerId != evt.FingerId)
                         return;
+
                     _uiTouchFingerId = null;
                     _uiTouchHeld = false;
                     _uiTouchPos = pos;
-                    Main.mouseX = (int)pos.X;
-                    Main.mouseY = (int)pos.Y;
-                    PlayerInput.MouseX = Main.mouseX;
-                    PlayerInput.MouseY = Main.mouseY;
-                    PlayerInput.CacheMousePositionForZoom();
-                    _ = GestureTranslator.OnUp(now);
-                    if (_modRightClickActive)
+                    SetCursorTo(pos);
+                    GestureTranslator.Cancel();
+
+                    if (_uiTwoFingerTriggered)
                     {
-                        if (_uiDownThisTick && !_uiIsScrolling)
-                        {
-                            _injectRightClickPulse = true;
-                            _uiMouseRightHeld = false;
-                            _uiMouseRightJustPressed = false;
-                        }
-                        else if (_uiMouseRightHeld)
+                        ReleaseHeldUiButtons();
+                        _uiTwoFingerTriggered = false;
+                        return;
+                    }
+
+                    if (_uiScrollbarDirectDrag || _uiHorizontalDrag || _uiTouchOutsideInventory)
+                    {
+                        ReleaseHeldUiButtons();
+                        _uiScrollbarDirectDrag = false;
+                        _uiHorizontalDrag = false;
+                        _uiTouchOutsideInventory = false;
+                        return;
+                    }
+
+                    if (_uiIsScrolling)
+                    {
+                        if (now - _lastScrollMoveMs > 90)
+                            _scrollVelocityY = 0f;
+                        _uiIsScrolling = false;
+                        return;
+                    }
+
+                    if (_uiLongPressActionFired)
+                    {
+                        if (_uiMouseRightHeld)
                         {
                             _uiMouseRightHeld = false;
                             _uiMouseRightJustPressed = false;
                             _uiMouseRightPendingRelease = true;
                         }
+                        _uiLongPressActionFired = false;
+                        return;
+                    }
+
+                    if (_modRightClickActive)
+                    {
+                        _injectRightClickPulse = true;
+                    }
+                    else if (config.UiDoubleTapGesture != UiGestureAction.None &&
+                             !Main.gameMenu &&
+                             Main.playerInventory &&
+                             (Main.LocalPlayer?.mouseInterface ?? true))
+                    {
+                        float maxDist = 48f * s;
+                        float dxTap = pos.X - _deferredTapPos.X;
+                        float dyTap = pos.Y - _deferredTapPos.Y;
+                        if (_hasDeferredTap && now <= _deferredTapDeadlineMs && (dxTap * dxTap + dyTap * dyTap) <= maxDist * maxDist)
+                        {
+                            _hasDeferredTap = false;
+                            ExecuteUiGesture(config.UiDoubleTapGesture, pos, holdContinuous: false);
+                        }
+                        else
+                        {
+                            _hasDeferredTap = true;
+                            _deferredTapPos = pos;
+                            _deferredTapDeadlineMs = now + 220;
+                        }
                     }
                     else
                     {
-                        if (_uiDownThisTick && !_uiIsScrolling)
-                        {
-                            _injectLeftClickPulse = true;
-                            _uiMouseLeftHeld = false;
-                            _uiMouseLeftJustPressed = false;
-                        }
-                        else if (_uiMouseLeftHeld)
-                        {
-                            _uiMouseLeftHeld = false;
-                            _uiMouseLeftJustPressed = false;
-                            _uiMouseLeftPendingRelease = true;
-                        }
+                        _injectLeftClickPulse = true;
                     }
-                    _uiIsScrolling = false;
                     break;
+
                 case TouchPhase.Cancel:
+                    if (_uiSecondFingerId == evt.FingerId)
+                    {
+                        _uiSecondFingerId = null;
+                        return;
+                    }
                     if (_uiTouchFingerId != evt.FingerId)
                         return;
+
                     _uiTouchFingerId = null;
                     _uiTouchHeld = false;
                     _uiDownThisTick = false;
                     _uiIsScrolling = false;
-                    if (_uiMouseLeftHeld)
-                    {
-                        _uiMouseLeftHeld = false;
-                        _uiMouseLeftJustPressed = false;
-                        _uiMouseLeftPendingRelease = true;
-                    }
-                    if (_uiMouseRightHeld)
-                    {
-                        _uiMouseRightHeld = false;
-                        _uiMouseRightJustPressed = false;
-                        _uiMouseRightPendingRelease = true;
-                    }
+                    _uiHorizontalDrag = false;
+                    _uiScrollbarDirectDrag = false;
+                    _uiLongPressActionFired = false;
+                    _uiTwoFingerTriggered = false;
+                    _uiTouchOutsideInventory = false;
+                    _scrollVelocityY = 0f;
+                    ReleaseHeldUiButtons();
                     GestureTranslator.Cancel();
                     break;
             }
@@ -699,8 +891,12 @@ public sealed class UniversalModUiSystem : ModSystem
         if (atlas == null || font == null)
             return;
 
+        float s = Math.Max(0.75f, TouchEngineSystem.CurrentUiScaleFactor);
+        float textScale = Math.Clamp(0.88f * s, 0.65f, 1.8f);
         AtlasRect pill = HudAtlasMap.BadgePill;
         var src = new Rectangle(pill.X, pill.Y, pill.Width, pill.Height);
+        AtlasRect border = HudAtlasMap.BadgePillBorder;
+        var borderSrc = new Rectangle(border.X, border.Y, border.Width, border.Height);
 
         // Long-press radial indicator (HoldRing)
         if (_uiTouchHeld && GestureTranslator.LongPressProgress > 0.05f)
@@ -708,7 +904,8 @@ public sealed class UniversalModUiSystem : ModSystem
             int idx = Math.Clamp((int)MathF.Round(Math.Clamp(GestureTranslator.LongPressProgress, 0f, 1f) * (HudAtlasMap.HoldRing.Length - 1)), 0, HudAtlasMap.HoldRing.Length - 1);
             AtlasRect radial = HudAtlasMap.HoldRing[idx];
             var rSrc = new Rectangle(radial.X, radial.Y, radial.Width, radial.Height);
-            spriteBatch.Draw(atlas, new Rectangle((int)_uiTouchPos.X - 24, (int)_uiTouchPos.Y - 24, 48, 48), rSrc, Color.Gold);
+            int ringSize = (int)MathF.Round(48f * s);
+            spriteBatch.Draw(atlas, new Rectangle((int)_uiTouchPos.X - ringSize / 2, (int)_uiTouchPos.Y - ringSize / 2, ringSize, ringSize), rSrc, Color.Gold);
         }
 
         // V9 translucent right-side chat panel when player chat is open
@@ -734,16 +931,23 @@ public sealed class UniversalModUiSystem : ModSystem
         // PC Shortcut Bar (KB, ESC, and Dir/Shift/Alt/Ctrl when inventory is open)
         foreach (var btn in GetUiShortcutButtons())
         {
+            Vector2 labelSize = font.MeasureString(btn.Label) * textScale;
+            var labelPos = new Vector2(
+                MathF.Round(btn.Rect.X + (btn.Rect.Width - labelSize.X) * 0.5f),
+                MathF.Round(btn.Rect.Y + (btn.Rect.Height - labelSize.Y) * 0.5f));
             if (btn.Active)
             {
                 AtlasRect gold = HudAtlasMap.BadgePillGold;
                 var goldSrc = new Rectangle(gold.X, gold.Y, gold.Width, gold.Height);
                 spriteBatch.Draw(atlas, btn.Rect, goldSrc, Color.White);
-                spriteBatch.DrawString(font, btn.Label, new Vector2(btn.Rect.X + 8, btn.Rect.Y + 11), Color.Gold, 0f, Vector2.Zero, 0.72f, SpriteEffects.None, 0f);
+                spriteBatch.Draw(atlas, btn.Rect, borderSrc, Color.Gold);
+                spriteBatch.DrawString(font, btn.Label, labelPos, Color.Gold, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
             }
             else
             {
-                DrawBtn(spriteBatch, atlas, font, src, btn.Rect, btn.Label);
+                spriteBatch.Draw(atlas, btn.Rect, src, new Color(24, 34, 58, 235));
+                spriteBatch.Draw(atlas, btn.Rect, borderSrc, new Color(215, 225, 240, 210));
+                spriteBatch.DrawString(font, btn.Label, labelPos, Color.White, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
             }
         }
 
@@ -788,9 +992,9 @@ public sealed class UniversalModUiSystem : ModSystem
             return list;
 
         RectF safe = TouchEngineSystem.CurrentSafeArea;
-        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
-        int h = Math.Max(44, (int)MathF.Round(44f * s));
-        const int gap = 6;
+        float s = Math.Max(0.75f, TouchEngineSystem.CurrentUiScaleFactor);
+        int h = Math.Max(48, (int)MathF.Round(54f * s));
+        int gap = Math.Max(6, (int)MathF.Round(8f * s));
         int y = (int)MathF.Round(safe.Y + 8);
         int right = (int)MathF.Round(safe.X + safe.Width - 8);
 
@@ -804,15 +1008,15 @@ public sealed class UniversalModUiSystem : ModSystem
         }
 
         if (showKb)
-            AddRight("kb", "KB", 52, ImeDebouncer.IsTextInputActive, ToggleVirtualKeyboardManual);
+            AddRight("kb", "KB", 66, ImeDebouncer.IsTextInputActive, ToggleVirtualKeyboardManual);
         if (showEsc)
-            AddRight("esc", "ESC", 56, false, ExecuteEscapeShortcut);
+            AddRight("esc", "ESC", 72, false, ExecuteEscapeShortcut);
         if (showInvMods)
         {
-            AddRight("dir", "Dir", 52, _modRightClickActive, () => _modRightClickActive = !_modRightClickActive);
-            AddRight("shift", "Shift", 62, _modShiftActive, () => _modShiftActive = !_modShiftActive);
-            AddRight("alt", "Alt", 52, _modAltActive, () => _modAltActive = !_modAltActive);
-            AddRight("ctrl", "Ctrl", 56, _modCtrlActive, () => _modCtrlActive = !_modCtrlActive);
+            AddRight("dir", "Dir", 66, _modRightClickActive, () => _modRightClickActive = !_modRightClickActive);
+            AddRight("shift", "Shift", 80, _modShiftActive, () => _modShiftActive = !_modShiftActive);
+            AddRight("alt", "Alt", 66, _modAltActive, () => _modAltActive = !_modAltActive);
+            AddRight("ctrl", "Ctrl", 72, _modCtrlActive, () => _modCtrlActive = !_modCtrlActive);
         }
 
         return list;
@@ -903,6 +1107,75 @@ public sealed class UniversalModUiSystem : ModSystem
     {
         ImeDebouncer.ForceToggle(Environment.TickCount64);
         TrySetSdlTextInput(ImeDebouncer.IsTextInputActive);
+    }
+
+    private static void SetCursorTo(PointF pos)
+    {
+        Main.mouseX = (int)pos.X;
+        Main.mouseY = (int)pos.Y;
+        PlayerInput.MouseX = Main.mouseX;
+        PlayerInput.MouseY = Main.mouseY;
+        PlayerInput.CacheMousePositionForZoom();
+    }
+
+    private static void ReleaseHeldUiButtons()
+    {
+        if (_uiMouseLeftHeld)
+        {
+            _uiMouseLeftHeld = false;
+            _uiMouseLeftJustPressed = false;
+            _uiMouseLeftPendingRelease = true;
+        }
+        if (_uiMouseRightHeld)
+        {
+            _uiMouseRightHeld = false;
+            _uiMouseRightJustPressed = false;
+            _uiMouseRightPendingRelease = true;
+        }
+    }
+
+    private static void ExecuteUiGesture(UiGestureAction action, PointF pos, bool holdContinuous)
+    {
+        _uiTouchPos = pos;
+        SetCursorTo(pos);
+
+        switch (action)
+        {
+            case UiGestureAction.RightClick:
+                _injectRightClickPulse = true;
+                break;
+            case UiGestureAction.RightClickHold:
+                if (holdContinuous)
+                {
+                    _uiMouseRightHeld = true;
+                    _uiMouseRightJustPressed = true;
+                    _uiMouseRightPendingRelease = false;
+                }
+                else
+                {
+                    _injectRightClickPulse = true;
+                }
+                break;
+            case UiGestureAction.QuickMoveShift:
+                _pulseShiftTicks = 2;
+                _injectLeftClickPulse = true;
+                break;
+            case UiGestureAction.FavoriteAlt:
+                _pulseAltTicks = 2;
+                _injectLeftClickPulse = true;
+                break;
+            case UiGestureAction.QuickTrashCtrl:
+                _pulseCtrlTicks = 2;
+                _injectLeftClickPulse = true;
+                break;
+            case UiGestureAction.DropHeldItem:
+                if (!Main.gameMenu && Main.LocalPlayer != null && (!Main.mouseItem.IsAir || !Main.LocalPlayer.HeldItem.IsAir))
+                    Main.LocalPlayer.DropSelectedItem();
+                break;
+            case UiGestureAction.EscapeBack:
+                ExecuteEscapeShortcut();
+                break;
+        }
     }
 
     public static void ApplyUiScroll(float scrollDeltaY)

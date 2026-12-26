@@ -57,7 +57,9 @@ public sealed class MobileControlPlayer : ModPlayer
 
         if (intent.UseItemHeld)
             Player.controlUseItem = true;
-        else if (!intent.AutoSwingPulse && !TouchEngineSystem.HasUnclaimedWorldUse)
+        else if (TouchEngineSystem.HudBridge.IsGameplayHudVisible &&
+                 !intent.AutoSwingPulse &&
+                 !TouchEngineSystem.HasUnclaimedWorldUse)
             Player.controlUseItem = false;
 
         if (intent.AutoSwingPulse &&

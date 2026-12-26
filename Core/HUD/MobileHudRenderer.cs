@@ -568,7 +568,18 @@ public static class MobileHudRenderer
         if (!bridge.HasAimCursor || bridge.GrapplePreviewActive || vp.ScreenWidth <= 0f || vp.ScreenHeight <= 0f)
             return;
 
-        PointF pos = bridge.AimCursorScreenPos;
+        float liveZoom = Main.GameViewMatrix?.Zoom.X ?? vp.CameraZoom;
+        float liveGravDir = (!Main.gameMenu && Main.LocalPlayer != null) ? Main.LocalPlayer.gravDir : vp.GravDir;
+        var liveVp = new ViewportSnapshot(
+            Main.screenWidth > 0 ? Main.screenWidth : vp.ScreenWidth,
+            Main.screenHeight > 0 ? Main.screenHeight : vp.ScreenHeight,
+            Main.UIScale,
+            liveZoom,
+            Main.screenPosition.X,
+            Main.screenPosition.Y,
+            liveGravDir);
+        PointF livePos = CoordinateMapper.WorldToScreen(bridge.AimCursorWorldPos, liveVp);
+        var pos = new PointF(MathF.Round(livePos.X), MathF.Round(livePos.Y));
         float alpha = MathF.Max(0.85f, MathF.Min(1.0f, idleAlpha + 0.25f));
         Color tint = (bridge.LastIntent.UseItemHeld || bridge.AimStickActive)
             ? GoldBright * alpha
@@ -588,7 +599,7 @@ public static class MobileHudRenderer
 
         if (bridge.AimCursorIsTileTarget)
         {
-            float zoom = float.IsFinite(vp.CameraZoom) && vp.CameraZoom > 0.01f ? vp.CameraZoom : 1f;
+            float zoom = float.IsFinite(liveVp.CameraZoom) && liveVp.CameraZoom > 0.01f ? liveVp.CameraZoom : 1f;
             int tilePx = Math.Max(8, (int)MathF.Round(16f * zoom));
             int border = Math.Max(1, (int)MathF.Round(1.5f * s));
             Rectangle tileRect = CenteredRect(pos.X, pos.Y, tilePx, tilePx);

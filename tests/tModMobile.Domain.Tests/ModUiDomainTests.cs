@@ -375,4 +375,74 @@ public class ModUiDomainTests
         Assert.False(restored.ShouldOpenEditor);
         Assert.False(restored.ShouldOpenIme);
     }
+
+    [Fact]
+    public void NativeUiScaleMath_UnlocksFull200PercentAt1080p_AndScalesModAndHudEqually()
+    {
+        Assert.Equal(1.0f, NativeUiScaleMath.ComputeAllowedUiScale(1.0f, 2400, 1080));
+        Assert.Equal(2.0f, NativeUiScaleMath.ComputeAllowedUiScale(2.0f, 2400, 1080));
+        Assert.Equal(1.6f, NativeUiScaleMath.ComputeAllowedUiScale(2.0f, 1280, 720), 3);
+
+        float mod100 = NativeUiScaleMath.ComputeUnifiedModScale(1.0f, 1.0f);
+        float mod200 = NativeUiScaleMath.ComputeUnifiedModScale(1.0f, 2.0f);
+        Assert.Equal(1.0f, mod100, 3);
+        Assert.Equal(2.0f, mod200, 3);
+
+        float hud200 = NativeUiScaleMath.ComputeUnifiedHudScale(1.0f, 2.0f, 1.3f);
+        Assert.Equal(2.15f, hud200, 3);
+    }
+
+    [Fact]
+    public void DisplayResolutionCatalog_SynthesizesNativeAspectAndStandardModes_WhenOnlyOneReported()
+    {
+        var single = new[] { new ResolutionMode(2400, 1080) };
+        List<ResolutionMode> synthesized = DisplayResolutionCatalog.BuildModes(
+            nativeW: 2400,
+            nativeH: 1080,
+            minW: 800,
+            minH: 720,
+            maxW: 2400,
+            maxH: 1200,
+            existing: single);
+
+        Assert.True(synthesized.Count > 3);
+        Assert.Contains(new ResolutionMode(1280, 720), synthesized);
+        Assert.Contains(new ResolutionMode(1600, 720), synthesized);
+        Assert.Contains(new ResolutionMode(2400, 1080), synthesized);
+
+        for (int i = 1; i < synthesized.Count; i++)
+            Assert.True(synthesized[i].Width >= synthesized[i - 1].Width);
+
+        // Multi-mode desktop list is preserved without synthesizing extras.
+        var desktop = new[] { new ResolutionMode(1280, 720), new ResolutionMode(1920, 1080) };
+        List<ResolutionMode> preserved = DisplayResolutionCatalog.BuildModes(
+            1920, 1080, 800, 720, 1920, 1200, desktop);
+        Assert.Equal(2, preserved.Count);
+    }
+
+    [Fact]
+    public void NativeUiPanelLayoutPolicy_ExpandsCharacterWorldAndModConfigPanels()
+    {
+        NativePanelLayoutSpec charSel = NativeUiPanelLayoutPolicy.ResolveForState("UICharacterSelect");
+        NativePanelLayoutSpec worldSel = NativeUiPanelLayoutPolicy.ResolveForState("UIWorldSelect");
+        NativePanelLayoutSpec modCfg = NativeUiPanelLayoutPolicy.ResolveForState("UIModConfig");
+        NativePanelLayoutSpec generic = NativeUiPanelLayoutPolicy.ResolveForState("UIMods");
+
+        Assert.Equal(charSel, worldSel);
+        Assert.True(charSel.WidthPercent >= 0.95f && charSel.MaxWidthPx >= 2000f);
+        Assert.True(modCfg.EnlargeBottomButtons && modCfg.WidenScrollbars);
+        Assert.True(generic.WidthPercent >= 0.90f && generic.WidenScrollbars);
+    }
+
+    [Fact]
+    public void InventoryScrollAccumulator_Emits120WheelSteps_AndPreservesRemainder()
+    {
+        var acc = new InventoryScrollAccumulator();
+        Assert.Equal(0, acc.Accumulate(20f));
+        Assert.Equal(120, acc.Accumulate(20f)); // 40px total -> 1 notch (120), 4px remainder
+        Assert.Equal(120, acc.Accumulate(32f)); // 36px total -> 1 notch (120), 0px remainder
+        Assert.Equal(-120, acc.Accumulate(-40f));
+        acc.Reset();
+        Assert.Equal(0, acc.Accumulate(30f));
+    }
 }

@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.Audio;
@@ -16,6 +17,15 @@ namespace tModMobile.Core.HUD;
 
 public sealed class HudRuntimeBridge
 {
+    private static readonly FieldInfo? SmartCursorWantedMouseField =
+        typeof(Main).GetField("SmartCursorWanted_Mouse", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+    private static readonly PropertyInfo? SmartCursorWantedMouseProp =
+        typeof(Main).GetProperty("SmartCursorWanted_Mouse", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+    private static readonly FieldInfo? SmartCursorWantedGamePadField =
+        typeof(Main).GetField("SmartCursorWanted_GamePad", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+    private static readonly PropertyInfo? SmartCursorWantedGamePadProp =
+        typeof(Main).GetProperty("SmartCursorWanted_GamePad", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+
     private readonly Dictionary<long, HudControlId> _fingerControls = new();
     private readonly HashSet<HudControlId> _pressedControls = new();
     private readonly Dictionary<long, PointF> _mapFingers = new();
@@ -794,15 +804,7 @@ public sealed class HudRuntimeBridge
         TriggersSet current = PlayerInput.Triggers.Current;
         TriggersSet old = PlayerInput.Triggers.Old;
 
-        bool injectSmartCursor;
-        if (Main.cSmartCursorModeIsToggleAndNotHold)
-        {
-            injectSmartCursor = Main.SmartCursorIsUsed != IsQuickAimMode && !_prevInjectedSmartCursor;
-        }
-        else
-        {
-            injectSmartCursor = IsQuickAimMode;
-        }
+        SyncVanillaSmartCursor(IsQuickAimMode);
 
         if (moveLeft || _prevInjectedLeft) { current.Left = moveLeft; old.Left = _prevInjectedLeft; }
         if (moveRight || _prevInjectedRight) { current.Right = moveRight; old.Right = _prevInjectedRight; }
@@ -810,7 +812,8 @@ public sealed class HudRuntimeBridge
         if (moveDown || _prevInjectedDown) { current.Down = moveDown; old.Down = _prevInjectedDown; }
         if (jumpHeld || _prevInjectedJump) { current.Jump = jumpHeld; old.Jump = _prevInjectedJump; }
         if (grappleFired || _prevInjectedGrapple) { current.Grapple = grappleFired; old.Grapple = _prevInjectedGrapple; }
-        if (injectSmartCursor || _prevInjectedSmartCursor) { current.SmartCursor = injectSmartCursor; old.SmartCursor = _prevInjectedSmartCursor; }
+        current.SmartCursor = false;
+        old.SmartCursor = false;
         if (quickHealPressed || _prevInjectedQuickHeal) { current.QuickHeal = quickHealPressed; old.QuickHeal = _prevInjectedQuickHeal; }
         if (quickManaPressed || _prevInjectedQuickMana) { current.QuickMana = quickManaPressed; old.QuickMana = _prevInjectedQuickMana; }
         if (quickBuffPressed || _prevInjectedQuickBuff) { current.QuickBuff = quickBuffPressed; old.QuickBuff = _prevInjectedQuickBuff; }
@@ -850,13 +853,14 @@ public sealed class HudRuntimeBridge
             _prevInjectedInteract = false;
         }
 
+        bool smartPressedOut = _smartCursorPressedThisTick;
         _prevInjectedLeft = moveLeft;
         _prevInjectedRight = moveRight;
         _prevInjectedUp = moveUp;
         _prevInjectedDown = moveDown;
         _prevInjectedJump = jumpHeld;
         _prevInjectedGrapple = grappleFired;
-        _prevInjectedSmartCursor = injectSmartCursor;
+        _prevInjectedSmartCursor = false;
         _prevInjectedQuickHeal = quickHealPressed;
         _prevInjectedQuickMana = quickManaPressed;
         _prevInjectedQuickBuff = quickBuffPressed;
@@ -881,7 +885,7 @@ public sealed class HudRuntimeBridge
             GrappleAimX: gDir.X,
             GrappleAimY: gDir.Y,
             InteractPressed: interactHeld,
-            SmartCursorPressed: injectSmartCursor,
+            SmartCursorPressed: smartPressedOut,
             LockOnPressed: false,
             QuickHealPressed: quickHealPressed,
             QuickManaPressed: quickManaPressed,
@@ -1523,6 +1527,20 @@ public sealed class HudRuntimeBridge
 
         float factor = maxRadius / len;
         return new PointF(dx * factor, dy * factor);
+    }
+
+    private static void SyncVanillaSmartCursor(bool wanted)
+    {
+        try
+        {
+            SmartCursorWantedMouseField?.SetValue(null, wanted);
+            SmartCursorWantedMouseProp?.SetValue(null, wanted);
+            SmartCursorWantedGamePadField?.SetValue(null, wanted);
+            SmartCursorWantedGamePadProp?.SetValue(null, wanted);
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private static PointF NormalizeOrFallback(PointF dir, PointF fallback)

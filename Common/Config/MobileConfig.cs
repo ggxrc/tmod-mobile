@@ -8,6 +8,7 @@ using Terraria.ModLoader;
 using Terraria.ModLoader.Config;
 using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
+using tModMobile.Domain.ModUi;
 
 namespace tModMobile.Common.Config;
 
@@ -89,6 +90,15 @@ public class MobileConfig : ModConfig
 
     [DefaultValue(false)]
     public bool VirtualCursorFallback { get; set; } = false;
+
+    [DefaultValue(UiGestureAction.RightClickHold)]
+    public UiGestureAction UiLongPressGesture { get; set; } = UiGestureAction.RightClickHold;
+
+    [DefaultValue(UiGestureAction.QuickMoveShift)]
+    public UiGestureAction UiTwoFingerTapGesture { get; set; } = UiGestureAction.QuickMoveShift;
+
+    [DefaultValue(UiGestureAction.None)]
+    public UiGestureAction UiDoubleTapGesture { get; set; } = UiGestureAction.None;
 
     public override void OnLoaded()
     {

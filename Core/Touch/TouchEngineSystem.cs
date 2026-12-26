@@ -37,6 +37,7 @@ public sealed class TouchEngineSystem : ModSystem
     public static ViewportSnapshot CurrentViewport { get; private set; }
     public static RectF CurrentSafeArea { get; private set; }
     public static float CurrentResponsiveScale { get; private set; } = 1f;
+    public static float CurrentUiScaleFactor { get; private set; } = 1f;
     public static IReadOnlyCollection<ActiveFinger> ActiveFingers => Router.ActiveFingers;
     public static InputIntent CurrentIntent { get; private set; } = InputIntent.Empty;
     public static GestureEvent LatestGesture { get; private set; }
@@ -105,6 +106,7 @@ public sealed class TouchEngineSystem : ModSystem
         LongPressBuffer.Clear();
         CurrentMode = InputMode.MouseKeyboard;
         CurrentResponsiveScale = 1f;
+        CurrentUiScaleFactor = 1f;
     }
 
     public override void UpdateUI(GameTime gameTime)
@@ -142,6 +144,7 @@ public sealed class TouchEngineSystem : ModSystem
 
         CurrentViewport = new ViewportSnapshot(w, h, Main.UIScale, zoom, Main.screenPosition.X, Main.screenPosition.Y, gravDir);
         CurrentResponsiveScale = CoordinateMapper.ComputeResponsiveScale(h);
+        CurrentUiScaleFactor = tModMobile.Domain.ModUi.NativeUiScaleMath.ComputeUnifiedModScale(CurrentResponsiveScale, Main.UIScale);
         CurrentSafeArea = CoordinateMapper.ComputeSafeArea(w, h, config.SafeMarginHorizontalPercent, config.SafeMarginVerticalPercent);
 
         if (ModeManager.ApplyPreference(config.InputPreference))
@@ -159,7 +162,7 @@ public sealed class TouchEngineSystem : ModSystem
         else
             Fallback.Poll(TouchBuffer, Environment.TickCount64);
 
-        float hudScale = CurrentResponsiveScale * Math.Clamp(config.ControlsScale, 0.75f, 1.75f);
+        float hudScale = tModMobile.Domain.ModUi.NativeUiScaleMath.ComputeUnifiedHudScale(CurrentResponsiveScale, Main.UIScale, config.ControlsScale);
         CurrentMode = ModeManager.CurrentMode;
         HudBridge.UpdateLayoutAndVisibility(CurrentViewport, CurrentSafeArea, hudScale, config, ModeManager.IsTouchMode);
 
