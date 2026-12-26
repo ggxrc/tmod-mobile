@@ -14,6 +14,7 @@ namespace tModMobile.Common.Config;
 public class MobileConfig : ModConfig
 {
     private const string LayoutsFileName = "tModMobile_layouts.json";
+    private HotbarOrientation _resolvedOrientationAtLoad;
 
     public static bool HadConfigFileAtLoad { get; private set; }
 
@@ -105,6 +106,7 @@ public class MobileConfig : ModConfig
 
         // Resolve in memory without writing to disk on load (T-06-07).
         HotbarOrientation = ResolveEffectiveOrientation(null, LayoutsFileExistedAtLoad);
+        _resolvedOrientationAtLoad = HotbarOrientation;
     }
 
     public HotbarOrientation ResolveEffectiveOrientation(
@@ -124,9 +126,10 @@ public class MobileConfig : ModConfig
 
     public override void OnChanged()
     {
-        if (HasLoadedProvenance)
+        if (HasLoadedProvenance && HotbarOrientation != _resolvedOrientationAtLoad)
         {
-            HotbarOrientation = ResolveEffectiveOrientation(null, LayoutsFileExistedAtLoad);
+            ConfigHadExplicitOrientationAtLoad = true;
+            _resolvedOrientationAtLoad = HotbarOrientation;
         }
 
         if (OpenTouchControlsEditor)

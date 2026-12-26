@@ -254,6 +254,12 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
     public static void SaveProfiles() => TryCommitProfiles(Profiles, out _);
 
+    public static void ResetContext()
+    {
+        _panelDragFingerId = null;
+        Session.EndControlDrag();
+    }
+
     public static void OpenEditor()
     {
         if (!Main.gameMenu && Main.InGameUI?.CurrentState != null)

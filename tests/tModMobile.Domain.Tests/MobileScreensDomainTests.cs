@@ -812,4 +812,58 @@ public class MobileScreensDomainTests
         Assert.Equal(InventorySlotSource.Chest, src);
         Assert.Equal(0, idx);
     }
+
+    [Fact]
+    public void MobileMenuLayout_ComputeSelectCardActions_SeparatesButtonsAndHandlesWorldSeed()
+    {
+        var safe = new RectF(96f, 32.4f, 2208f, 1015.2f);
+        SelectPanelLayout layout = MobileMenuLayout.ComputeSelectPanelLayout(safe, 1080f, 1f, itemCount: 2, scrollOffset: 0f);
+        SelectPanelItemSlot slot = layout.Items[0];
+
+        SelectCardActionSlots charActions = MobileMenuLayout.ComputeSelectCardActions(slot, isWorld: false, responsiveScale: 1f, layout.ListViewport);
+        Assert.True(charActions.PlayRect.Width >= 44f);
+        Assert.True(charActions.FavoriteRect.X >= charActions.PlayRect.Right);
+        Assert.True(charActions.CloudRect.X >= charActions.FavoriteRect.Right);
+        Assert.True(charActions.RenameRect.X >= charActions.CloudRect.Right);
+        Assert.True(charActions.DeleteRect.X >= charActions.RenameRect.Right);
+        Assert.Equal(0f, charActions.SeedRect.Width);
+
+        SelectCardActionSlots worldActions = MobileMenuLayout.ComputeSelectCardActions(slot, isWorld: true, responsiveScale: 1f, layout.ListViewport);
+        Assert.True(worldActions.SeedRect.Width >= 44f);
+        Assert.True(worldActions.SeedRect.X >= worldActions.RenameRect.Right);
+        Assert.True(worldActions.DeleteRect.X >= worldActions.SeedRect.Right);
+    }
+
+    [Fact]
+    public void SettingsSliderMath_ClampsSnapsAndGuardsInvalidInputs()
+    {
+        Assert.Equal(0f, SettingsSliderMath.NormalizedProgress(float.NaN, 0f, 1f));
+        Assert.Equal(0f, SettingsSliderMath.NormalizedProgress(0.5f, 1f, 1f));
+        Assert.Equal(0.5f, SettingsSliderMath.NormalizedProgress(0.5f, 0f, 1f), 3);
+
+        Assert.Equal(0f, SettingsSliderMath.ValueFromDragX(100f, 0f, 150f, 0f, 1f, 0.05f));
+        Assert.Equal(0f, SettingsSliderMath.ValueFromDragX(100f, 200f, 50f, 0f, 1f, 0.05f));
+        Assert.Equal(1f, SettingsSliderMath.ValueFromDragX(100f, 200f, 350f, 0f, 1f, 0.05f));
+        Assert.Equal(0.5f, SettingsSliderMath.ValueFromDragX(100f, 200f, 200f, 0f, 1f, 0.05f), 3);
+        Assert.Equal(128f, SettingsSliderMath.ValueFromDragX(0f, 255f, 128f, 0f, 255f, 1f), 1);
+    }
+
+    [Fact]
+    public void MobileMenuLayout_ComputeCreationLayout_KeepsTargetsAbove44sInsideSafeArea()
+    {
+        var safe = new RectF(96f, 32.4f, 2208f, 1015.2f);
+
+        CreationScreenLayout world = MobileMenuLayout.ComputeCreationLayout(safe, 1080f, 1f, isWorldCreation: true);
+        Assert.Equal(3, world.OptionButtons.Count);
+        Assert.True(world.BackButtonRect.Height >= 44f);
+        Assert.True(world.CreateButtonRect.Height >= 44f);
+        Assert.True(world.NameButtonRect.Height >= 44f);
+        Assert.True(world.RandomButtonRect.Height >= 44f);
+        Assert.True(world.BackButtonRect.Y >= world.OptionButtons[0].Bottom);
+
+        CreationScreenLayout character = MobileMenuLayout.ComputeCreationLayout(safe, 1080f, 1f, isWorldCreation: false);
+        Assert.Equal(4, character.OptionButtons.Count);
+        Assert.True(character.SlidersAreaRect.Height >= 60f);
+        Assert.True(character.BackButtonRect.Y >= character.SlidersAreaRect.Bottom);
+    }
 }

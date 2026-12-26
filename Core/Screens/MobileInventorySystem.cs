@@ -55,6 +55,38 @@ public sealed class MobileInventorySystem : ModSystem
 
     public static bool IsGridReplaced => IsActive && HudAtlas.IsLoaded && InventoryState.ActiveTab == MobileInventoryTab.Inventory;
 
+    public static void ResetContext()
+    {
+        _contextToken++;
+        InventoryState.CancelDrag();
+        InventoryState.CancelSplit();
+        InventoryState.CancelTrash();
+        UseCommand.Cancel();
+        UseCommand.ClearPending();
+        CraftHold.Stop();
+        TradeGuard.Reset();
+        ResetTouchTracker();
+        _lastTouchPos = null;
+    }
+
+    public override void Unload()
+    {
+        ResetContext();
+        InventoryState.ClearSelection();
+        InventoryState.ActiveTab = MobileInventoryTab.Inventory;
+        InventoryState.ActiveLoadoutIndex = 0;
+        InventoryState.CraftingFilter = "Todas";
+        CurrentLayout = null;
+        _statusText = string.Empty;
+        _lastInvContext = default;
+        _lastSlotTapTicks = 0;
+        _lastSlotTapTarget = string.Empty;
+        _housingQueryActive = false;
+        _housingNpcWhoAmI = -1;
+        _selectedRecipeIndex = -1;
+        _craftPageOffset = 0;
+    }
+
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
     {
         // SCRN-01 / D-02: Preserve the "Vanilla: Inventory" anchor intact for adjacent mods.
@@ -622,6 +654,8 @@ public sealed class MobileInventorySystem : ModSystem
         switch (evt.Phase)
         {
             case TouchPhase.Down:
+                if (_downFingerId.HasValue)
+                    return;
                 _downFingerId = evt.FingerId;
                 _downTargetId = targetId;
                 _downPos = pos;
@@ -756,8 +790,9 @@ public sealed class MobileInventorySystem : ModSystem
 
                 if (currentTargetId == "inv:housing:world")
                 {
-                    int tileX = (int)MathF.Floor((Main.screenPosition.X + pos.X) / 16f);
-                    int tileY = (int)MathF.Floor((Main.screenPosition.Y + pos.Y) / 16f);
+                    PointF worldPos = CoordinateMapper.ScreenToWorld(pos, TouchEngineSystem.CurrentViewport);
+                    int tileX = (int)MathF.Floor(worldPos.X / 16f);
+                    int tileY = (int)MathF.Floor(worldPos.Y / 16f);
                     if (_housingQueryActive)
                     {
                         WorldGen.StartRoomCheck(tileX, tileY);

@@ -1,0 +1,48 @@
+# Backlog de Bugs e Ajustes — UAT Manual (Fase 06)
+
+> Lista viva para resolver tudo em lote quando o usuário finalizar a rodada de testes manuais no `SM-A736B` / RALauncher.
+> Status atual: **corrigido em lote na branch `master` — aguardando reteste manual no RAL**.
+
+## Bugs Críticos (Runtime)
+
+- **[BUG-01] Sem nenhuma UI dentro do mundo (HUD/UI invisível), apesar de o jogo responder aos comandos**
+  - **Evidência (`client.log`):** `InvalidOperationException: Begin has been called before calling End after the last call to Begin.` em loop a partir do carregamento do mundo (`GameInterfaceLayer.Draw` ← `LegacyGameInterfaceLayer.DrawSelf` ← `GameInterfaceLayer.Draw`).
+  - **Causa raiz:** `Core/Screens/MobileMainMenuSystem.cs:145-157` envolve `"Vanilla: Ingame Options"` em um `LegacyGameInterfaceLayer` e chama `original.Draw()` dentro do callback (que já está dentro de `SpriteBatch.Begin()`). Isso dispara `Begin()` duas vezes todo frame e aborta `Main.DrawInterface` antes de desenhar HUD/UI.
+  - **Correção planejada:** usar `layers[i].Active = !IsInWorldMenuActive` em vez de chamar `original.Draw()` dentro de outro `LegacyGameInterfaceLayer`.
+
+- **[BUG-02] Bug de toque ao interagir com interfaces de outros mods / UIs externas**
+  - **Causa raiz (`Core/ModUi/UniversalModUiSystem.cs`):**
+    - `if` duplicados sem guarda nas linhas 199–200 (`ImeDebouncer.MirrorBarVisible && TextOwner.ShouldMirror` seguido de `ImeDebouncer.MirrorBarVisible`) e linhas 224–225 (`config.VirtualCursorFallback && HudAtlas.IsLoaded` seguido de `config.VirtualCursorFallback`).
+    - Em `modui:gesture` (linhas 354–391): `TouchPhase.Down` não segura `mouseLeft` (só injeta um pulso de 1 frame no `Up`) e não há guarda de dedo único (`_dragFingerId`/`_downFingerId`), quebrando sliders, arrastes e cliques em mods de terceiros e UIs nativas.
+  - **Correção planejada:** remover os `if` duplicados, adicionar guarda de dedo único e encaminhar `mouseLeft` down/hold/up/scroll/right-click corretamente para UIs externas.
+
+## Menus Fora da Gameplay (Substituição + Visual + Funcionalidades)
+
+- **[BUG-03] Menus sobrepõem a interface nativa em vez de substituí-la**
+  - **Causa raiz:** `Core/Debug/DiagnosticOverlaySystem.cs:57-85` chama `orig(self, gameTime)` (`Main.DrawMenu`) e desenha o overlay por cima. Apenas `"Vanilla: Ingame Options"` tentava suprimir o original.
+  - **Correção planejada:** interceptar e suprimir a renderização nativa dos `menuMode`/`UIState` cobertos (`ClassicTitle`, `CharacterSelect`, `WorldSelect`, `WorldLoad`, `Settings`) para substituir de verdade, sem duplicação visual.
+
+- **[BUG-04] Visual fora da gameplay com cara de template / wireframe**
+  - **Causa raiz:** `Core/Screens/MobileMainMenuSystem.cs` desenhou caixas sólidas com `WhitePixel` e substitutos em texto (inicial no lugar do personagem, `"X"` no lugar da lixeira) em vez de reutilizar os assets reais disponíveis em runtime (`Terraria/Content/Images/UI/`).
+  - **Correção planejada:** usar sprites e fontes nativas do Terraria em runtime (`PanelBackground`, `PanelBorder`, `InnerPanelBackground`, `PlayerBackground`, `Main.PlayerRenderer`, `Heart`/`Mana`, `ButtonPlay`/`ButtonDelete`/`ButtonFavorite*`/`ButtonRename`, `IconCorruption`/`IconCrimson`/`IconHallow*`, `FontAssets.DeathText`, `UIWorldLoad` nativo) + pixel art autoral limpa onde for exclusivo do Mobile. Não copiar assets de APK.
+
+- **[BUG-05] Funcionalidades ausentes nos menus fora da gameplay**
+  - **Seleção (`F4`):** faltam Favoritar, Renomear, Nuvem, Semente (seed), tempo jogado, retrato real do personagem e ícone do mundo/bioma.
+  - **Configurações (`F2`):** `GetSettingsCategories()` só expõe 1–3 opções fixas por categoria (e duplica `Main.showItemText` em `Efeitos`); faltam as opções reais do Terraria/tModLoader (idioma, vídeo/iluminação, sliders contínuos de áudio, controles, cursor, acesso a `ModConfig`, etc.).
+  - **Criação de Personagem/Mundo:** `MenuScreenKind.Creation` fica sem layout mobile próprio.
+  - **Título (`F1`):** faltam links/atalhos extras do tModLoader (Workshop etc.).
+  - **Carregamento (`F5`):** `TipText` está sempre vazio (`string.Empty`).
+
+## Achados já registrados no Code Review (`06-REVIEW-DISPOSITION.md`)
+
+- **`CR-06-01` [High]** `Common/Config/MobileConfig.cs:125-130`: `OnChanged()` pode sobrescrever `HotbarOrientation` alterada pelo usuário em runtime.
+- **`CR-06-02` [High]** `Core/Touch/TouchEngineSystem.cs:54-67`: `CancelContext()` não reseta estado de drag/dedo em `TouchControlsEditorSystem` e `MobileInventorySystem`.
+- **`CR-06-03` [Medium]** Falta guarda de dedo único em `MobileInventorySystem`, `MobileMainMenuSystem`, `UniversalModUiSystem`.
+- **`CR-06-04` [Medium]** `Core/Screens/MobileInventorySystem.cs`: falta `Unload()` para limpar estado estático.
+- **`CR-06-05` [Medium]** `Core/Screens/MobileInventorySystem.cs:759-760`: `inv:housing:world` ignora `CameraZoom` e `gravDir`.
+- **`CR-06-06` [Low]** `Core/ModUi/UniversalModUiSystem.cs`: `if` duplicados (absorvido em `BUG-02`).
+- **`CR-06-07` [Low]** `.github/workflows/build.yml`: falta `timeout-minutes` explícito.
+
+## Corrigido anteriormente
+
+- ~~Crash no carregamento (`SDL Error: Unknown touch finger` / `ArgumentException: '104' cannot be greater than -104`)~~ — corrigido em `3e48f0f` (CI `51867345578`).

@@ -912,6 +912,60 @@ public readonly record struct WorldLoadLayout(
     float TextScale,
     float ButtonTextScale);
 
+public readonly record struct SelectCardActionSlots(
+    RectF PortraitRect,
+    RectF ContentTextRect,
+    RectF PlayRect,
+    RectF FavoriteRect,
+    RectF CloudRect,
+    RectF RenameRect,
+    RectF SeedRect,
+    RectF DeleteRect);
+
+public readonly record struct CreationScreenLayout(
+    RectF PanelRect,
+    RectF TitlePlaqueRect,
+    RectF PreviewRect,
+    RectF NameButtonRect,
+    RectF RandomButtonRect,
+    RectF SecondaryInputRect,
+    IReadOnlyList<RectF> OptionButtons,
+    RectF SlidersAreaRect,
+    RectF BackButtonRect,
+    RectF CreateButtonRect,
+    float TextScale,
+    float ButtonTextScale);
+
+public static class SettingsSliderMath
+{
+    public static float NormalizedProgress(float value, float min, float max)
+    {
+        if (!float.IsFinite(value) || !float.IsFinite(min) || !float.IsFinite(max) || max <= min)
+            return 0f;
+
+        return Math.Clamp((value - min) / (max - min), 0f, 1f);
+    }
+
+    public static float ValueFromDragX(float trackX, float trackWidth, float pointerX, float min, float max, float step)
+    {
+        if (!float.IsFinite(trackX) || !float.IsFinite(trackWidth) || !float.IsFinite(pointerX) ||
+            !float.IsFinite(min) || !float.IsFinite(max) || max <= min || trackWidth <= 0f)
+        {
+            return float.IsFinite(min) ? min : 0f;
+        }
+
+        float t = Math.Clamp((pointerX - trackX) / trackWidth, 0f, 1f);
+        float raw = min + t * (max - min);
+        if (float.IsFinite(step) && step > 0f)
+        {
+            float snapped = min + MathF.Round((raw - min) / step) * step;
+            return Math.Clamp(snapped, min, max);
+        }
+
+        return Math.Clamp(raw, min, max);
+    }
+}
+
 public static class MobileMenuLayout
 {
     public const float TitleStep576 = 108f;
@@ -1038,16 +1092,16 @@ public static class MobileMenuLayout
                 buttonScale);
         }
 
-        float cardH = MathF.Max(MinTouchSize * s * 1.8f, 112f * s);
+        float cardH = MathF.Max(MinTouchSize * s * 2.2f, 132f * s);
         float gap = 10f * s;
         float step = cardH + gap;
         float contentHeight = itemCount * cardH + Math.Max(0, itemCount - 1) * gap;
         float maxScroll = MathF.Max(0f, contentHeight - listHeight);
         float effectiveScroll = Math.Clamp(scrollOffset, 0f, maxScroll);
 
-        float playBtnW = MathF.Min(listViewport.Width * 0.32f, MathF.Max(160f * s, MinTouchSize * s));
-        float deleteBtnW = MathF.Max(MinTouchSize * s, 56f * s);
-        float btnH = MathF.Max(MinTouchSize * s, cardH - 24f * s);
+        float iconBtn = MathF.Max(MinTouchSize * s, 46f * s);
+        float btnGap = 6f * s;
+        float btnYOffset = cardH - iconBtn - 8f * s;
 
         var items = new List<SelectPanelItemSlot>(itemCount);
         for (int i = 0; i < itemCount; i++)
@@ -1058,9 +1112,11 @@ public static class MobileMenuLayout
             if (hitRect.Width <= 0f || hitRect.Height <= 0f)
                 continue;
 
-            float btnY = y + (cardH - btnH) * 0.5f;
-            var rawPlay = new RectF(drawRect.Right - 10f * s - playBtnW, btnY, playBtnW, btnH);
-            var rawDelete = new RectF(rawPlay.X - 8f * s - deleteBtnW, btnY, deleteBtnW, btnH);
+            float btnY = y + btnYOffset;
+            float portraitSize = MathF.Max(iconBtn, cardH - 18f * s);
+            float stripStartX = drawRect.X + 10f * s + portraitSize + 12f * s;
+            var rawPlay = new RectF(stripStartX, btnY, iconBtn, iconBtn);
+            var rawDelete = new RectF(drawRect.Right - 10f * s - iconBtn, btnY, iconBtn, iconBtn);
 
             RectF playHit = ClipToViewport(rawPlay, listViewport);
             RectF deleteHit = ClipToViewport(rawDelete, listViewport);
@@ -1076,6 +1132,150 @@ public static class MobileMenuLayout
             createBtnRect,
             items,
             maxScroll,
+            textScale,
+            buttonScale);
+    }
+
+    public static SelectCardActionSlots ComputeSelectCardActions(
+        SelectPanelItemSlot slot,
+        bool isWorld,
+        float responsiveScale,
+        RectF viewport)
+    {
+        float s = Math.Max(0.5f, responsiveScale);
+        RectF draw = slot.DrawRect;
+        float pad = 10f * s;
+        float iconSize = MathF.Max(MinTouchSize * s, 46f * s);
+        float gap = 6f * s;
+
+        float portraitSize = MathF.Min(MathF.Max(MinTouchSize * s, draw.Height - pad * 1.8f), 96f * s);
+        var rawPortrait = new RectF(draw.X + pad, draw.Y + (draw.Height - portraitSize) * 0.5f, portraitSize, portraitSize);
+
+        float rightX = rawPortrait.Right + 12f * s;
+        float contentW = MathF.Max(44f * s, draw.Right - rightX - pad);
+        float btnY = draw.Bottom - iconSize - 8f * s;
+        float textH = MathF.Max(24f * s, btnY - draw.Y - 8f * s);
+        var rawText = new RectF(rightX, draw.Y + 6f * s, contentW, textH);
+
+        var rawPlay = new RectF(rightX, btnY, iconSize, iconSize);
+        var rawFav = new RectF(rawPlay.Right + gap, btnY, iconSize, iconSize);
+        var rawCloud = new RectF(rawFav.Right + gap, btnY, iconSize, iconSize);
+        var rawRename = new RectF(rawCloud.Right + gap, btnY, iconSize, iconSize);
+        var rawSeed = isWorld
+            ? new RectF(rawRename.Right + gap, btnY, iconSize, iconSize)
+            : default;
+        var rawDelete = new RectF(draw.Right - pad - iconSize, btnY, iconSize, iconSize);
+
+        return new SelectCardActionSlots(
+            ClipToViewport(rawPortrait, viewport),
+            ClipToViewport(rawText, viewport),
+            ClipToViewport(rawPlay, viewport),
+            ClipToViewport(rawFav, viewport),
+            ClipToViewport(rawCloud, viewport),
+            ClipToViewport(rawRename, viewport),
+            isWorld ? ClipToViewport(rawSeed, viewport) : default,
+            ClipToViewport(rawDelete, viewport));
+    }
+
+    public static CreationScreenLayout ComputeCreationLayout(
+        RectF safeArea,
+        float viewportHeight,
+        float responsiveScale,
+        bool isWorldCreation)
+    {
+        float s = Math.Max(0.5f, responsiveScale);
+        float textScale = ComputeMenuTextScale(viewportHeight);
+        float buttonScale = textScale * (20f / 28f);
+
+        float plaqueH = MathF.Max(MinTouchSize * s, 48f * s);
+        float topOffset = plaqueH * 0.55f;
+        float panelW = MathF.Min(952f * s, safeArea.Width);
+        float panelH = MathF.Min(888f * s, MathF.Max(MinTouchSize * 5f * s, safeArea.Height - topOffset));
+        float panelX = safeArea.X + (safeArea.Width - panelW) * 0.5f;
+        float panelY = safeArea.Y + topOffset + MathF.Max(0f, (safeArea.Height - topOffset - panelH) * 0.5f);
+        var panelRect = new RectF(panelX, panelY, panelW, panelH);
+
+        float plaqueW = MathF.Min(panelW * 0.62f, 440f * s);
+        var titlePlaqueRect = new RectF(
+            panelX + (panelW - plaqueW) * 0.5f,
+            panelY - plaqueH * 0.48f,
+            plaqueW,
+            plaqueH);
+
+        float pad = 20f * s;
+        float btnH = MathF.Max(MinTouchSize * s, 52f * s);
+        float footerY = panelRect.Bottom - btnH - 12f * s;
+        float backW = MathF.Min(panelW * 0.36f, MathF.Max(140f * s, MinTouchSize * s));
+        float createW = MathF.Min(panelW * 0.44f, MathF.Max(200f * s, MinTouchSize * s));
+        var backRect = new RectF(panelX + pad, footerY, backW, btnH);
+        var createRect = new RectF(panelRect.Right - pad - createW, footerY, createW, btnH);
+
+        float bodyTop = panelY + plaqueH * 0.55f + 12f * s;
+        float bodyBottom = footerY - 12f * s;
+        float bodyH = MathF.Max(MinTouchSize * 2f * s, bodyBottom - bodyTop);
+        float innerW = MathF.Max(MinTouchSize * 2f * s, panelW - pad * 2f);
+        float gap = 10f * s;
+
+        float previewW = Math.Clamp(innerW * 0.24f, 110f * s, 210f * s);
+        var previewRect = new RectF(panelX + pad, bodyTop, previewW, MathF.Min(bodyH, 240f * s));
+
+        float rightX = previewRect.Right + 14f * s;
+        float rightW = MathF.Max(MinTouchSize * 2f * s, panelRect.Right - pad - rightX);
+
+        float randomW = MathF.Min(rightW * 0.34f, MathF.Max(130f * s, MinTouchSize * s));
+        float nameW = MathF.Max(MinTouchSize * s, rightW - randomW - gap);
+        var nameRect = new RectF(rightX, bodyTop, nameW, btnH);
+        var randomRect = new RectF(nameRect.Right + gap, bodyTop, randomW, btnH);
+
+        float row2Y = nameRect.Bottom + gap;
+        var secondaryRect = new RectF(rightX, row2Y, rightW, btnH);
+
+        var optionButtons = new List<RectF>(isWorldCreation ? 3 : 4);
+        float row3Y = secondaryRect.Bottom + gap;
+        if (isWorldCreation)
+        {
+            float optW = (rightW - gap * 2f) / 3f;
+            for (int i = 0; i < 3; i++)
+                optionButtons.Add(new RectF(rightX + i * (optW + gap), row3Y, MathF.Max(MinTouchSize * s, optW), btnH));
+
+            return new CreationScreenLayout(
+                panelRect,
+                titlePlaqueRect,
+                previewRect,
+                nameRect,
+                randomRect,
+                secondaryRect,
+                optionButtons,
+                default,
+                backRect,
+                createRect,
+                textScale,
+                buttonScale);
+        }
+
+        // Character creation: Difficulty + Hair + Style + Color Part buttons, then RGB sliders area below
+        float optW2 = (rightW - gap) * 0.5f;
+        optionButtons.Add(new RectF(rightX, row3Y, optW2, btnH)); // Difficulty
+        optionButtons.Add(new RectF(rightX + optW2 + gap, row3Y, optW2, btnH)); // Color Part
+        float row4Y = row3Y + btnH + gap;
+        optionButtons.Add(new RectF(rightX, row4Y, optW2, btnH)); // Style
+        optionButtons.Add(new RectF(rightX + optW2 + gap, row4Y, optW2, btnH)); // Hair
+
+        float slidersTop = MathF.Max(previewRect.Bottom + gap, row4Y + btnH + gap);
+        float slidersH = MathF.Max(0f, bodyBottom - slidersTop);
+        var slidersRect = new RectF(panelX + pad, slidersTop, innerW, slidersH);
+
+        return new CreationScreenLayout(
+            panelRect,
+            titlePlaqueRect,
+            previewRect,
+            nameRect,
+            randomRect,
+            secondaryRect,
+            optionButtons,
+            slidersRect,
+            backRect,
+            createRect,
             textScale,
             buttonScale);
     }

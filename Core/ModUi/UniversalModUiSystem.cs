@@ -28,7 +28,14 @@ public sealed class UniversalModUiSystem : ModSystem
     public static ImeTextOwnerState TextOwner { get; } = new();
     public static VirtualCursorState VirtualCursor { get; } = new();
 
+    private static long? _uiTouchFingerId;
     private static bool _uiTouchHeld;
+    private static bool _uiDownThisTick;
+    private static bool _uiMouseLeftHeld;
+    private static bool _uiMouseLeftJustPressed;
+    private static bool _uiMouseLeftPendingRelease;
+    private static bool _releaseRightClickNextTick;
+    private static PointF _uiTouchDownPos;
     private static PointF _uiTouchPos;
     private static long? _cursorFingerId;
     private static PointF _cursorLastPos;
@@ -37,7 +44,7 @@ public sealed class UniversalModUiSystem : ModSystem
     private static bool _imeLastFailed;
 
     public static bool IsUiClickAuthorized =>
-        _injectLeftClickPulse || VirtualCursor.DragLock;
+        _uiMouseLeftHeld || _uiMouseLeftJustPressed || _injectLeftClickPulse || VirtualCursor.DragLock;
 
     public static void SetTextOwner(
         ImeTextOwnerKind kind,
@@ -51,16 +58,26 @@ public sealed class UniversalModUiSystem : ModSystem
 
     public static void ResetContext()
     {
+        _uiTouchFingerId = null;
         _uiTouchHeld = false;
+        _uiDownThisTick = false;
+        _uiMouseLeftHeld = false;
+        _uiMouseLeftJustPressed = false;
+        _uiMouseLeftPendingRelease = false;
+        _releaseRightClickNextTick = false;
         _cursorFingerId = null;
         _injectRightClickPulse = false;
         _injectLeftClickPulse = false;
-        if (VirtualCursor.SyncEnabled(false))
-        {
-            Main.mouseLeft = false;
-            Main.mouseLeftRelease = true;
-            PlayerInput.Triggers.Current.MouseLeft = false;
-        }
+        MobileHudSystem.ForceShowVirtualCursor = false;
+        VirtualCursor.SyncEnabled(false);
+        Main.mouseLeft = false;
+        Main.mouseLeftRelease = true;
+        PlayerInput.Triggers.Current.MouseLeft = false;
+        PlayerInput.Triggers.Old.MouseLeft = false;
+        Main.mouseRight = false;
+        Main.mouseRightRelease = true;
+        PlayerInput.Triggers.Current.MouseRight = false;
+        PlayerInput.Triggers.Old.MouseRight = false;
         GestureTranslator.Cancel();
         TextOwner.Cancel();
         TextOwner.SetTextOwner(ImeTextOwnerKind.None, string.Empty, false, false, false);
@@ -88,11 +105,14 @@ public sealed class UniversalModUiSystem : ModSystem
 
     public override void PostUpdateInput()
     {
+        // Driven by TouchEngineSystem.PostUpdateInput via ApplyExternalInput to avoid execution-order races.
+    }
+
+    public static void ApplyExternalInput(MobileConfig config, bool touchActive)
+    {
         if (Main.dedServ)
             return;
 
-        MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        bool touchActive = config.Enabled && TouchEngineSystem.CurrentMode == InputMode.Touch;
         bool cursorAllowed = touchActive && config.VirtualCursorFallback && HudAtlas.IsLoaded;
 
         if (VirtualCursor.SyncEnabled(cursorAllowed))
@@ -101,9 +121,9 @@ public sealed class UniversalModUiSystem : ModSystem
             _cursorFingerId = null;
             _injectLeftClickPulse = false;
             _injectRightClickPulse = false;
-            Main.mouseLeft = false;
-            Main.mouseLeftRelease = true;
-            PlayerInput.Triggers.Current.MouseLeft = false;
+            _uiMouseLeftHeld = false;
+            _uiMouseLeftJustPressed = false;
+            _uiMouseLeftPendingRelease = true;
         }
 
         MobileHudSystem.ForceShowVirtualCursor = cursorAllowed;
@@ -112,7 +132,12 @@ public sealed class UniversalModUiSystem : ModSystem
         {
             ModUiGestureResult hold = GestureTranslator.UpdateHold(Environment.TickCount64, config.LongPressMs);
             if (hold.Action == ModUiActionKind.RightClick)
+            {
+                _uiMouseLeftHeld = false;
+                _uiMouseLeftJustPressed = false;
+                _uiMouseLeftPendingRelease = true;
                 _injectRightClickPulse = true;
+            }
         }
 
         if (cursorAllowed)
@@ -122,27 +147,59 @@ public sealed class UniversalModUiSystem : ModSystem
             PlayerInput.MouseX = Main.mouseX;
             PlayerInput.MouseY = Main.mouseY;
         }
+        else if (_uiTouchHeld || _uiMouseLeftHeld || _uiMouseLeftPendingRelease || _injectLeftClickPulse || _injectRightClickPulse)
+        {
+            Main.mouseX = (int)_uiTouchPos.X;
+            Main.mouseY = (int)_uiTouchPos.Y;
+            PlayerInput.MouseX = Main.mouseX;
+            PlayerInput.MouseY = Main.mouseY;
+        }
 
         if (_injectLeftClickPulse)
         {
             Main.mouseLeft = true;
             Main.mouseLeftRelease = true;
             PlayerInput.Triggers.Current.MouseLeft = true;
+            PlayerInput.Triggers.Old.MouseLeft = false;
             _injectLeftClickPulse = false;
+            _uiMouseLeftPendingRelease = true;
         }
+        else if (_uiMouseLeftHeld || (cursorAllowed && VirtualCursor.DragLock))
+        {
+            bool jp = _uiMouseLeftJustPressed;
+            Main.mouseLeft = true;
+            Main.mouseLeftRelease = jp;
+            PlayerInput.Triggers.Current.MouseLeft = true;
+            PlayerInput.Triggers.Old.MouseLeft = !jp;
+            _uiMouseLeftJustPressed = false;
+        }
+        else if (_uiMouseLeftPendingRelease)
+        {
+            Main.mouseLeft = false;
+            Main.mouseLeftRelease = true;
+            PlayerInput.Triggers.Current.MouseLeft = false;
+            PlayerInput.Triggers.Old.MouseLeft = true;
+            _uiMouseLeftPendingRelease = false;
+        }
+
+        _uiDownThisTick = false;
 
         if (_injectRightClickPulse)
         {
             Main.mouseRight = true;
             Main.mouseRightRelease = true;
             PlayerInput.Triggers.Current.MouseRight = true;
+            PlayerInput.Triggers.Old.MouseRight = false;
             _injectRightClickPulse = false;
+            _releaseRightClickNextTick = true;
         }
-
-        if (cursorAllowed && VirtualCursor.DragLock)
+        else if (_releaseRightClickNextTick)
         {
-            Main.mouseLeft = true;
-            PlayerInput.Triggers.Current.MouseLeft = true;
+            Main.mouseRight = false;
+            Main.mouseRightRelease = true;
+            PlayerInput.Triggers.Current.MouseRight = false;
+            PlayerInput.Triggers.Old.MouseRight = true;
+            _releaseRightClickNextTick = false;
         }
 
         SyncFocusedTextOwner(touchActive);
@@ -197,7 +254,6 @@ public sealed class UniversalModUiSystem : ModSystem
 
         // 1. Own UI: Top-docked Mirror Bar Confirm / Cancel buttons (only for known non-sensitive obscured owner)
         if (ImeDebouncer.MirrorBarVisible && TextOwner.ShouldMirror)
-        if (ImeDebouncer.MirrorBarVisible)
         {
             var (confirm, cancel) = GetMirrorBarButtons();
             if (confirm.Contains((int)pos.X, (int)pos.Y))
@@ -228,7 +284,6 @@ public sealed class UniversalModUiSystem : ModSystem
 
         // 3. Own UI: Virtual Cursor pad & drag-to-glide (only when authorial atlas is loaded)
         if (config.VirtualCursorFallback && HudAtlas.IsLoaded)
-        if (config.VirtualCursorFallback)
         {
             foreach (var btn in GetVirtualCursorPadButtons())
             {
@@ -332,6 +387,8 @@ public sealed class UniversalModUiSystem : ModSystem
         {
             if (evt.Phase == TouchPhase.Down)
             {
+                if (_cursorFingerId.HasValue)
+                    return;
                 _cursorFingerId = evt.FingerId;
                 _cursorLastPos = pos;
             }
@@ -357,8 +414,16 @@ public sealed class UniversalModUiSystem : ModSystem
             switch (evt.Phase)
             {
                 case TouchPhase.Down:
+                    if (_uiTouchFingerId.HasValue)
+                        return;
+                    _uiTouchFingerId = evt.FingerId;
                     _uiTouchHeld = true;
+                    _uiDownThisTick = true;
+                    _uiTouchDownPos = pos;
                     _uiTouchPos = pos;
+                    _uiMouseLeftHeld = true;
+                    _uiMouseLeftJustPressed = true;
+                    _uiMouseLeftPendingRelease = false;
                     Main.mouseX = (int)pos.X;
                     Main.mouseY = (int)pos.Y;
                     PlayerInput.MouseX = Main.mouseX;
@@ -366,27 +431,60 @@ public sealed class UniversalModUiSystem : ModSystem
                     GestureTranslator.OnDown(pos, now);
                     break;
                 case TouchPhase.Move:
+                    if (_uiTouchFingerId != evt.FingerId)
+                        return;
                     _uiTouchPos = pos;
+                    Main.mouseX = (int)pos.X;
+                    Main.mouseY = (int)pos.Y;
+                    PlayerInput.MouseX = Main.mouseX;
+                    PlayerInput.MouseY = Main.mouseY;
                     ModUiGestureResult mv = GestureTranslator.OnMove(pos, now, config.LongPressMs);
                     if (mv.Action == ModUiActionKind.Scroll)
-                        ApplyUiScroll(mv.ScrollDeltaY);
+                    {
+                        if (MathF.Abs(pos.Y - _uiTouchDownPos.Y) > MathF.Abs(pos.X - _uiTouchDownPos.X))
+                            ApplyUiScroll(mv.ScrollDeltaY);
+                    }
                     else if (mv.Action == ModUiActionKind.RightClick)
+                    {
+                        _uiMouseLeftHeld = false;
+                        _uiMouseLeftJustPressed = false;
+                        _uiMouseLeftPendingRelease = true;
                         _injectRightClickPulse = true;
+                    }
                     break;
                 case TouchPhase.Up:
+                    if (_uiTouchFingerId != evt.FingerId)
+                        return;
+                    _uiTouchFingerId = null;
                     _uiTouchHeld = false;
+                    _uiTouchPos = pos;
+                    Main.mouseX = (int)pos.X;
+                    Main.mouseY = (int)pos.Y;
+                    PlayerInput.MouseX = Main.mouseX;
+                    PlayerInput.MouseY = Main.mouseY;
                     ModUiGestureResult up = GestureTranslator.OnUp(now);
-                    if (up.Action == ModUiActionKind.LeftClick || up.Action == ModUiActionKind.DoubleClick)
+                    if (_uiDownThisTick && (up.Action == ModUiActionKind.LeftClick || up.Action == ModUiActionKind.DoubleClick))
                     {
-                        Main.mouseX = (int)pos.X;
-                        Main.mouseY = (int)pos.Y;
-                        PlayerInput.MouseX = Main.mouseX;
-                        PlayerInput.MouseY = Main.mouseY;
                         _injectLeftClickPulse = true;
+                        _uiMouseLeftHeld = false;
+                        _uiMouseLeftJustPressed = false;
+                    }
+                    else if (_uiMouseLeftHeld)
+                    {
+                        _uiMouseLeftHeld = false;
+                        _uiMouseLeftJustPressed = false;
+                        _uiMouseLeftPendingRelease = true;
                     }
                     break;
                 case TouchPhase.Cancel:
+                    if (_uiTouchFingerId != evt.FingerId)
+                        return;
+                    _uiTouchFingerId = null;
                     _uiTouchHeld = false;
+                    _uiDownThisTick = false;
+                    _uiMouseLeftHeld = false;
+                    _uiMouseLeftJustPressed = false;
+                    _uiMouseLeftPendingRelease = true;
                     GestureTranslator.Cancel();
                     break;
             }

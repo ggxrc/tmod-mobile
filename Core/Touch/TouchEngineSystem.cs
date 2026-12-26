@@ -55,6 +55,8 @@ public sealed class TouchEngineSystem : ModSystem
         Gestures.Reset();
         HudBridge.Reset();
         Injector.ReleaseAll();
+        TouchControlsEditorSystem.ResetContext();
+        MobileInventorySystem.ResetContext();
         UniversalModUiSystem.ResetContext();
         MobileMainMenuSystem.ResetContext();
         CurrentIntent = InputIntent.Empty;
@@ -295,6 +297,8 @@ public sealed class TouchEngineSystem : ModSystem
             CurrentIntent = InputIntent.Empty;
             Injector.ReleaseAll();
         }
+
+        UniversalModUiSystem.ApplyExternalInput(config, ModeManager.IsTouchMode);
     }
 
     private static TouchTarget ResolveTouchTarget(PointF pos)
@@ -322,6 +326,12 @@ public sealed class TouchEngineSystem : ModSystem
         if ((Main.gameMenu || MobileMainMenuSystem.IsInWorldMenuActive) &&
             MobileMainMenuSystem.HitTest(pos, out string menuId, out bool menuConsumed))
             return new TouchTarget(TouchLayer.Ui, menuId, Consumed: menuConsumed);
+
+        if (!HudBridge.IsGameplayHudVisible && HudBridge.CanMoveInInventory &&
+            HudBridge.HitTest(pos, out HudControlId invHudCtrl) == TouchLayer.Hud)
+        {
+            return new TouchTarget(TouchLayer.Hud, $"hud:{invHudCtrl}", invHudCtrl, Consumed: true);
+        }
 
         if (UniversalModUiSystem.HitTestExternalUi(pos, out string extId))
             return new TouchTarget(TouchLayer.Ui, extId, Consumed: true);

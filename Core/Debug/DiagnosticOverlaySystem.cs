@@ -56,7 +56,19 @@ public sealed class DiagnosticOverlaySystem : ModSystem
 
     private static void DrawMenuPostfix(On_Main.orig_DrawMenu orig, Main self, GameTime gameTime)
     {
-        orig(self, gameTime);
+        bool suppressLegacy = !Main.dedServ && MobileMainMenuSystem.ShouldSuppressLegacyDrawMenu();
+        int savedMenuMode = Main.menuMode;
+        if (suppressLegacy)
+            Main.menuMode = 888;
+        try
+        {
+            orig(self, gameTime);
+        }
+        finally
+        {
+            if (suppressLegacy && Main.menuMode == 888)
+                Main.menuMode = savedMenuMode;
+        }
 
         if (Main.dedServ)
             return;
