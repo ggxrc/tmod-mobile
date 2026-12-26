@@ -1,8 +1,8 @@
 ---
 status: complete
 date: 2026-12-26
-commit: 4b71025
-ci_run: 51957493193
+commit: 30148d1
+ci_run: 51960482614
 ---
 
 # Summary — Leva 4 (`20261226-leva4-native-ui-scale-touch-res`)

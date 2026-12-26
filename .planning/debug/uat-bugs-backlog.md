@@ -94,7 +94,7 @@
 
 ## Leva 4 — UAT Manual (pós-CI `51944483563`, 2026-12-26)
 
-> Status: **BUG-14..BUG-19 corrigidos na branch `master` (CI `51957493193`) — aguardando reteste manual no RAL. `BUG-13` (chat) mantido adiado para trabalhar com calma depois.**
+> Status: **BUG-14..BUG-19 + regressões pós-51957493193 corrigidos na branch `master` (CI `51960482614`) — aguardando reteste manual no RAL. `BUG-13` (chat) mantido adiado para trabalhar com calma depois.**
 
 - **[BUG-13] Chat completamente quebrado *(adiado — trabalhar com calma depois)***
   - Abrir o chat levanta a tela para cima, abre o teclado e fecha antes de conseguir digitar.
