@@ -146,6 +146,7 @@ public sealed class UniversalModUiSystem : ModSystem
             Main.mouseY = (int)VirtualCursor.Y;
             PlayerInput.MouseX = Main.mouseX;
             PlayerInput.MouseY = Main.mouseY;
+            PlayerInput.CacheMousePositionForZoom();
         }
         else if (_uiTouchHeld || _uiMouseLeftHeld || _uiMouseLeftPendingRelease || _injectLeftClickPulse || _injectRightClickPulse)
         {
@@ -153,6 +154,7 @@ public sealed class UniversalModUiSystem : ModSystem
             Main.mouseY = (int)_uiTouchPos.Y;
             PlayerInput.MouseX = Main.mouseX;
             PlayerInput.MouseY = Main.mouseY;
+            PlayerInput.CacheMousePositionForZoom();
         }
 
         if (_injectLeftClickPulse)

@@ -140,5 +140,6 @@ public sealed class InputInjector
         Main.mouseY = y;
         PlayerInput.MouseX = x;
         PlayerInput.MouseY = y;
+        PlayerInput.CacheMousePositionForZoom();
     }
 }

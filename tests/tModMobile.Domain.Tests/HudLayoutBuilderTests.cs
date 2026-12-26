@@ -429,6 +429,9 @@ public class HudLayoutBuilderTests
                         AssertInsideSafe(layout.Mount.HitRect, safe);
                         AssertInsideSafe(layout.ZoomIn.HitRect, safe);
                         AssertInsideSafe(layout.ZoomOut.HitRect, safe);
+                        AssertInsideSafe(layout.Backpack.HitRect, safe);
+                        AssertInsideSafe(layout.Pause.HitRect, safe);
+                        AssertInsideSafe(layout.Chat.HitRect, safe);
                         foreach (RectControl slot in layout.HotbarSlots)
                         {
                             AssertInsideSafe(slot.HitRect, safe);
@@ -577,12 +580,30 @@ public class HudLayoutBuilderTests
         Assert.Equal(HudControlId.Pause, HudLayoutBuilder.HitTestGameplay(twoCol, new PointF(twoCol.Pause.HitRect.X + 4f, twoCol.Pause.HitRect.Y + 4f)));
         Assert.Equal(HudControlId.Chat, HudLayoutBuilder.HitTestGameplay(twoCol, new PointF(twoCol.Chat.HitRect.X + 4f, twoCol.Chat.HitRect.Y + 4f)));
 
-        // Legacy orientations hide TwoColumns-only controls.
+        // Legacy orientations still expose Backpack, Pause, and Chat; only UseItem is TwoColumns-only.
         HudLayout horiz = BuildAt(2400f, 1080f, orientation: HotbarOrientation.Horizontal);
-        Assert.False(horiz.Backpack.IsVisible);
-        Assert.False(horiz.Pause.IsVisible);
-        Assert.False(horiz.Chat.IsVisible);
+        Assert.True(horiz.Backpack.IsVisible);
+        Assert.True(horiz.Pause.IsVisible);
+        Assert.True(horiz.Chat.IsVisible);
+        AssertInsideSafe(horiz.Backpack.HitRect, horiz.SafeArea);
+        AssertInsideSafe(horiz.Pause.HitRect, horiz.SafeArea);
+        AssertInsideSafe(horiz.Chat.HitRect, horiz.SafeArea);
+        Assert.Equal(HudControlId.Backpack, HudLayoutBuilder.HitTestGameplay(horiz, new PointF(horiz.Backpack.HitRect.X + 4f, horiz.Backpack.HitRect.Y + 4f)));
+        Assert.Equal(HudControlId.Pause, HudLayoutBuilder.HitTestGameplay(horiz, new PointF(horiz.Pause.HitRect.X + 4f, horiz.Pause.HitRect.Y + 4f)));
+        Assert.Equal(HudControlId.Chat, HudLayoutBuilder.HitTestGameplay(horiz, new PointF(horiz.Chat.HitRect.X + 4f, horiz.Chat.HitRect.Y + 4f)));
         Assert.Equal(0f, horiz.UseItem.HitRadius);
+
+        HudLayout vert = BuildAt(2400f, 1080f, orientation: HotbarOrientation.Vertical);
+        Assert.True(vert.Backpack.IsVisible);
+        Assert.True(vert.Pause.IsVisible);
+        Assert.True(vert.Chat.IsVisible);
+        AssertInsideSafe(vert.Backpack.HitRect, vert.SafeArea);
+        AssertInsideSafe(vert.Pause.HitRect, vert.SafeArea);
+        AssertInsideSafe(vert.Chat.HitRect, vert.SafeArea);
+        Assert.Equal(HudControlId.Backpack, HudLayoutBuilder.HitTestGameplay(vert, new PointF(vert.Backpack.HitRect.X + 4f, vert.Backpack.HitRect.Y + 4f)));
+        Assert.Equal(HudControlId.Pause, HudLayoutBuilder.HitTestGameplay(vert, new PointF(vert.Pause.HitRect.X + 4f, vert.Pause.HitRect.Y + 4f)));
+        Assert.Equal(HudControlId.Chat, HudLayoutBuilder.HitTestGameplay(vert, new PointF(vert.Chat.HitRect.X + 4f, vert.Chat.HitRect.Y + 4f)));
+        Assert.Equal(0f, vert.UseItem.HitRadius);
     }
 
     [Fact]

@@ -941,12 +941,19 @@ public sealed class MobileInventorySystem : ModSystem
     private static List<(string Label, Rectangle Rect, Action OnClick)> BuildTopTabs(MobileInventoryLayout layout)
     {
         RectF sec = layout.SecondaryPanelRect;
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
         int x = (int)MathF.Round(sec.X > 0 ? sec.X : TouchEngineSystem.CurrentSafeArea.X + 8);
         int y = (int)MathF.Round(sec.Y > 0 ? sec.Y : TouchEngineSystem.CurrentSafeArea.Y + 8);
-        int maxRight = (int)MathF.Round(TouchEngineSystem.CurrentSafeArea.Right);
-        int h = Math.Max(44, (int)MathF.Round(44f * TouchEngineSystem.CurrentResponsiveScale));
+        int safeRight = (int)MathF.Round(TouchEngineSystem.CurrentSafeArea.Right);
+        int h = Math.Max(44, (int)MathF.Round(44f * s));
         const int gap = 4;
         var list = new List<(string, Rectangle, Action)>();
+
+        int closeW = Math.Max(68, (int)MathF.Round(68f * s));
+        int configW = Math.Max(72, (int)MathF.Round(72f * s));
+        var closeRect = new Rectangle(safeRight - closeW, y, closeW, h);
+        var configRect = new Rectangle(closeRect.X - gap - configW, y, configW, h);
+        int maxRight = configRect.X - gap;
 
         void Add(string label, int w, Action onClick)
         {
@@ -967,6 +974,13 @@ public sealed class MobileInventorySystem : ModSystem
             Add("Jornada", 76, () => OpenTab(MobileInventoryTab.Journey));
         if (Main.netMode != 0)
             Add("Jogadores", 86, () => OpenTab(MobileInventoryTab.Players));
+
+        list.Add(("Config", configRect, MobileMainMenuSystem.OpenInWorldSettings));
+        list.Add(("Fechar", closeRect, () =>
+        {
+            Main.playerInventory = false;
+            SoundEngine.PlaySound(SoundID.MenuClose);
+        }));
 
         return list;
     }

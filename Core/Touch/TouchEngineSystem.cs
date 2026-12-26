@@ -218,7 +218,7 @@ public sealed class TouchEngineSystem : ModSystem
 
             HudBridge.UpdateLayoutAndVisibility(CurrentViewport, CurrentSafeArea, hudScale, config, ModeManager.IsTouchMode);
 
-            bool allowWorldClick = !HudBridge.IsGameplayHudVisible && !HudBridge.SuppressWorldClick;
+            bool allowWorldClick = !HudBridge.SuppressWorldClick;
             if (!target.Consumed)
             {
                 if (touchEvent.Phase == TouchPhase.Down &&
@@ -251,7 +251,26 @@ public sealed class TouchEngineSystem : ModSystem
         bool isGamepadIdle = PlayerInput.UsingGamepad && TouchBuffer.Count == 0 && Router.ActiveFingers.Count == 0;
         if (ModeManager.IsTouchMode && !isGamepadIdle)
         {
-            HudBridge.ApplyTick(CurrentViewport, CurrentResponsiveScale, config, ModeManager.IsTouchMode, Router.ActiveFingers, Gestures);
+            bool hasPrimary = Router.TryGetPrimaryUnclaimedFinger(out ActiveFinger primary);
+            bool hasWorldTouch = HudBridge.IsGameplayHudVisible &&
+                hasPrimary &&
+                primary.Owner == TouchLayer.World &&
+                !HudBridge.SuppressWorldClick;
+            bool worldQuickTap = HudBridge.IsGameplayHudVisible &&
+                hadQuickTap &&
+                !hasWorldTouch &&
+                !HudBridge.SuppressWorldClick;
+
+            HudBridge.ApplyTick(
+                CurrentViewport,
+                CurrentResponsiveScale,
+                config,
+                ModeManager.IsTouchMode,
+                Router.ActiveFingers,
+                Gestures,
+                hasWorldTouch: hasWorldTouch,
+                worldTouchScreen: hasWorldTouch ? primary.CurrentScreen : quickTapPos,
+                worldQuickTap: worldQuickTap);
             CurrentIntent = HudBridge.LastIntent;
 
             if (HudBridge.SuppressWorldClick)
@@ -260,35 +279,46 @@ public sealed class TouchEngineSystem : ModSystem
                 hadQuickTap = false;
             }
 
-            bool hasPrimary = Router.TryGetPrimaryUnclaimedFinger(out ActiveFinger primary);
-            if (hasPrimary && HudBridge.IsGameplayHudVisible && primary.Owner == TouchLayer.World)
-                hasPrimary = false;
-
             bool hasUiBlockingClaim =
                 Router.HasClaimedLayer(TouchLayer.Editor) ||
                 Router.HasClaimedLayer(TouchLayer.Map) ||
                 (Router.HasClaimedLayer(TouchLayer.Hud) && HudBridge.HasUiBlockingClaim);
 
-            if (!hasPrimary && hadQuickTap && !HudBridge.IsGameplayHudVisible && !HudBridge.SuppressWorldClick)
-                Injector.NotifyQuickTap(quickTapPos);
+            if (HudBridge.IsGameplayHudVisible)
+            {
+                HasUnclaimedWorldUse = false;
+                Injector.Update(
+                    hasPrimaryUnclaimed: false,
+                    primaryScreenPos: default,
+                    hasUiBlockingClaim: hasUiBlockingClaim,
+                    suppressWorldClick: HudBridge.SuppressWorldClick,
+                    aimStickOwnsCursor: true,
+                    suppressRightClick: HudBridge.SuppressRightClick,
+                    suppressUnclaimedMouseLeft: false);
+            }
+            else
+            {
+                if (!hasPrimary && hadQuickTap && !HudBridge.SuppressWorldClick)
+                    Injector.NotifyQuickTap(quickTapPos);
 
-            HasUnclaimedWorldUse =
-                (hasPrimary && primary.Owner == TouchLayer.World) ||
-                (!hasPrimary && hadQuickTap && !HudBridge.IsGameplayHudVisible && !HudBridge.SuppressWorldClick);
+                HasUnclaimedWorldUse =
+                    (hasPrimary && primary.Owner == TouchLayer.World) ||
+                    (!hasPrimary && hadQuickTap && !HudBridge.SuppressWorldClick);
 
-            Injector.Update(
-                hasPrimary,
-                primary.CurrentScreen,
-                hasUiBlockingClaim,
-                suppressWorldClick: HudBridge.SuppressWorldClick,
-                aimStickOwnsCursor: HudBridge.AimStickActive,
-                suppressRightClick: HudBridge.SuppressRightClick,
-                suppressUnclaimedMouseLeft: WorldClickGate.ShouldSuppressMouseLeft(
-                    ModeManager.IsTouchMode,
-                    CurrentIntent.UseItemHeld || CurrentIntent.AutoSwingPulse,
+                Injector.Update(
                     hasPrimary,
-                    hadQuickTap,
-                    UniversalModUiSystem.IsUiClickAuthorized));
+                    primary.CurrentScreen,
+                    hasUiBlockingClaim,
+                    suppressWorldClick: HudBridge.SuppressWorldClick,
+                    aimStickOwnsCursor: HudBridge.AimStickActive,
+                    suppressRightClick: HudBridge.SuppressRightClick,
+                    suppressUnclaimedMouseLeft: WorldClickGate.ShouldSuppressMouseLeft(
+                        ModeManager.IsTouchMode,
+                        CurrentIntent.UseItemHeld || CurrentIntent.AutoSwingPulse,
+                        hasPrimary,
+                        hadQuickTap,
+                        UniversalModUiSystem.IsUiClickAuthorized));
+            }
         }
         else
         {

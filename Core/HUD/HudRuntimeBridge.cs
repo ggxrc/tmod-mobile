@@ -30,6 +30,10 @@ public sealed class HudRuntimeBridge
     private PointF _aimStickScreenPos;
     private PointF _aimStickOffset;
     private PointF _lastAimDir = new(1f, 0f);
+    private float _lastAimMag = 0.6f;
+    private AimCursorMode _cursorMode = AimCursorMode.PrecisionTile;
+    private bool _hasPinnedWorldTarget;
+    private PointF _pinnedWorldTarget;
 
     private long? _grappleFingerId;
     private PointF _grappleOffset;
@@ -118,6 +122,12 @@ public sealed class HudRuntimeBridge
     public MovementStickLogic MoveStick => _moveStick;
     public bool AimStickActive => _aimStickFingerId.HasValue;
     public PointF AimStickOffset => _aimStickOffset;
+    public AimCursorMode CursorMode => _cursorMode;
+    public bool IsQuickAimMode => _cursorMode == AimCursorMode.QuickAim;
+    public bool HasAimCursor { get; private set; }
+    public PointF AimCursorWorldPos { get; private set; }
+    public PointF AimCursorScreenPos { get; private set; }
+    public bool AimCursorIsTileTarget { get; private set; }
     public bool GrapplePreviewActive { get; private set; }
     public PointF GrapplePreviewDir { get; private set; }
     public int LockedNpcIndex => _lockedNpcIndex;
@@ -149,8 +159,7 @@ public sealed class HudRuntimeBridge
         HudControlId.MapCloseX or
         HudControlId.Backpack or
         HudControlId.Pause or
-        HudControlId.Chat or
-        HudControlId.UseItem => true,
+        HudControlId.Chat => true,
         _ => false
     };
 
@@ -418,7 +427,10 @@ public sealed class HudRuntimeBridge
         MobileConfig config,
         bool isTouchMode,
         IReadOnlyCollection<ActiveFinger> activeFingers,
-        GestureRecognizer gestures)
+        GestureRecognizer gestures,
+        bool hasWorldTouch = false,
+        PointF worldTouchScreen = default,
+        bool worldQuickTap = false)
     {
         int worldFingerCount = 0;
         int mapFingerCount = 0;
@@ -488,6 +500,8 @@ public sealed class HudRuntimeBridge
         Player? player = (!Main.gameMenu && isTouchMode && config.Enabled) ? Main.LocalPlayer : null;
         if (player == null || (!IsGameplayHudVisible && !CanMoveInInventory))
         {
+            HasAimCursor = false;
+            AimCursorIsTileTarget = false;
             ModKeybindBridge.ReleaseOwnedKeys();
             ReleaseInjectedMouse();
             ClearDirectionalAndActionTriggers();
@@ -500,6 +514,8 @@ public sealed class HudRuntimeBridge
 
         if (!IsGameplayHudVisible && CanMoveInInventory)
         {
+            HasAimCursor = false;
+            AimCursorIsTileTarget = false;
             ModKeybindBridge.ReleaseOwnedKeys();
             SuppressWorldClick = true;
             SuppressRightClick = true;
@@ -608,17 +624,26 @@ public sealed class HudRuntimeBridge
         ModKeybindBridge.EndTick();
 
         Item? heldItem = player.HeldItem;
+        AimUseMode configuredAimMode = _sessionAimOverride ?? config.AimUseMode;
         EffectiveAimMode = ItemUseClassifier.ResolveEffectiveMode(
-            _sessionAimOverride ?? config.AimUseMode,
+            configuredAimMode,
             BuildItemUseFacts(heldItem));
         EffectiveAutoSwing = _sessionAutoSwing;
+
+        bool isTool = heldItem != null &&
+            (heldItem.pick > 0 || heldItem.axe > 0 || heldItem.hammer > 0 ||
+             heldItem.createTile >= 0 || heldItem.createWall >= 0);
+        float toolMaxDist = MathF.Max(160f, (Player.tileRangeX + 2) * 16f);
+        var playerCenter = new PointF(player.Center.X, player.Center.Y);
 
         float aimX = 0f;
         float aimY = 0f;
         bool useItemHeld = false;
         bool autoSwingPulse = false;
-        bool hasAimDirection = false;
-        PointF aimDir = default;
+        bool hasActiveStickAim = false;
+        bool hasActiveWorldAim = false;
+        PointF resolvedAimWorld = playerCenter;
+        bool resolvedIsTileTarget = false;
 
         if (_aimStickFingerId.HasValue)
         {
@@ -631,13 +656,18 @@ public sealed class HudRuntimeBridge
 
             if (!stick.InDeadzone)
             {
-                float len = MathF.Sqrt(stick.X * stick.X + stick.Y * stick.Y);
-                if (len > 0.001f)
-                {
-                    aimDir = new PointF(stick.X / len, stick.Y / len);
-                    _lastAimDir = aimDir;
-                    hasAimDirection = true;
-                }
+                AimCursorResolution res = AimCursorLogic.ResolveStickTarget(
+                    playerCenter,
+                    new PointF(stick.X, stick.Y),
+                    _cursorMode,
+                    isTool,
+                    toolMaxDist);
+                _lastAimDir = res.Direction;
+                _lastAimMag = res.Magnitude;
+                _hasPinnedWorldTarget = false;
+                resolvedAimWorld = res.WorldTarget;
+                resolvedIsTileTarget = res.IsTileSnapped;
+                hasActiveStickAim = true;
 
                 if (EffectiveAimMode == AimUseMode.AimAndUse && heldItem != null && heldItem.type > 0)
                 {
@@ -656,9 +686,47 @@ public sealed class HudRuntimeBridge
                 float len = toNpc.Length();
                 if (len > 0.001f)
                 {
-                    aimDir = new PointF(toNpc.X / len, toNpc.Y / len);
-                    _lastAimDir = aimDir;
-                    hasAimDirection = true;
+                    _lastAimDir = new PointF(toNpc.X / len, toNpc.Y / len);
+                    _lastAimMag = 1f;
+                    _hasPinnedWorldTarget = false;
+                    resolvedAimWorld = new PointF(Main.npc[_lockedNpcIndex].Center.X, Main.npc[_lockedNpcIndex].Center.Y);
+                    resolvedIsTileTarget = false;
+                    hasActiveStickAim = true;
+                }
+            }
+        }
+        else if ((hasWorldTouch || worldQuickTap) && !SuppressWorldClick)
+        {
+            PointF rawWorld = CoordinateMapper.ScreenToWorld(worldTouchScreen, vp);
+            AimCursorResolution res = AimCursorLogic.ResolveWorldTouchTarget(
+                playerCenter,
+                rawWorld,
+                _cursorMode,
+                isTool,
+                ResolveCurrentAimOrFacingDir(player));
+            _lastAimDir = res.Direction;
+            _lastAimMag = res.Magnitude;
+            if (_cursorMode == AimCursorMode.PrecisionTile)
+            {
+                _hasPinnedWorldTarget = true;
+                _pinnedWorldTarget = res.WorldTarget;
+            }
+            else
+            {
+                _hasPinnedWorldTarget = false;
+            }
+
+            resolvedAimWorld = res.WorldTarget;
+            resolvedIsTileTarget = res.IsTileSnapped;
+            hasActiveWorldAim = true;
+
+            if (heldItem != null && heldItem.type > 0 && configuredAimMode != AimUseMode.AimOnly)
+            {
+                useItemHeld = true;
+                if (EffectiveAutoSwing && !heldItem.autoReuse && !heldItem.channel &&
+                    player.itemAnimation == 0 && player.reuseDelay == 0)
+                {
+                    autoSwingPulse = true;
                 }
             }
         }
@@ -676,50 +744,74 @@ public sealed class HudRuntimeBridge
         }
 
         bool grappleFired = _grappleFiredThisTick;
-        bool interactPressed = _interactPressedThisTick;
-        bool smartCursorPressed = _smartCursorPressedThisTick;
+        bool interactHeld = HasFingerForControl(HudControlId.Interact) || _interactPressedThisTick;
         bool quickHealPressed = _quickHealPressedThisTick;
         bool quickManaPressed = _quickManaPressedThisTick;
         bool quickBuffPressed = _quickBuffPressedThisTick;
         bool quickMountPressed = _quickMountPressedThisTick;
         int selectedHotbarSlot = _pendingHotbarSlot;
 
-        // Cursor priority when multiple pulses coincide on the same tick: GrappleFired > Interact > AimStick.
+        // Cursor priority: GrappleFired > ActiveAimStick > ActiveWorldTouch > Interact(SmartInteract) > LockOn > Idle.
         PointF gDir = default;
+        PointF worldTarget;
+        bool targetIsTile = false;
         if (grappleFired)
         {
             gDir = NormalizeOrFallback(_grappleFireDir, ResolveCurrentAimOrFacingDir(player));
-            var worldTarget = new PointF(player.Center.X + gDir.X * 240f, player.Center.Y + gDir.Y * 240f);
-            WriteProjectedWorldCursor(worldTarget, vp);
+            worldTarget = new PointF(player.Center.X + gDir.X * 240f, player.Center.Y + gDir.Y * 240f);
         }
-        else if (interactPressed)
+        else if (hasActiveStickAim || hasActiveWorldAim)
         {
-            PointF worldTarget = (Main.SmartInteractX >= 0 && Main.SmartInteractY >= 0)
-                ? new PointF(Main.SmartInteractX * 16f + 8f, Main.SmartInteractY * 16f + 8f)
-                : new PointF(player.Center.X + player.direction * 32f, player.Center.Y);
-            WriteProjectedWorldCursor(worldTarget, vp);
+            worldTarget = resolvedAimWorld;
+            targetIsTile = resolvedIsTileTarget;
         }
-        else if ((AimStickActive && hasAimDirection || useItemButtonActive) && !SuppressWorldClick)
+        else if (interactHeld && Main.SmartInteractX >= 0 && Main.SmartInteractY >= 0)
         {
-            if (_lockedNpcIndex >= 0)
-            {
-                Vector2 npcCenter = Main.npc[_lockedNpcIndex].Center;
-                WriteProjectedWorldCursor(new PointF(npcCenter.X, npcCenter.Y), vp);
-            }
-            else
-            {
-                PointF dirToUse = hasAimDirection ? aimDir : ResolveCurrentAimOrFacingDir(player);
-                bool isTool = heldItem != null &&
-                    (heldItem.pick > 0 || heldItem.axe > 0 || heldItem.hammer > 0 ||
-                     heldItem.createTile >= 0 || heldItem.createWall >= 0);
-                float aimRadius = isTool ? 128f : 240f;
-                var worldTarget = new PointF(player.Center.X + dirToUse.X * aimRadius, player.Center.Y + dirToUse.Y * aimRadius);
-                WriteProjectedWorldCursor(worldTarget, vp);
-            }
+            worldTarget = new PointF(Main.SmartInteractX * 16f + 8f, Main.SmartInteractY * 16f + 8f);
+            targetIsTile = true;
         }
+        else if (_lockedNpcIndex >= 0)
+        {
+            Vector2 npcCenter = Main.npc[_lockedNpcIndex].Center;
+            worldTarget = new PointF(npcCenter.X, npcCenter.Y);
+        }
+        else
+        {
+            IdleCursorResolution idle = AimCursorLogic.ResolveIdleTarget(
+                playerCenter,
+                _lastAimDir,
+                _lastAimMag,
+                _cursorMode,
+                isTool,
+                _hasPinnedWorldTarget,
+                _pinnedWorldTarget,
+                moveLeft,
+                moveRight);
+            _lastAimDir = idle.Direction;
+            if (!idle.KeepPin)
+                _hasPinnedWorldTarget = false;
+            worldTarget = idle.WorldTarget;
+            targetIsTile = idle.IsTileSnapped;
+        }
+
+        PointF projectedScreen = WriteProjectedWorldCursor(worldTarget, vp);
+        HasAimCursor = true;
+        AimCursorWorldPos = worldTarget;
+        AimCursorScreenPos = projectedScreen;
+        AimCursorIsTileTarget = targetIsTile;
 
         TriggersSet current = PlayerInput.Triggers.Current;
         TriggersSet old = PlayerInput.Triggers.Old;
+
+        bool injectSmartCursor;
+        if (Main.cSmartCursorModeIsToggleAndNotHold)
+        {
+            injectSmartCursor = Main.SmartCursorIsUsed != IsQuickAimMode && !_prevInjectedSmartCursor;
+        }
+        else
+        {
+            injectSmartCursor = IsQuickAimMode;
+        }
 
         if (moveLeft || _prevInjectedLeft) { current.Left = moveLeft; old.Left = _prevInjectedLeft; }
         if (moveRight || _prevInjectedRight) { current.Right = moveRight; old.Right = _prevInjectedRight; }
@@ -727,30 +819,19 @@ public sealed class HudRuntimeBridge
         if (moveDown || _prevInjectedDown) { current.Down = moveDown; old.Down = _prevInjectedDown; }
         if (jumpHeld || _prevInjectedJump) { current.Jump = jumpHeld; old.Jump = _prevInjectedJump; }
         if (grappleFired || _prevInjectedGrapple) { current.Grapple = grappleFired; old.Grapple = _prevInjectedGrapple; }
-        if (smartCursorPressed || _prevInjectedSmartCursor) { current.SmartCursor = smartCursorPressed; old.SmartCursor = _prevInjectedSmartCursor; }
+        if (injectSmartCursor || _prevInjectedSmartCursor) { current.SmartCursor = injectSmartCursor; old.SmartCursor = _prevInjectedSmartCursor; }
         if (quickHealPressed || _prevInjectedQuickHeal) { current.QuickHeal = quickHealPressed; old.QuickHeal = _prevInjectedQuickHeal; }
         if (quickManaPressed || _prevInjectedQuickMana) { current.QuickMana = quickManaPressed; old.QuickMana = _prevInjectedQuickMana; }
         if (quickBuffPressed || _prevInjectedQuickBuff) { current.QuickBuff = quickBuffPressed; old.QuickBuff = _prevInjectedQuickBuff; }
         if (quickMountPressed || _prevInjectedQuickMount) { current.QuickMount = quickMountPressed; old.QuickMount = _prevInjectedQuickMount; }
 
-        if ((AimStickActive || useItemButtonActive) && !SuppressWorldClick)
+        if (useItemHeld && !SuppressWorldClick)
         {
-            if (useItemHeld)
-            {
-                Main.mouseLeft = true;
-                Main.mouseLeftRelease = !_prevInjectedAimUseHeld;
-                current.MouseLeft = true;
-                old.MouseLeft = _prevInjectedAimUseHeld;
-                _prevInjectedAimUseHeld = true;
-            }
-            else
-            {
-                Main.mouseLeft = false;
-                Main.mouseLeftRelease = true;
-                current.MouseLeft = false;
-                old.MouseLeft = _prevInjectedAimUseHeld;
-                _prevInjectedAimUseHeld = false;
-            }
+            Main.mouseLeft = true;
+            Main.mouseLeftRelease = !_prevInjectedAimUseHeld;
+            current.MouseLeft = true;
+            old.MouseLeft = _prevInjectedAimUseHeld;
+            _prevInjectedAimUseHeld = true;
         }
         else if (_prevInjectedAimUseHeld)
         {
@@ -761,7 +842,7 @@ public sealed class HudRuntimeBridge
             _prevInjectedAimUseHeld = false;
         }
 
-        if (interactPressed && !SuppressRightClick)
+        if (interactHeld && !SuppressRightClick)
         {
             Main.mouseRight = true;
             Main.mouseRightRelease = !_prevInjectedInteract;
@@ -784,7 +865,7 @@ public sealed class HudRuntimeBridge
         _prevInjectedDown = moveDown;
         _prevInjectedJump = jumpHeld;
         _prevInjectedGrapple = grappleFired;
-        _prevInjectedSmartCursor = smartCursorPressed;
+        _prevInjectedSmartCursor = injectSmartCursor;
         _prevInjectedQuickHeal = quickHealPressed;
         _prevInjectedQuickMana = quickManaPressed;
         _prevInjectedQuickBuff = quickBuffPressed;
@@ -808,8 +889,8 @@ public sealed class HudRuntimeBridge
             GrappleFired: grappleFired,
             GrappleAimX: gDir.X,
             GrappleAimY: gDir.Y,
-            InteractPressed: interactPressed,
-            SmartCursorPressed: smartCursorPressed,
+            InteractPressed: interactHeld,
+            SmartCursorPressed: injectSmartCursor,
             LockOnPressed: false,
             QuickHealPressed: quickHealPressed,
             QuickManaPressed: quickManaPressed,
@@ -839,6 +920,12 @@ public sealed class HudRuntimeBridge
         _aimStickFingerId = null;
         _aimStickScreenPos = default;
         _aimStickOffset = default;
+        _hasPinnedWorldTarget = false;
+        _pinnedWorldTarget = default;
+        HasAimCursor = false;
+        AimCursorWorldPos = default;
+        AimCursorScreenPos = default;
+        AimCursorIsTileTarget = false;
         _grappleFingerId = null;
         _grappleOffset = default;
         _grappleDragged = false;
@@ -947,6 +1034,9 @@ public sealed class HudRuntimeBridge
                 break;
 
             case HudControlId.Interact:
+                _interactPressedThisTick = true;
+                break;
+
             case HudControlId.SmartCursor:
             case HudControlId.LockOn:
             case HudControlId.AimModeToggle:
@@ -1043,6 +1133,7 @@ public sealed class HudRuntimeBridge
                 GrapplePreviewActive = false;
                 break;
 
+            case HudControlId.Interact:
             case HudControlId.UseItem:
                 break;
 
@@ -1087,12 +1178,13 @@ public sealed class HudRuntimeBridge
                 HotbarExpanded = !HotbarExpanded;
                 break;
 
-            case HudControlId.Interact:
-                _interactPressedThisTick = true;
-                break;
-
             case HudControlId.SmartCursor:
+                _cursorMode = _cursorMode == AimCursorMode.PrecisionTile
+                    ? AimCursorMode.QuickAim
+                    : AimCursorMode.PrecisionTile;
+                _hasPinnedWorldTarget = false;
                 _smartCursorPressedThisTick = true;
+                ShowStatusLabel(_cursorMode == AimCursorMode.QuickAim ? "Mira rápida (○)" : "Bloco por bloco (+)");
                 break;
 
             case HudControlId.LockOn:
@@ -1370,6 +1462,15 @@ public sealed class HudRuntimeBridge
 
     private PointF ResolveCurrentAimOrFacingDir(Player? player)
     {
+        if (HasAimCursor && player != null)
+        {
+            float dx = AimCursorWorldPos.X - player.Center.X;
+            float dy = AimCursorWorldPos.Y - player.Center.Y;
+            float len = MathF.Sqrt(dx * dx + dy * dy);
+            if (len > 0.001f)
+                return new PointF(dx / len, dy / len);
+        }
+
         if (MathF.Abs(_lastAimDir.X) > 0.001f || MathF.Abs(_lastAimDir.Y) > 0.001f)
             return _lastAimDir;
 
@@ -1403,15 +1504,21 @@ public sealed class HudRuntimeBridge
             IsTorch: isTorch);
     }
 
-    private static void WriteProjectedWorldCursor(PointF worldTarget, ViewportSnapshot vp)
+    private static PointF WriteProjectedWorldCursor(PointF worldTarget, ViewportSnapshot vp)
     {
         PointF screen = CoordinateMapper.WorldToScreen(worldTarget, vp);
-        int sx = (int)MathF.Round(screen.X);
-        int sy = (int)MathF.Round(screen.Y);
+        float maxX = MathF.Max(0f, vp.ScreenWidth - 1f);
+        float maxY = MathF.Max(0f, vp.ScreenHeight - 1f);
+        float cx = float.IsFinite(screen.X) ? Math.Clamp(screen.X, 0f, maxX) : maxX * 0.5f;
+        float cy = float.IsFinite(screen.Y) ? Math.Clamp(screen.Y, 0f, maxY) : maxY * 0.5f;
+        int sx = (int)MathF.Round(cx);
+        int sy = (int)MathF.Round(cy);
         Main.mouseX = sx;
         Main.mouseY = sy;
         PlayerInput.MouseX = sx;
         PlayerInput.MouseY = sy;
+        PlayerInput.CacheMousePositionForZoom();
+        return new PointF(cx, cy);
     }
 
     private static PointF ClampOffset(float dx, float dy, float maxRadius)

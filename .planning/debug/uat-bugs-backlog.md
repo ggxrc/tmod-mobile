@@ -46,3 +46,34 @@
 ## Corrigido anteriormente
 
 - ~~Crash no carregamento (`SDL Error: Unknown touch finger` / `ArgumentException: '104' cannot be greater than -104`)~~ — corrigido em `3e48f0f` (CI `51867345578`).
+
+
+---
+
+## Leva 2 — UAT Manual (pós-CI `51937545843`, 2026-12-26)
+
+> Status: **corrigido em lote na branch `master` — aguardando reteste manual no RAL**.
+
+- **[BUG-06] Sem forma de acessar o inventário (e de lá acessar as configurações)**
+  - Não há botão/caminho acessível na tela de gameplay para abrir o inventário e, a partir dele, chegar às configurações.
+
+- **[BUG-07] Compatibilidade com Terraria Overhaul — mira faz o personagem olhar para um lado só**
+  - Com o *Terraria Overhaul* ativo, certas interações não funcionam como esperado: ao usar a mira, o personagem fica olhando para um lado só em vez de acompanhar a direção da mira.
+
+- **[BUG-08] Cursor segue o dedo mesmo sobre a HUD (ex.: personagem olhando para baixo)**
+  - Mesmo tocando em botões/controles da HUD (sem interagir com o mundo), o cursor acompanha a posição do dedo, podendo fazer o personagem olhar para baixo/direção do botão. (Pode ter influência do *Terraria Overhaul*, mas vale isolar na origem.)
+
+- **[BUG-09] Gancho (grapple) não atira na direção desejada**
+  - Em consequência do problema da mira (`BUG-07`/`BUG-08`), o gancho não é disparado na direção pretendida pelo jogador.
+
+- **[BUG-10] Cursor não fica atrelado à mira**
+  - Diferente do Terraria Mobile, o cursor visual não acompanha a mira (embora a mira ainda funcione).
+
+- **[BUG-11] Modos de mira do Terraria Mobile ausentes / incompletos**
+  - No Terraria Mobile a mira possui dois modos:
+    1. **Bloco por bloco** (ícone `+`) — precisão de tile.
+    2. **Mira rápida** (ícone círculo) — alcance mais curto e ágil.
+  - Deve ser possível direcionar tanto **tocando na tela** (semelhante ao mouse) quanto usando o **direcional de mira**.
+
+- **[BUG-12] Botão de clique direito (Interagir) não mantém o clique ao segurar**
+  - Segurar o botão de clique direito não mantém o pressionamento contínuo (comportamento anormal / apenas pulso).

@@ -229,6 +229,19 @@ public sealed class MobileMainMenuSystem : ModSystem
 
     public static void CancelContext() => ResetContext();
 
+    public static void OpenInWorldSettings()
+    {
+        if (Main.dedServ || Main.gameMenu)
+            return;
+
+        Main.playerInventory = false;
+        Main.ingameOptionsWindow = true;
+        SettingsReturn.Enter(SettingsOriginKind.Pause, _settingsCategoryIndex, ScrollPhysics.Position);
+        _inWorldSettingsView = true;
+        ScrollPhysics.Reset();
+        SoundEngine.PlaySound(SoundID.MenuOpen);
+    }
+
     public static void ResetContext()
     {
         _contextToken++;

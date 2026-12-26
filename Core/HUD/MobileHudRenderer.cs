@@ -62,6 +62,7 @@ public static class MobileHudRenderer
         BeginPointClamp(spriteBatch);
         try
         {
+            DrawAimCursor(spriteBatch, atlas, bridge, vp, s, idleAlpha);
             DrawMovementStick(spriteBatch, atlas, layout, bridge, idleAlpha, pressedAlpha);
             DrawGrapplePreview(spriteBatch, atlas, player, bridge, vp, s, idleAlpha, pressedAlpha);
             DrawLockOnReticle(spriteBatch, atlas, bridge, vp, s, idleAlpha);
@@ -119,6 +120,7 @@ public static class MobileHudRenderer
         BeginPointClamp(spriteBatch);
         try
         {
+            DrawAimCursor(spriteBatch, atlas, bridge, vp, s, idleAlpha);
             DrawMovementStick(spriteBatch, atlas, layout, bridge, idleAlpha, pressedAlpha);
 
             // Right stick visible in rest/idle state (never active in inventory).
@@ -578,6 +580,56 @@ public static class MobileHudRenderer
         }
     }
 
+    private static void DrawAimCursor(
+        SpriteBatch spriteBatch,
+        Texture2D atlas,
+        HudRuntimeBridge bridge,
+        ViewportSnapshot vp,
+        float s,
+        float idleAlpha)
+    {
+        if (!bridge.HasAimCursor || bridge.GrapplePreviewActive || vp.ScreenWidth <= 0f || vp.ScreenHeight <= 0f)
+            return;
+
+        PointF pos = bridge.AimCursorScreenPos;
+        float alpha = MathF.Max(0.85f, MathF.Min(1.0f, idleAlpha + 0.25f));
+        Color tint = (bridge.LastIntent.UseItemHeld || bridge.AimStickActive)
+            ? GoldBright * alpha
+            : GlyphLight * alpha;
+        Color outline = BevelDark * alpha;
+
+        if (bridge.IsQuickAimMode)
+        {
+            int diam = Math.Max(14, (int)MathF.Round(26f * s));
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBorder, CenteredRect(pos.X, pos.Y, diam + 2, diam + 2), outline * 0.7f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBorder, CenteredRect(pos.X, pos.Y, diam, diam), tint);
+            int dot = Math.Max(2, (int)MathF.Round(3f * s));
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(pos.X, pos.Y, dot + 2, dot + 2), outline);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(pos.X, pos.Y, dot, dot), tint);
+            return;
+        }
+
+        if (bridge.AimCursorIsTileTarget)
+        {
+            float zoom = float.IsFinite(vp.CameraZoom) && vp.CameraZoom > 0.01f ? vp.CameraZoom : 1f;
+            int tilePx = Math.Max(8, (int)MathF.Round(16f * zoom));
+            int border = Math.Max(1, (int)MathF.Round(1.5f * s));
+            Rectangle tileRect = CenteredRect(pos.X, pos.Y, tilePx, tilePx);
+            Color boxCol = tint * 0.65f;
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, new Rectangle(tileRect.X, tileRect.Y, tileRect.Width, border), boxCol);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, new Rectangle(tileRect.X, tileRect.Bottom - border, tileRect.Width, border), boxCol);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, new Rectangle(tileRect.X, tileRect.Y, border, tileRect.Height), boxCol);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, new Rectangle(tileRect.Right - border, tileRect.Y, border, tileRect.Height), boxCol);
+        }
+
+        int len = Math.Max(10, (int)MathF.Round(20f * s));
+        int thick = Math.Max(2, (int)MathF.Round(2.5f * s));
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(pos.X, pos.Y, len + 2, thick + 2), outline);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(pos.X, pos.Y, thick + 2, len + 2), outline);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(pos.X, pos.Y, len, thick), tint);
+        DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(pos.X, pos.Y, thick, len), tint);
+    }
+
     private static void DrawGrapplePreview(
         SpriteBatch spriteBatch,
         Texture2D atlas,
@@ -685,30 +737,31 @@ public static class MobileHudRenderer
         float interactIdle = ControlIdleAlpha(bridge, HudControlId.Interact, idleAlpha);
         DrawCircleGlyphButton(spriteBatch, atlas, layout.Interact, bridge.IsControlPressed(HudControlId.Interact), false, HudAtlasMap.GlyphInteract, interactIdle, ControlPressedAlpha(interactIdle));
 
-        // Smart Cursor: TextureAssets.SmartDig when loaded, else GlyphSmartCursor fallback.
+        // Smart Cursor / Aim Mode: '+' (bloco por bloco) vs '○' (mira rápida).
         bool smartPressed = bridge.IsControlPressed(HudControlId.SmartCursor);
-        bool smartActive = Main.SmartCursorIsUsed;
+        bool smartActive = bridge.IsQuickAimMode;
         float smartIdle = ControlIdleAlpha(bridge, HudControlId.SmartCursor, idleAlpha);
         float smartFill = smartPressed ? ControlPressedAlpha(smartIdle) : smartIdle;
         float smartBorder = MathF.Min(1.0f, smartFill + 0.20f);
         Rectangle smartRect = ToCircleRect(layout.SmartCursor);
         DrawCircleBase(spriteBatch, atlas, smartRect, smartFill, smartBorder, smartActive);
 
-        Texture2D? smartDigTex = TryGetLoadedAsset(TextureAssets.SmartDig);
-        if (smartDigTex != null)
+        float iconMult = smartPressed ? PressedIconScale : 1.0f;
+        Color glyphTint = smartActive ? GoldBright * MathF.Max(0.95f, smartBorder) : GlyphLight * smartFill;
+        if (smartActive)
         {
-            float iconMult = smartPressed ? PressedIconScale : 1.0f;
-            float maxSide = smartRect.Width * 0.58f * iconMult;
-            float texScale = MathF.Min(maxSide / Math.Max(1, smartDigTex.Width), maxSide / Math.Max(1, smartDigTex.Height));
-            Vector2 pos = new(smartRect.Center.X, smartRect.Center.Y);
-            Vector2 origin = new(smartDigTex.Width * 0.5f, smartDigTex.Height * 0.5f);
-            Color iconColor = smartActive ? GoldBright * MathF.Max(0.95f, smartBorder) : Color.White * smartFill;
-            spriteBatch.Draw(smartDigTex, pos, null, iconColor, 0f, origin, texScale, SpriteEffects.None, 0f);
+            int ringSize = Math.Max(10, (int)MathF.Round(smartRect.Width * 0.44f * iconMult));
+            Rectangle ringRect = CenteredRect(smartRect.Center.X, smartRect.Center.Y, ringSize, ringSize);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBorder, ringRect, glyphTint);
+            int dotSize = Math.Max(2, (int)MathF.Round(3f * s));
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(smartRect.Center.X, smartRect.Center.Y, dotSize, dotSize), glyphTint);
         }
         else
         {
-            Color glyphTint = smartActive ? GoldBright * MathF.Max(0.95f, smartBorder) : GlyphLight * smartFill;
-            DrawCenteredSprite(spriteBatch, atlas, HudAtlasMap.GlyphSmartCursor, smartRect, 0.52f * (smartPressed ? PressedIconScale : 1.0f), glyphTint);
+            int arm = Math.Max(8, (int)MathF.Round(smartRect.Width * 0.42f * iconMult));
+            int thick = Math.Max(2, (int)MathF.Round(2.5f * s));
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(smartRect.Center.X, smartRect.Center.Y, arm, thick), glyphTint);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, CenteredRect(smartRect.Center.X, smartRect.Center.Y, thick, arm), glyphTint);
         }
 
         float lockIdle = ControlIdleAlpha(bridge, HudControlId.LockOn, idleAlpha);

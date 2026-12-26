@@ -200,6 +200,10 @@ public static class HudLayoutBuilder
         // Hotbar (D-09, D-10, 06-UI-SPEC): TwoColumns 2x5 (GridMetrics) or legacy Horizontal/Vertical (48s + 4s gap).
         var slots = new RectControl[HotbarSlotCount];
         RectControl hotbarCollapse;
+        RectControl legacyBackpack;
+        RectControl legacyPause;
+        RectControl legacyChat;
+        float legacySideBtnBottom = 0f;
         bool isVertical = hotbarOrientation == HotbarOrientation.Vertical;
         bool isTwoColumns = hotbarOrientation == HotbarOrientation.TwoColumns;
 
@@ -408,6 +412,15 @@ public static class HudLayoutBuilder
                 ? new RectF(chevX, chevY, slotSize, chevronShort)
                 : new RectF(chevX, chevY, chevronShort, slotSize);
             hotbarCollapse = new RectControl(HudControlId.HotbarCollapseToggle, chevRect, chevRect, true);
+
+            float sideBtnSize = MathF.Max(minTactile, MathF.Min(48f * baseScale, slotSize));
+            float sideGap = MathF.Max(4f * baseScale, slotGap);
+            float sideX = isVertical ? safe.X + slotSize + sideGap : safe.X;
+            float sideY = isVertical ? safe.Y : safe.Y + slotSize + sideGap;
+            legacyBackpack = SquareControl(HudControlId.Backpack, sideX, sideY, sideBtnSize);
+            legacyPause = SquareControl(HudControlId.Pause, sideX + sideBtnSize + sideGap, sideY, sideBtnSize);
+            legacyChat = SquareControl(HudControlId.Chat, sideX + 2f * (sideBtnSize + sideGap), sideY, sideBtnSize);
+            legacySideBtnBottom = sideY + sideBtnSize;
         }
 
         // Movement stick (D-01): 168dp base (r=84), 64dp thumb (r=32), 72dp drag, 104dp fixed hit.
@@ -418,7 +431,7 @@ public static class HudLayoutBuilder
         var moveStick = new CircleControl(HudControlId.MoveStick, moveCenter, 84f * s, 104f * s);
         float zoneLeft = isVertical ? safe.X + 56f * s : safe.X;
         float zoneRight = MathF.Max(zoneLeft, screenW * 0.45f);
-        float zoneTop = screenH * 0.42f;
+        float zoneTop = isVertical ? screenH * 0.42f : MathF.Max(screenH * 0.42f, legacySideBtnBottom + 4f);
         var moveDynamicZone = new RectF(zoneLeft, zoneTop, zoneRight - zoneLeft, MathF.Max(0f, screenH - zoneTop));
 
         // Aim/Use stick and Action Arc (D-03, D-04, D-12, D-13) matching 02-UI-SPEC.md offsets.
@@ -501,7 +514,10 @@ public static class HudLayoutBuilder
             Mount: mount,
             ZoomIn: zoomIn,
             ZoomOut: zoomOut,
-            MapCloseX: mapCloseX);
+            MapCloseX: mapCloseX,
+            Backpack: legacyBackpack,
+            Pause: legacyPause,
+            Chat: legacyChat);
     }
 
     public static HudControlId HitTestGameplay(HudLayout layout, PointF pos)
