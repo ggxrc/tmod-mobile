@@ -79,6 +79,10 @@ Recent decisions affecting current work:
 
 None yet.
 
+### Roadmap Evolution
+
+- Phase 7 added: Mod UI Polish, Window Centering & Integrated Layout Editor
+
 ### Blockers/Concerns
 
 - **Phase 1 verification items:** Confirm exact headless `dotnet tModLoader.dll -build` output behavior on `ubuntu-latest` (no GPU; `xvfb-run` fallback if needed) and verify live on `SM-A736B` how RALauncher's `renderscale` and `androidfix` interact with `SDL_FINGER*` coordinates and `SDL_HINT_TOUCH_MOUSE_EVENTS`.
