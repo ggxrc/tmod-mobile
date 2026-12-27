@@ -290,9 +290,8 @@ public static class MobileHudRenderer
             if (TextureAssets.Buff != null && parsed.VanillaId > 0 && parsed.VanillaId < TextureAssets.Buff.Length)
             {
                 Asset<Texture2D>? asset = TextureAssets.Buff[parsed.VanillaId];
-                if (asset != null && !asset.IsLoaded)
-                    Main.instance.LoadBuff(parsed.VanillaId);
-                asset = TextureAssets.Buff[parsed.VanillaId];
+                if (asset != null && !asset.IsLoaded && !string.IsNullOrEmpty(asset.Name))
+                    Main.Assets.Request<Texture2D>(asset.Name, AssetRequestMode.AsyncLoad);
                 tex = TryGetLoadedAsset(asset);
             }
         }
@@ -310,9 +309,8 @@ public static class MobileHudRenderer
                 TextureAssets.Buff != null && mb.Type > 0 && mb.Type < TextureAssets.Buff.Length)
             {
                 Asset<Texture2D>? asset = TextureAssets.Buff[mb.Type];
-                if (asset != null && !asset.IsLoaded)
-                    Main.instance.LoadBuff(mb.Type);
-                asset = TextureAssets.Buff[mb.Type];
+                if (asset != null && !asset.IsLoaded && !string.IsNullOrEmpty(mb.Texture))
+                    ModContent.RequestIfExists<Texture2D>(mb.Texture, out _, AssetRequestMode.AsyncLoad);
                 tex = TryGetLoadedAsset(asset);
             }
         }

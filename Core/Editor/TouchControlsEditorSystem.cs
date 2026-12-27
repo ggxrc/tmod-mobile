@@ -1943,9 +1943,8 @@ public sealed class TouchControlsEditorSystem : ModSystem
             if (TextureAssets.Buff != null && entry.VanillaId > 0 && entry.VanillaId < TextureAssets.Buff.Length)
             {
                 Asset<Texture2D>? asset = TextureAssets.Buff[entry.VanillaId];
-                if (asset != null && !asset.IsLoaded)
-                    Main.instance.LoadBuff(entry.VanillaId);
-                asset = TextureAssets.Buff[entry.VanillaId];
+                if (asset != null && !asset.IsLoaded && !string.IsNullOrEmpty(asset.Name))
+                    Main.Assets.Request<Texture2D>(asset.Name, AssetRequestMode.AsyncLoad);
                 tex = asset != null && asset.IsLoaded ? asset.Value : null;
             }
         }

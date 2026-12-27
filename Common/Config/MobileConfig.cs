@@ -75,7 +75,7 @@ public class MobileConfig : ModConfig
 
     [Header("Editor de Layout")]
     [Newtonsoft.Json.JsonIgnore]
-    [Label("Editor de Layout")]
+    [ShowDespiteJsonIgnore]
     [CustomModConfigItem(typeof(Core.Editor.OpenLayoutEditorConfigElement))]
     public bool OpenLayoutEditor { get; set; } = false;
 
