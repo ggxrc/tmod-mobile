@@ -12,7 +12,6 @@ using Terraria.GameContent;
 using Terraria.GameContent.UI.Elements;
 using Terraria.GameInput;
 using Terraria.ModLoader;
-using Terraria.ModLoader.Config.UI;
 using Terraria.UI;
 using tModMobile.Common.Config;
 using tModMobile.Core.Editor;
@@ -34,10 +33,16 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         typeof(Main).GetField("_uiScaleMatrix", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
     private static readonly MethodInfo? UiScaleSetMethod =
         typeof(Main).GetProperty(nameof(Main.UIScale), BindingFlags.Static | BindingFlags.Public)?.SetMethod;
+    private static readonly Type? UiModConfigType =
+        typeof(Main).Assembly.GetType("Terraria.ModLoader.Config.UI.UIModConfig");
+    private static readonly Type? BooleanElementType =
+        typeof(Main).Assembly.GetType("Terraria.ModLoader.Config.UI.BooleanElement");
     private static readonly FieldInfo? ModConfigMessageField =
-        typeof(UIModConfig).GetField("message", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        UiModConfigType?.GetField("message", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
     private static readonly MethodInfo? BooleanElementDrawSelfMethod =
-        typeof(BooleanElement).GetMethod("DrawSelf", BindingFlags.Instance | BindingFlags.NonPublic);
+        BooleanElementType?.GetMethod("DrawSelf", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo? MainMhField =
+        typeof(Main).GetField("mH", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
     private static readonly FieldInfo? MinimapLeftOffsetField =
         typeof(Main).GetField("_minimapTopRightAnchorOffsetTowardsLeft", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
     private static readonly FieldInfo? MinimapBottomOffsetField =
@@ -331,13 +336,14 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         {
             cursor.Remove();
             cursor.Emit(OpCodes.Ldarg_0);
-            cursor.EmitDelegate<Func<BooleanElement, float>>(ComputeBooleanLabelRightOffset);
+            cursor.EmitDelegate<Func<object, float>>(ComputeBooleanLabelRightOffset);
         }
     }
 
-    private static float ComputeBooleanLabelRightOffset(BooleanElement element)
+    private static float ComputeBooleanLabelRightOffset(object element)
     {
-        string text = element.Value ? Lang.menu[126].Value : Lang.menu[124].Value;
+        bool on = element.GetType().GetProperty("Value", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(element) is true;
+        string text = on ? Lang.menu[126].Value : Lang.menu[124].Value;
         float textW = FontAssets.ItemStack.Value.MeasureString(text).X * 0.8f;
         return MathF.Max(60f, textW + 40f);
     }
@@ -350,7 +356,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             Main.mapStyle == 1 &&
             !TouchControlsEditorSystem.ActiveProfileForHud.Minimap.Enabled)
         {
-            Main.mH = 0;
+            MainMhField?.SetValue(null, 0);
             PlayerInput.SetZoom_UI();
             return;
         }
@@ -656,7 +662,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         var bottomButtons = new List<UIElement>();
         if (spec.EnlargeBottomButtons)
         {
-            UIElement? messagePanel = state is UIModConfig ? ModConfigMessageField?.GetValue(state) as UIElement : null;
+            UIElement? messagePanel = UiModConfigType != null && UiModConfigType.IsInstanceOfType(state) ? ModConfigMessageField?.GetValue(state) as UIElement : null;
             CollectBottomButtons(state, bottomButtons, messagePanel);
         }
 
