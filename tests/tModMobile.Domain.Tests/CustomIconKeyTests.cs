@@ -101,7 +101,7 @@ public class CustomIconKeyTests
     public void ScoreSuggestion_PrioritizesOwnerModThenExactThenSubstring()
     {
         int sameModExact = CustomButtonVisuals.ScoreSuggestion("CalamityMod", "Rage Mode", "CalamityMod", "Rage");
-        int sameModPartial = CustomButtonVisuals.ScoreSuggestion("CalamityMod", "Adrenaline", "CalamityMod", "Adrenaline Potion");
+        int sameModPartial = CustomButtonVisuals.ScoreSuggestion("CalamityMod", "Adrenaline", "CalamityMod", "AdrenalinePotion");
         int otherModExact = CustomButtonVisuals.ScoreSuggestion("CalamityMod", "Rage Mode", "Vanilla", "Rage");
         int otherModNone = CustomButtonVisuals.ScoreSuggestion("CalamityMod", "Rage Mode", "Vanilla", "Copper Shortsword");
 
