@@ -141,18 +141,24 @@ public static class ModKeybindBridge
 public sealed class TouchControlsEditorSystem : ModSystem
 {
     private const string SaveFileName = "tModMobile_layouts.json";
-    private static readonly string[] PresetColorHexes =
-    {
-        "#D7E1F0", "#F5C542", "#4A90E2", "#28753E", "#B53342", "#9B59B6"
-    };
 
-    private static readonly HudControlId[] PaletteBuiltInControls =
+    private static readonly Color NavyBg = new(29, 37, 68);
+    private static readonly Color GoldAccent = new(0xF5, 0xC5, 0x42);
+    private static readonly Color BorderLight = new(0xD7, 0xE1, 0xF0);
+    private static readonly Color TextLight = new(0xF2, 0xF6, 0xFC);
+    private static readonly Color DangerRed = new(0xB5, 0x33, 0x42);
+    private static readonly Color ConflictRed = new(0xD9, 0x4A, 0x4A);
+
+    private static readonly HudControlId[] CatalogHudControls =
     {
+        HudControlId.MoveStick,
+        HudControlId.AimStick,
         HudControlId.Jump,
         HudControlId.Grapple,
         HudControlId.Interact,
         HudControlId.SmartCursor,
         HudControlId.LockOn,
+        HudControlId.UseItem,
         HudControlId.AimModeToggle,
         HudControlId.AutoSwingToggle,
         HudControlId.QuickHeal,
@@ -161,33 +167,84 @@ public sealed class TouchControlsEditorSystem : ModSystem
         HudControlId.Mount,
         HudControlId.ZoomIn,
         HudControlId.ZoomOut,
+        HudControlId.Backpack,
+        HudControlId.Pause,
+        HudControlId.Chat,
         HudControlId.CycleProfile
     };
+
+    private enum TextEditTarget
+    {
+        None = 0,
+        ProfileName = 1,
+        CustomLabel = 2,
+        CatalogSearch = 3
+    }
+
+    private enum SliderKind
+    {
+        None = 0,
+        Scale = 1,
+        Opacity = 2
+    }
+
+    private enum CatalogTab
+    {
+        HudMobile = 0,
+        Vanilla = 1,
+        Mods = 2
+    }
+
+    private readonly record struct EditorButton(
+        string Label,
+        Rectangle Rect,
+        Action OnClick,
+        bool Active = false,
+        bool Destructive = false);
+
+    private readonly record struct SliderRect(SliderKind Kind, string Label, Rectangle Track, float Value, float Min, float Max);
 
     public static LayoutProfileCollection Profiles { get; private set; } = LayoutProfileStore.CreateDefaultCollection();
     public static EditorSessionState Session { get; } = new();
     public static bool IsEditorOpen => Session.IsOpen;
     public static LayoutProfile ActiveProfileForHud => Session.IsOpen ? Session.WorkingCopy : Profiles.ActiveProfile;
 
-    private static bool _paletteOpen;
-    private static int _paletteCategory; // 0 = Controles, 1 = Atalhos de Mods
-    private static bool _resetConfirmOpen;
-    private static bool _isRenamingProfile;
-    private static bool _isEditingCustomLabel;
-    private static string _textEditBuffer = string.Empty;
     private static bool _hasProtectedReadError;
+    private static bool _resetConfirmOpen;
+    private static bool _profileMenuOpen;
+    private static bool _drawerOpen = true;
+    private static bool _drawerOnLeft;
+    private static int _drawerTab; // 0 = Catálogo, 1 = Inspetor
+    private static CatalogTab _catalogTab = CatalogTab.HudMobile;
+    private static int _catalogPage;
+    private static string _catalogSearch = string.Empty;
+    private static bool _drawerSearchFocused;
+    private static bool _rebindMode;
+    private static TextEditTarget _textEditTarget = TextEditTarget.None;
+    private static string _textEditBuffer = string.Empty;
+    private static SliderKind _activeSlider = SliderKind.None;
+    private static long? _activeSliderFingerId;
     private static string? _statusBanner;
     private static long _statusBannerExpiresAtMs;
-    private static long? _panelDragFingerId;
-    private static PointF _panelDragLastPos;
-    private static float _panelOffsetX;
-    private static float _panelOffsetY;
-    private static int _keybindPage;
-    private static int _controlsPage;
-
-    private readonly record struct EditorButton(string Label, Rectangle Rect, Action OnClick, bool Active = false, bool Destructive = false, string? AccessibleName = null);
 
     private static string SaveFilePath => Path.Combine(Main.SavePath, SaveFileName);
+
+    public static HashSet<string> GetActiveModNames()
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        Mod[]? mods = ModLoader.Mods;
+        if (mods == null)
+            return set;
+
+        for (int i = 0; i < mods.Length; i++)
+        {
+            string? name = mods[i]?.Name;
+            if (!string.IsNullOrWhiteSpace(name) && !string.Equals(name, "ModLoader", StringComparison.Ordinal))
+                set.Add(name);
+        }
+
+        return set;
+    }
 
     public override void Load()
     {
@@ -195,6 +252,14 @@ public sealed class TouchControlsEditorSystem : ModSystem
             return;
 
         LoadProfiles();
+    }
+
+    public override void OnWorldLoad()
+    {
+        if (Main.dedServ || Session.IsOpen)
+            return;
+
+        AutoSelectBestProfile();
     }
 
     public override void Unload()
@@ -209,7 +274,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
     public override void PostUpdateInput()
     {
-        if (Main.dedServ || !Session.IsOpen || (!_isRenamingProfile && !_isEditingCustomLabel))
+        if (Main.dedServ || !Session.IsOpen || _textEditTarget == TextEditTarget.None)
             return;
 
         if (Main.inputTextEscape)
@@ -225,6 +290,12 @@ public sealed class TouchControlsEditorSystem : ModSystem
         }
 
         _textEditBuffer = Main.GetInputText(_textEditBuffer);
+        if (_textEditTarget == TextEditTarget.CatalogSearch)
+        {
+            _catalogSearch = _textEditBuffer;
+            _catalogPage = 0;
+        }
+
         if (!UniversalModUiSystem.TextOwner.IsComposing)
             UniversalModUiSystem.TextOwner.CommitText(_textEditBuffer);
     }
@@ -234,6 +305,17 @@ public sealed class TouchControlsEditorSystem : ModSystem
         LayoutProfileStore.TryLoad(SaveFilePath, out LayoutProfileCollection loaded, out LayoutLoadStatus status);
         Profiles = loaded;
         _hasProtectedReadError = !LayoutProfileStore.CanSafelyOverwrite(status);
+        AutoSelectBestProfile();
+    }
+
+    private static void AutoSelectBestProfile()
+    {
+        if (Profiles.Profiles.Count == 0)
+            return;
+
+        int best = ProfileMatcher.SelectBestProfileIndex(Profiles.Profiles, GetActiveModNames(), Profiles.ActiveIndex);
+        if (best >= 0 && best < Profiles.Profiles.Count)
+            Profiles.ActiveIndex = best;
     }
 
     public static bool TryCommitProfiles(LayoutProfileCollection candidate, out string? errorMessage)
@@ -256,7 +338,8 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
     public static void ResetContext()
     {
-        _panelDragFingerId = null;
+        _activeSlider = SliderKind.None;
+        _activeSliderFingerId = null;
         Session.EndControlDrag();
     }
 
@@ -269,10 +352,11 @@ public sealed class TouchControlsEditorSystem : ModSystem
             ModKeybindBridge.ReleaseOwnedKeys();
 
         CloseTransientState();
-        _panelOffsetX = 0f;
-        _panelOffsetY = 0f;
+        _drawerOpen = true;
+        _drawerTab = 0;
         _statusBanner = null;
         Session.Open(Profiles);
+        Session.SetTab(EditorTab.Custom);
     }
 
     public static void ApplyEditor()
@@ -280,7 +364,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
         if (!Session.IsOpen)
             return;
 
-        EndTextEdit(commit: _isRenamingProfile || _isEditingCustomLabel);
+        EndTextEdit(commit: _textEditTarget != TextEditTarget.None);
 
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
         AppliedHudLayout preview = ComputePreviewLayout(config);
@@ -337,38 +421,19 @@ public sealed class TouchControlsEditorSystem : ModSystem
         _statusBannerExpiresAtMs = Environment.TickCount64 + durationMs;
     }
 
-    private static void BeginProfileRename()
+    private static void BeginTextEdit(TextEditTarget target, string ownerId, string initialValue)
     {
         if (!Session.IsOpen)
             return;
 
         EndTextEdit(commit: false);
-        _isRenamingProfile = true;
-        _textEditBuffer = Session.WorkingCopy.Name;
+        _textEditTarget = target;
+        _textEditBuffer = initialValue;
+        _drawerSearchFocused = target == TextEditTarget.CatalogSearch;
+
         UniversalModUiSystem.SetTextOwner(
             ImeTextOwnerKind.KnownModField,
-            "editor:profile_name",
-            isFocused: true,
-            isSensitive: false,
-            isObscured: true);
-        UniversalModUiSystem.TextOwner.CommitText(_textEditBuffer);
-    }
-
-    private static void BeginCustomLabelEdit()
-    {
-        if (!Session.IsOpen || Session.SelectedCustomButtonId == null)
-            return;
-
-        CustomKeybindButtonSpec? spec = Session.WorkingCopy.CustomButtons.Find(b => b.Id == Session.SelectedCustomButtonId);
-        if (spec == null)
-            return;
-
-        EndTextEdit(commit: false);
-        _isEditingCustomLabel = true;
-        _textEditBuffer = spec.Label;
-        UniversalModUiSystem.SetTextOwner(
-            ImeTextOwnerKind.KnownModField,
-            "editor:custom_label",
+            ownerId,
             isFocused: true,
             isSensitive: false,
             isObscured: true);
@@ -377,25 +442,30 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
     private static void EndTextEdit(bool commit)
     {
-        if (!_isRenamingProfile && !_isEditingCustomLabel)
+        if (_textEditTarget == TextEditTarget.None)
             return;
 
         if (commit)
         {
-            if (_isRenamingProfile)
+            switch (_textEditTarget)
             {
-                Session.RenameActiveProfile(_textEditBuffer);
-            }
-            else if (_isEditingCustomLabel && Session.SelectedCustomButtonId != null)
-            {
-                CustomKeybindButtonSpec? spec = Session.WorkingCopy.CustomButtons.Find(b => b.Id == Session.SelectedCustomButtonId);
-                if (spec != null)
-                    spec.Label = _textEditBuffer;
+                case TextEditTarget.ProfileName:
+                    Session.RenameActiveProfile(_textEditBuffer);
+                    break;
+                case TextEditTarget.CustomLabel:
+                    CustomKeybindButtonSpec? spec = GetSelectedCustomSpec();
+                    if (spec != null)
+                        spec.Label = _textEditBuffer;
+                    break;
+                case TextEditTarget.CatalogSearch:
+                    _catalogSearch = _textEditBuffer;
+                    _catalogPage = 0;
+                    break;
             }
         }
 
-        _isRenamingProfile = false;
-        _isEditingCustomLabel = false;
+        _textEditTarget = TextEditTarget.None;
+        _drawerSearchFocused = false;
         _textEditBuffer = string.Empty;
         UniversalModUiSystem.SetTextOwner(
             ImeTextOwnerKind.None,
@@ -408,11 +478,19 @@ public sealed class TouchControlsEditorSystem : ModSystem
     private static void CloseTransientState()
     {
         EndTextEdit(commit: false);
-        _paletteOpen = false;
         _resetConfirmOpen = false;
-        _panelDragFingerId = null;
+        _profileMenuOpen = false;
+        _rebindMode = false;
+        _drawerSearchFocused = false;
+        _activeSlider = SliderKind.None;
+        _activeSliderFingerId = null;
         Session.EndControlDrag();
     }
+
+    private static CustomKeybindButtonSpec? GetSelectedCustomSpec() =>
+        Session.SelectedCustomButtonId == null
+            ? null
+            : Session.WorkingCopy.CustomButtons.Find(b => b.Id == Session.SelectedCustomButtonId);
 
     private static AppliedHudLayout ComputePreviewLayout(MobileConfig config)
     {
@@ -448,18 +526,14 @@ public sealed class TouchControlsEditorSystem : ModSystem
             return;
         }
 
-        if (_panelDragFingerId == evt.FingerId)
+        if (_activeSlider != SliderKind.None && _activeSliderFingerId == evt.FingerId)
         {
             if (evt.Phase == TouchPhase.Move)
-            {
-                _panelOffsetX += pos.X - _panelDragLastPos.X;
-                _panelOffsetY += pos.Y - _panelDragLastPos.Y;
-                _panelDragLastPos = pos;
-                ClampPanelOffset();
-            }
+                ApplySliderValue(_activeSlider, pos.X);
             else if (evt.Phase is TouchPhase.Up or TouchPhase.Cancel)
             {
-                _panelDragFingerId = null;
+                _activeSlider = SliderKind.None;
+                _activeSliderFingerId = null;
             }
             return;
         }
@@ -467,48 +541,76 @@ public sealed class TouchControlsEditorSystem : ModSystem
         if (evt.Phase == TouchPhase.Down)
         {
             if (Session.ActiveDragFingerId.HasValue)
-                return; // E24: single-finger concurrency guard
-
-            if (TryHandleMovePanelDown(evt.FingerId, pos))
                 return;
 
-            if (TryHandleButtons(BuildPanelButtons(out _), pos))
+            if (_profileMenuOpen)
+            {
+                if (TryHandleButtons(BuildProfileMenuButtons(out _), pos))
+                    return;
+
+                _profileMenuOpen = false;
+            }
+
+            if (TryHandleButtons(BuildTopBarButtons(out _), pos))
                 return;
 
-            if (TryHandleButtons(BuildBottomBarButtons(), pos))
-                return;
+            if (_drawerOpen)
+            {
+                if (_drawerTab == 1)
+                {
+                    List<SliderRect> sliders = BuildInspectorSliders();
+                    for (int i = 0; i < sliders.Count; i++)
+                    {
+                        Rectangle hit = sliders[i].Track;
+                        hit.Inflate(8, 12);
+                        if (hit.Contains((int)pos.X, (int)pos.Y))
+                        {
+                            _activeSlider = sliders[i].Kind;
+                            _activeSliderFingerId = evt.FingerId;
+                            ApplySliderValue(_activeSlider, pos.X);
+                            return;
+                        }
+                    }
+                }
 
-            if (_paletteOpen && TryHandleButtons(BuildPaletteButtons(out _), pos))
-                return;
+                if (TryHandleButtons(BuildDrawerButtons(out _, out _), pos))
+                    return;
+
+                if (GetDrawerRect().Contains((int)pos.X, (int)pos.Y))
+                    return;
+            }
 
             MobileConfig config = ModContent.GetInstance<MobileConfig>();
             AppliedHudLayout preview = ComputePreviewLayout(config);
 
-            if (Session.ActiveTab == EditorTab.Custom)
+            int customIdx = ProfileLayoutApplier.HitTestCustomButton(preview.CustomButtons, pos);
+            if (customIdx >= 0)
             {
-                int customIdx = ProfileLayoutApplier.HitTestCustomButton(preview.CustomButtons, pos);
-                if (customIdx >= 0)
-                {
-                    Session.SelectedCustomButtonId = preview.CustomButtons[customIdx].Spec.Id;
-                    Session.SelectedControl = HudControlId.None;
-                    Session.BeginDrag(evt.FingerId, pos);
-                    return;
-                }
-
-                if (preview.CycleProfile.IsVisible && preview.CycleProfile.HitRect.Contains(pos.X, pos.Y))
-                {
-                    Session.SelectedControl = HudControlId.CycleProfile;
-                    Session.SelectedCustomButtonId = null;
-                    Session.BeginDrag(evt.FingerId, pos);
-                    return;
-                }
+                Session.SelectedCustomButtonId = preview.CustomButtons[customIdx].Spec.Id;
+                Session.SelectedControl = HudControlId.None;
+                _rebindMode = false;
+                _drawerTab = 1;
+                Session.BeginDrag(evt.FingerId, pos);
+                return;
             }
 
-            HudControlId hit = HitTestPreviewControl(preview.Layout, pos, Session.ActiveTab);
-            if (hit != HudControlId.None)
+            if (preview.CycleProfile.IsVisible && preview.CycleProfile.HitRect.Contains(pos.X, pos.Y))
             {
-                Session.SelectedControl = hit;
+                Session.SelectedControl = HudControlId.CycleProfile;
                 Session.SelectedCustomButtonId = null;
+                _rebindMode = false;
+                _drawerTab = 1;
+                Session.BeginDrag(evt.FingerId, pos);
+                return;
+            }
+
+            HudControlId hitCtrl = HitTestPreviewControl(preview.Layout, pos);
+            if (hitCtrl != HudControlId.None)
+            {
+                Session.SelectedControl = hitCtrl;
+                Session.SelectedCustomButtonId = null;
+                _rebindMode = false;
+                _drawerTab = 1;
                 Session.BeginDrag(evt.FingerId, pos);
             }
             return;
@@ -521,316 +623,372 @@ public sealed class TouchControlsEditorSystem : ModSystem
         }
 
         if (evt.Phase is TouchPhase.Up or TouchPhase.Cancel)
-        {
             Session.EndDrag(evt.FingerId);
+    }
+
+    private static void ApplySliderValue(SliderKind kind, float screenX)
+    {
+        List<SliderRect> sliders = BuildInspectorSliders();
+        for (int i = 0; i < sliders.Count; i++)
+        {
+            if (sliders[i].Kind != kind)
+                continue;
+
+            SliderRect sl = sliders[i];
+            float t = Math.Clamp((screenX - sl.Track.X) / Math.Max(1f, sl.Track.Width), 0f, 1f);
+            float val = sl.Min + (sl.Max - sl.Min) * t;
+            if (Session.SelectedCustomButtonId != null)
+            {
+                if (kind == SliderKind.Scale)
+                    Session.SetSelectedCustomScale(val);
+                else
+                    Session.SetSelectedCustomOpacity(val);
+            }
+            else if (Session.SelectedControl != HudControlId.None)
+            {
+                if (kind == SliderKind.Scale)
+                    Session.SetSelectedScale(val);
+                else
+                    Session.SetSelectedOpacity(val);
+            }
+            return;
         }
     }
 
-    private static HudControlId HitTestPreviewControl(HudLayout layout, PointF pos, EditorTab tab)
+    private static HudControlId HitTestPreviewControl(HudLayout layout, PointF pos)
     {
         if (layout.Jump.ContainsHit(pos)) return HudControlId.Jump;
         if (layout.Grapple.ContainsHit(pos)) return HudControlId.Grapple;
         if (layout.Interact.ContainsHit(pos)) return HudControlId.Interact;
+        if (layout.SmartCursor.ContainsHit(pos)) return HudControlId.SmartCursor;
+        if (layout.LockOn.ContainsHit(pos)) return HudControlId.LockOn;
+        if (layout.UseItem.ContainsHit(pos)) return HudControlId.UseItem;
         if (layout.QuickHeal.IsVisible && layout.QuickHeal.HitRect.Contains(pos.X, pos.Y)) return HudControlId.QuickHeal;
         if (layout.QuickMana.IsVisible && layout.QuickMana.HitRect.Contains(pos.X, pos.Y)) return HudControlId.QuickMana;
         if (layout.QuickBuff.IsVisible && layout.QuickBuff.HitRect.Contains(pos.X, pos.Y)) return HudControlId.QuickBuff;
         if (layout.Mount.IsVisible && layout.Mount.HitRect.Contains(pos.X, pos.Y)) return HudControlId.Mount;
+        if (layout.AimModeToggle.IsVisible && layout.AimModeToggle.HitRect.Contains(pos.X, pos.Y)) return HudControlId.AimModeToggle;
+        if (layout.AutoSwingToggle.IsVisible && layout.AutoSwingToggle.HitRect.Contains(pos.X, pos.Y)) return HudControlId.AutoSwingToggle;
         if (layout.Backpack.IsVisible && layout.Backpack.HitRect.Contains(pos.X, pos.Y)) return HudControlId.Backpack;
         if (layout.Pause.IsVisible && layout.Pause.HitRect.Contains(pos.X, pos.Y)) return HudControlId.Pause;
         if (layout.Chat.IsVisible && layout.Chat.HitRect.Contains(pos.X, pos.Y)) return HudControlId.Chat;
-
-        if (tab != EditorTab.Simple)
+        if (layout.ShowZoomButtons)
         {
-            if (layout.SmartCursor.ContainsHit(pos)) return HudControlId.SmartCursor;
-            if (layout.LockOn.ContainsHit(pos)) return HudControlId.LockOn;
-            if (layout.UseItem.ContainsHit(pos)) return HudControlId.UseItem;
-            if (layout.AimModeToggle.IsVisible && layout.AimModeToggle.HitRect.Contains(pos.X, pos.Y)) return HudControlId.AimModeToggle;
-            if (layout.AutoSwingToggle.IsVisible && layout.AutoSwingToggle.HitRect.Contains(pos.X, pos.Y)) return HudControlId.AutoSwingToggle;
-            if (layout.ShowZoomButtons)
-            {
-                if (layout.ZoomIn.IsVisible && layout.ZoomIn.HitRect.Contains(pos.X, pos.Y)) return HudControlId.ZoomIn;
-                if (layout.ZoomOut.IsVisible && layout.ZoomOut.HitRect.Contains(pos.X, pos.Y)) return HudControlId.ZoomOut;
-            }
+            if (layout.ZoomIn.IsVisible && layout.ZoomIn.HitRect.Contains(pos.X, pos.Y)) return HudControlId.ZoomIn;
+            if (layout.ZoomOut.IsVisible && layout.ZoomOut.HitRect.Contains(pos.X, pos.Y)) return HudControlId.ZoomOut;
         }
-
         if (layout.AimStick.ContainsHit(pos)) return HudControlId.AimStick;
         if (layout.MoveStick.ContainsHit(pos)) return HudControlId.MoveStick;
         return HudControlId.None;
     }
 
-    private static Rectangle GetPanelRect()
+    private static Rectangle GetTopBarRect()
     {
         RectF safe = TouchEngineSystem.CurrentSafeArea;
         float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
-        int w = (int)MathF.Round(MathF.Min(safe.Width, 952f * s));
-        int h = (int)MathF.Round(MathF.Min(safe.Height, 352f * s));
-        ClampPanelOffset(safe, w, h);
-        int x = (int)MathF.Round(safe.X + (safe.Width - w) * 0.5f + _panelOffsetX);
-        int y = (int)MathF.Round(safe.Y + _panelOffsetY);
+        int h = Math.Max(46, (int)MathF.Round(52f * s));
+        return new Rectangle((int)MathF.Round(safe.X + 4f), (int)MathF.Round(safe.Y + 4f), Math.Max(160, (int)MathF.Round(safe.Width - 8f)), h);
+    }
+
+    private static Rectangle GetDrawerRect()
+    {
+        RectF safe = TouchEngineSystem.CurrentSafeArea;
+        Rectangle top = GetTopBarRect();
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        int w = (int)MathF.Round(Math.Clamp(312f * s, 220f, safe.Width * 0.44f));
+        int y = top.Bottom + 6;
+        int h = Math.Max(120, (int)MathF.Round(safe.Y + safe.Height - y - 6f));
+        int x = _drawerOnLeft ? (int)MathF.Round(safe.X + 4f) : (int)MathF.Round(safe.X + safe.Width - w - 4f);
         return new Rectangle(x, y, w, h);
     }
 
-    private static void ClampPanelOffset()
+    private static List<EditorButton> BuildTopBarButtons(out Rectangle barRect)
     {
-        RectF safe = TouchEngineSystem.CurrentSafeArea;
+        barRect = GetTopBarRect();
         float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
-        int w = (int)MathF.Round(MathF.Min(safe.Width, 952f * s));
-        int h = (int)MathF.Round(MathF.Min(safe.Height, 352f * s));
-        ClampPanelOffset(safe, w, h);
-    }
+        int pad = Math.Max(4, (int)MathF.Round(6f * s));
+        int gap = Math.Max(4, (int)MathF.Round(6f * s));
+        int h = Math.Max(36, barRect.Height - pad * 2);
+        int y = barRect.Y + pad;
+        int x = barRect.X + pad;
+        var list = new List<EditorButton>(7);
 
-    private static void ClampPanelOffset(RectF safe, int w, int h)
-    {
-        float halfFreeX = MathF.Max(0f, (safe.Width - w) * 0.5f);
-        float maxY = MathF.Max(0f, safe.Height - h);
-        _panelOffsetX = Math.Clamp(_panelOffsetX, -halfFreeX, halfFreeX);
-        _panelOffsetY = Math.Clamp(_panelOffsetY, 0f, maxY);
-    }
+        string scopeTag = Session.WorkingCopy.Scope == ProfileScope.Modpack ? "[M]" : "[G]";
+        int profW = Math.Max(120, (int)MathF.Round(Math.Min(210f * s, barRect.Width * 0.28f)));
+        list.Add(new EditorButton($"{scopeTag} {Session.WorkingCopy.Name} ▾", new Rectangle(x, y, profW, h),
+            () => _profileMenuOpen = !_profileMenuOpen, Active: _profileMenuOpen));
+        x += profW + gap;
 
-    private static bool TryHandleMovePanelDown(long fingerId, PointF pos)
-    {
-        List<EditorButton> buttons = BuildPanelButtons(out _);
-        for (int i = 0; i < buttons.Count; i++)
+        string gridLabel = Session.WorkingCopy.ShowGrid ? $"Grade: {Session.WorkingCopy.GridSizePx}" : "Grade: OFF";
+        int gridW = Math.Max(82, (int)MathF.Round(102f * s));
+        list.Add(new EditorButton(gridLabel, new Rectangle(x, y, gridW, h), () =>
         {
-            if (string.Equals(buttons[i].AccessibleName, "Mover painel", StringComparison.Ordinal) &&
-                buttons[i].Rect.Contains((int)pos.X, (int)pos.Y))
+            if (!Session.WorkingCopy.ShowGrid)
             {
-                _panelDragFingerId = fingerId;
-                _panelDragLastPos = pos;
-                return true;
+                Session.WorkingCopy.ShowGrid = true;
+                Session.WorkingCopy.GridSizePx = 8;
             }
-        }
-        return false;
-    }
-
-    private static List<EditorButton> BuildPanelButtons(out Rectangle panelRect)
-    {
-        panelRect = GetPanelRect();
-        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
-        int pad = Math.Max(8, (int)MathF.Round(16f * s));
-        int gap = Math.Max(4, (int)MathF.Round(8f * s));
-        int btnH = Math.Max(44, (int)MathF.Round(44f * s));
-        int innerW = Math.Max(120, panelRect.Width - pad * 2);
-
-        var list = new List<EditorButton>();
-
-        // Row 1: Tabs (Simples, Avançado, Personaliz.)
-        int row1Y = panelRect.Y + pad;
-        int tabW = (innerW - gap * 2) / 3;
-        list.Add(new EditorButton("Simples", new Rectangle(panelRect.X + pad, row1Y, tabW, btnH),
-            () => { _paletteOpen = false; Session.SetTab(EditorTab.Simple); }, Active: Session.ActiveTab == EditorTab.Simple));
-        list.Add(new EditorButton("Avançado", new Rectangle(panelRect.X + pad + tabW + gap, row1Y, tabW, btnH),
-            () => { _paletteOpen = false; Session.SetTab(EditorTab.Advanced); }, Active: Session.ActiveTab == EditorTab.Advanced));
-        list.Add(new EditorButton("Personaliz.", new Rectangle(panelRect.X + pad + (tabW + gap) * 2, row1Y, tabW, btnH),
-            () => Session.SetTab(EditorTab.Custom), Active: Session.ActiveTab == EditorTab.Custom));
-
-        // Row 2: Tab-specific controls
-        int row2Y = row1Y + btnH + gap;
-        if (Session.ActiveTab == EditorTab.Simple)
-        {
-            int cw = (innerW - gap * 3) / 4;
-            int x = panelRect.X + pad;
-            list.Add(new EditorButton(Session.WorkingCopy.SnapToGrid ? "Grade: 16px" : "Grade: OFF", new Rectangle(x, row2Y, cw, btnH),
-                () => Session.WorkingCopy.SnapToGrid = !Session.WorkingCopy.SnapToGrid, Active: Session.WorkingCopy.SnapToGrid));
-            x += cw + gap;
-            list.Add(new EditorButton("Aplicar controles", new Rectangle(x, row2Y, cw, btnH), ApplyEditor, Active: true));
-            x += cw + gap;
-            list.Add(new EditorButton("Cancelar edição", new Rectangle(x, row2Y, cw, btnH), CancelEditor));
-            x += cw + gap;
-            list.Add(new EditorButton("Restaurar controles", new Rectangle(x, row2Y, cw, btnH), () => _resetConfirmOpen = true, Destructive: true));
-        }
-        else if (Session.ActiveTab == EditorTab.Advanced)
-        {
-            int cw = (innerW - gap * 4) / 5;
-            int x = panelRect.X + pad;
-            list.Add(new EditorButton(Session.WorkingCopy.MoveStickSwipeUpJump ? "Deslizar Pular: ON" : "Deslizar Pular: OFF", new Rectangle(x, row2Y, cw, btnH),
-                () => Session.WorkingCopy.MoveStickSwipeUpJump = !Session.WorkingCopy.MoveStickSwipeUpJump, Active: Session.WorkingCopy.MoveStickSwipeUpJump));
-            x += cw + gap;
-            list.Add(new EditorButton(Session.WorkingCopy.MoveStickSwipeDownDrop ? "Deslizar Descer: ON" : "Deslizar Descer: OFF", new Rectangle(x, row2Y, cw, btnH),
-                () => Session.WorkingCopy.MoveStickSwipeDownDrop = !Session.WorkingCopy.MoveStickSwipeDownDrop, Active: Session.WorkingCopy.MoveStickSwipeDownDrop));
-            x += cw + gap;
-            list.Add(new EditorButton(Session.WorkingCopy.SnapToGrid ? "Grade: ON" : "Grade: OFF", new Rectangle(x, row2Y, cw, btnH),
-                () => Session.WorkingCopy.SnapToGrid = !Session.WorkingCopy.SnapToGrid, Active: Session.WorkingCopy.SnapToGrid));
-            x += cw + gap;
-            list.Add(new EditorButton("Aplicar controles", new Rectangle(x, row2Y, cw, btnH), ApplyEditor, Active: true));
-            x += cw + gap;
-            list.Add(new EditorButton("Restaurar controles", new Rectangle(x, row2Y, cw, btnH), () => _resetConfirmOpen = true, Destructive: true));
-        }
-        else
-        {
-            int arrowW = Math.Max(44, (int)MathF.Round(44f * s));
-            int nameW = Math.Max(90, (int)MathF.Round(140f * s));
-            int remW = Math.Max(44, innerW - arrowW * 2 - nameW - gap * 6);
-            int actW = Math.Max(44, remW / 4);
-            int x = panelRect.X + pad;
-            list.Add(new EditorButton("<", new Rectangle(x, row2Y, arrowW, btnH), () => { EndTextEdit(commit: false); Session.CyclePreviousProfile(); }));
-            x += arrowW + gap;
-            string profName = _isRenamingProfile ? _textEditBuffer : Session.WorkingCopy.Name;
-            list.Add(new EditorButton(profName, new Rectangle(x, row2Y, nameW, btnH), BeginProfileRename, Active: _isRenamingProfile));
-            x += nameW + gap;
-            list.Add(new EditorButton(">", new Rectangle(x, row2Y, arrowW, btnH), () => { EndTextEdit(commit: false); Session.CycleNextProfile(); }));
-            x += arrowW + gap;
-            list.Add(new EditorButton("+Novo", new Rectangle(x, row2Y, actW, btnH), () => { EndTextEdit(commit: false); Session.CreateProfile($"Custom {Session.WorkingProfiles.Profiles.Count + 1}"); }));
-            x += actW + gap;
-            list.Add(new EditorButton("Editar controles", new Rectangle(x, row2Y, actW, btnH), () => _paletteOpen = !_paletteOpen, Active: _paletteOpen));
-            x += actW + gap;
-            list.Add(new EditorButton("Aplicar controles", new Rectangle(x, row2Y, actW, btnH), ApplyEditor, Active: true));
-            x += actW + gap;
-            list.Add(new EditorButton("Restaurar controles", new Rectangle(x, row2Y, actW, btnH), () => _resetConfirmOpen = true, Destructive: true));
-        }
-
-        // Row 3: Fixed "Voltar" and "Mover" ("Mover painel")
-        int row3Y = row2Y + btnH + gap;
-        int fixedW = (innerW - gap) / 2;
-        list.Add(new EditorButton("Voltar", new Rectangle(panelRect.X + pad, row3Y, fixedW, btnH), CancelEditor));
-        list.Add(new EditorButton("Mover", new Rectangle(panelRect.X + pad + fixedW + gap, row3Y, fixedW, btnH), () => { }, AccessibleName: "Mover painel"));
-
-        return list;
-    }
-
-    private static List<EditorButton> BuildBottomBarButtons()
-    {
-        var list = new List<EditorButton>();
-        if (Session.SelectedControl == HudControlId.None && Session.SelectedCustomButtonId == null)
-            return list;
-
-        RectF safe = TouchEngineSystem.CurrentSafeArea;
-        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
-        int h = Math.Max(44, (int)MathF.Round(44f * s));
-        int gap = Math.Max(4, (int)MathF.Round(6f * s));
-        float x = safe.X + 8f;
-        float y = safe.Y + safe.Height - h - 8f;
-
-        void Add(string label, float w, Action onClick, bool active = false, bool destructive = false)
-        {
-            int bw = Math.Max(44, (int)MathF.Round(w * s));
-            list.Add(new EditorButton(label, new Rectangle((int)x, (int)y, bw, h), onClick, active, destructive));
-            x += bw + gap;
-        }
-
-        if (Session.SelectedCustomButtonId != null)
-        {
-            CustomKeybindButtonSpec? spec = Session.WorkingCopy.CustomButtons.Find(b => b.Id == Session.SelectedCustomButtonId);
-            if (spec == null)
-                return list;
-
-            string display = _isEditingCustomLabel
-                ? _textEditBuffer
-                : (string.IsNullOrEmpty(spec.Label) ? spec.KeybindName : spec.Label);
-            Add(display, 110f, BeginCustomLabelEdit, active: _isEditingCustomLabel);
-            Add("Tam-", 56f, () => spec.Scale = Math.Clamp(spec.Scale - 0.1f, 0.5f, 2.5f));
-            Add("Tam+", 56f, () => spec.Scale = Math.Clamp(spec.Scale + 0.1f, 0.5f, 2.5f));
-            Add("Opac-", 58f, () => spec.Opacity = Math.Clamp(spec.Opacity - 0.1f, 0.1f, 1.0f));
-            Add("Opac+", 58f, () => spec.Opacity = Math.Clamp(spec.Opacity + 0.1f, 0.1f, 1.0f));
-            Add("Cor", 52f, () =>
+            else if (Session.WorkingCopy.GridSizePx >= 32)
             {
-                int idx = Array.IndexOf(PresetColorHexes, spec.ColorHex);
-                spec.ColorHex = PresetColorHexes[(idx + 1) % PresetColorHexes.Length];
-            });
-            int maxItemId = Math.Max(0, (TextureAssets.Item?.Length ?? 1) - 1);
-            Add("Íc-", 46f, () => spec.VanillaIconId = Math.Clamp(spec.VanillaIconId - 1, 0, maxItemId));
-            Add("Íc+", 46f, () => spec.VanillaIconId = Math.Clamp(spec.VanillaIconId + 1, 0, maxItemId));
-            Add(spec.TriggerMode == KeybindTriggerMode.Tap ? "Ao tocar" : "Ao segurar", 88f,
-                () => spec.TriggerMode = spec.TriggerMode == KeybindTriggerMode.Tap ? KeybindTriggerMode.Hold : KeybindTriggerMode.Tap);
-            Add("Remover", 76f, () => Session.RemoveCustomButton(spec.Id), destructive: true);
-            return list;
-        }
+                Session.WorkingCopy.ShowGrid = false;
+            }
+            else
+            {
+                Session.CycleGridSizePreset();
+            }
+        }, Active: Session.WorkingCopy.ShowGrid));
+        x += gridW + gap;
 
-        HudControlId id = Session.SelectedControl;
-        if (id == HudControlId.CycleProfile)
-        {
-            Add("Alternar perfil", 130f, () => { });
-            Add(Session.WorkingCopy.ShowCycleProfileButton ? "Ocultar" : "Mostrar", 76f,
-                () => Session.WorkingCopy.ShowCycleProfileButton = !Session.WorkingCopy.ShowCycleProfileButton);
-            return list;
-        }
+        int snapW = Math.Max(70, (int)MathF.Round(86f * s));
+        list.Add(new EditorButton(Session.WorkingCopy.SnapToGrid ? "Snap: ON" : "Snap: OFF", new Rectangle(x, y, snapW, h),
+            () => Session.WorkingCopy.SnapToGrid = !Session.WorkingCopy.SnapToGrid, Active: Session.WorkingCopy.SnapToGrid));
 
-        ControlLayoutOverride ov = Session.WorkingCopy.GetOrCreateOverride(id);
-        Add(GetLocalizedControlName(id), 140f, () => { });
-        Add("Tam-", 58f, () => Session.SetSelectedScale(ov.Scale - 0.1f));
-        Add("Tam+", 58f, () => Session.SetSelectedScale(ov.Scale + 0.1f));
-        Add("Opac-", 60f, () => Session.SetSelectedOpacity(ov.Opacity - 0.1f));
-        Add("Opac+", 60f, () => Session.SetSelectedOpacity(ov.Opacity + 0.1f));
-        Add(ov.Enabled ? "Ocultar" : "Mostrar", 76f, () => Session.ToggleControlEnabled(id));
+        int rightX = barRect.Right - pad;
+        int applyW = Math.Max(68, (int)MathF.Round(86f * s));
+        rightX -= applyW;
+        list.Add(new EditorButton("Aplicar", new Rectangle(rightX, y, applyW, h), ApplyEditor, Active: true));
+        rightX -= gap;
+
+        int cancelW = Math.Max(68, (int)MathF.Round(86f * s));
+        rightX -= cancelW;
+        list.Add(new EditorButton("Cancelar", new Rectangle(rightX, y, cancelW, h), CancelEditor));
+        rightX -= gap;
+
+        int resetW = Math.Max(72, (int)MathF.Round(90f * s));
+        rightX -= resetW;
+        list.Add(new EditorButton("Restaurar", new Rectangle(rightX, y, resetW, h), () => _resetConfirmOpen = true, Destructive: true));
+        rightX -= gap;
+
+        int drawerW = Math.Max(62, (int)MathF.Round(78f * s));
+        rightX -= drawerW;
+        list.Add(new EditorButton(_drawerOpen ? "Gaveta ▸" : "Gaveta ▾", new Rectangle(rightX, y, drawerW, h),
+            () => _drawerOpen = !_drawerOpen, Active: _drawerOpen));
+
         return list;
     }
 
-    private static List<EditorButton> BuildPaletteButtons(out string? emptyMessage)
+    private static List<EditorButton> BuildProfileMenuButtons(out Rectangle menuRect)
     {
-        emptyMessage = null;
-        var list = new List<EditorButton>();
-        Rectangle panel = GetPanelRect();
+        Rectangle top = GetTopBarRect();
         float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
-        int w = Math.Max(180, (int)MathF.Round(240f * s));
-        int h = Math.Max(44, (int)MathF.Round(44f * s));
-        int gap = Math.Max(4, (int)MathF.Round(6f * s));
-        int x = panel.X;
-        int y = panel.Bottom + gap;
+        int w = Math.Max(220, (int)MathF.Round(268f * s));
+        int h = Math.Max(34, (int)MathF.Round(38f * s));
+        int gap = 4;
+        int pad = 6;
+        int count = Session.WorkingProfiles.Profiles.Count;
+        int totalH = pad * 2 + (count + 4) * (h + gap) - gap;
+        menuRect = new Rectangle(top.X + 4, top.Bottom + 4, w, Math.Min(totalH, (int)TouchEngineSystem.CurrentSafeArea.Height - top.Height - 16));
 
-        int catW = (w - gap) / 2;
-        list.Add(new EditorButton("Controles", new Rectangle(x, y, catW, h), () => _paletteCategory = 0, Active: _paletteCategory == 0));
-        list.Add(new EditorButton("Atalhos", new Rectangle(x + catW + gap, y, catW, h), () => _paletteCategory = 1, Active: _paletteCategory == 1));
+        var list = new List<EditorButton>();
+        int y = menuRect.Y + pad;
+        int innerW = w - pad * 2;
+        int x = menuRect.X + pad;
+
+        for (int i = 0; i < count; i++)
+        {
+            int idx = i;
+            LayoutProfile p = Session.WorkingProfiles.Profiles[i];
+            string badge = p.Scope == ProfileScope.Modpack ? "[M] " : "[G] ";
+            list.Add(new EditorButton(badge + p.Name, new Rectangle(x, y, innerW, h), () =>
+            {
+                EndTextEdit(commit: false);
+                ModKeybindBridge.ReleaseOwnedKeys();
+                Session.SelectProfile(idx);
+                _profileMenuOpen = false;
+            }, Active: i == Session.ActiveIndex));
+            y += h + gap;
+        }
+
+        int halfW = (innerW - gap) / 2;
+        list.Add(new EditorButton("+ Criar", new Rectangle(x, y, halfW, h), () =>
+        {
+            Session.CreateProfile($"Custom {Session.WorkingProfiles.Profiles.Count + 1}");
+            _profileMenuOpen = false;
+        }));
+        list.Add(new EditorButton("Duplicar", new Rectangle(x + halfW + gap, y, halfW, h), () =>
+        {
+            Session.DuplicateActiveProfile();
+            _profileMenuOpen = false;
+        }));
         y += h + gap;
 
-        const int pageSize = 5;
-        if (_paletteCategory == 0)
+        list.Add(new EditorButton("Renomear", new Rectangle(x, y, halfW, h), () =>
         {
-            int start = _controlsPage * pageSize;
-            if (start >= PaletteBuiltInControls.Length)
+            _profileMenuOpen = false;
+            BeginTextEdit(TextEditTarget.ProfileName, "editor:profile_name", Session.WorkingCopy.Name);
+        }));
+        list.Add(new EditorButton("Excluir", new Rectangle(x + halfW + gap, y, halfW, h), () =>
+        {
+            Session.DeleteActiveProfile();
+            _profileMenuOpen = false;
+        }, Destructive: true));
+        y += h + gap;
+
+        bool isModpack = Session.WorkingCopy.Scope == ProfileScope.Modpack;
+        list.Add(new EditorButton(
+            isModpack ? "Mudar para Global" : "Vincular ao modpack",
+            new Rectangle(x, y, innerW, h),
+            () =>
             {
-                _controlsPage = 0;
-                start = 0;
+                if (isModpack)
+                    Session.UnlinkActiveProfileToGlobal();
+                else
+                    Session.LinkActiveProfileToMods(GetActiveModNames());
+                _profileMenuOpen = false;
+            },
+            Active: isModpack));
+
+        return list;
+    }
+
+    private static List<EditorButton> BuildDrawerButtons(out Rectangle drawerRect, out string? infoText)
+    {
+        drawerRect = GetDrawerRect();
+        infoText = null;
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        int pad = Math.Max(6, (int)MathF.Round(8f * s));
+        int gap = Math.Max(4, (int)MathF.Round(5f * s));
+        int h = Math.Max(34, (int)MathF.Round(36f * s));
+        int innerW = drawerRect.Width - pad * 2;
+        int x = drawerRect.X + pad;
+        int y = drawerRect.Y + pad;
+
+        var list = new List<EditorButton>();
+
+        // Drawer header: [Catálogo] [Inspetor] [⇄]
+        int flipW = Math.Max(36, (int)MathF.Round(38f * s));
+        int tabW = (innerW - flipW - gap * 2) / 2;
+        list.Add(new EditorButton("Catálogo", new Rectangle(x, y, tabW, h), () => _drawerTab = 0, Active: _drawerTab == 0));
+        list.Add(new EditorButton("Inspetor", new Rectangle(x + tabW + gap, y, tabW, h), () => _drawerTab = 1, Active: _drawerTab == 1));
+        list.Add(new EditorButton("⇄", new Rectangle(drawerRect.Right - pad - flipW, y, flipW, h), () => _drawerOnLeft = !_drawerOnLeft));
+        y += h + gap;
+
+        if (_drawerTab == 0)
+            BuildCatalogButtons(list, x, y, innerW, h, gap, drawerRect.Bottom - pad, out infoText);
+        else
+            BuildInspectorButtons(list, x, y, innerW, h, gap, out infoText);
+
+        return list;
+    }
+
+    private static void BuildCatalogButtons(
+        List<EditorButton> list,
+        int x,
+        int y,
+        int innerW,
+        int h,
+        int gap,
+        int maxY,
+        out string? infoText)
+    {
+        infoText = _rebindMode ? "Modo Rebind: escolha o novo atalho." : null;
+        int subW = (innerW - gap * 2) / 3;
+        list.Add(new EditorButton("HUD", new Rectangle(x, y, subW, h), () => { _catalogTab = CatalogTab.HudMobile; _catalogPage = 0; }, Active: _catalogTab == CatalogTab.HudMobile));
+        list.Add(new EditorButton("Vanilla", new Rectangle(x + subW + gap, y, subW, h), () => { _catalogTab = CatalogTab.Vanilla; _catalogPage = 0; }, Active: _catalogTab == CatalogTab.Vanilla));
+        list.Add(new EditorButton("Mods", new Rectangle(x + (subW + gap) * 2, y, subW, h), () => { _catalogTab = CatalogTab.Mods; _catalogPage = 0; }, Active: _catalogTab == CatalogTab.Mods));
+        y += h + gap;
+
+        string searchText = _textEditTarget == TextEditTarget.CatalogSearch
+            ? _textEditBuffer + "_"
+            : (string.IsNullOrEmpty(_catalogSearch) ? "Buscar..." : _catalogSearch);
+        int clearW = string.IsNullOrEmpty(_catalogSearch) ? 0 : 38;
+        list.Add(new EditorButton(searchText, new Rectangle(x, y, innerW - (clearW > 0 ? clearW + gap : 0), h),
+            () => BeginTextEdit(TextEditTarget.CatalogSearch, "editor:search", _catalogSearch),
+            Active: _drawerSearchFocused));
+        if (clearW > 0)
+        {
+            list.Add(new EditorButton("X", new Rectangle(x + innerW - clearW, y, clearW, h), () =>
+            {
+                _catalogSearch = string.Empty;
+                _catalogPage = 0;
+                EndTextEdit(commit: false);
+            }));
+        }
+        y += h + gap;
+
+        int pageCtrlH = h;
+        int availableH = Math.Max(h, maxY - y - pageCtrlH - gap);
+        int pageSize = Math.Max(1, availableH / (h + gap));
+        string query = _catalogSearch.Trim();
+
+        if (_catalogTab == CatalogTab.HudMobile)
+        {
+            var items = new List<HudControlId>();
+            for (int i = 0; i < CatalogHudControls.Length; i++)
+            {
+                HudControlId cid = CatalogHudControls[i];
+                string cname = GetLocalizedControlName(cid);
+                if (query.Length == 0 || cname.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    items.Add(cid);
             }
-            int end = Math.Min(PaletteBuiltInControls.Length, start + pageSize);
+
+            AddPagination(list, ref _catalogPage, items.Count, pageSize, x, maxY - pageCtrlH, innerW, pageCtrlH, gap, out int start, out int end);
             for (int i = start; i < end; i++)
             {
-                HudControlId cid = PaletteBuiltInControls[i];
+                HudControlId cid = items[i];
                 bool enabled = cid == HudControlId.CycleProfile
                     ? Session.WorkingCopy.ShowCycleProfileButton
                     : (Session.WorkingCopy.GetOverride(cid)?.Enabled ?? true);
-                string prefix = enabled ? "[ON] " : "[OFF] ";
-                list.Add(new EditorButton(prefix + GetLocalizedControlName(cid), new Rectangle(x, y, w, h), () =>
+                list.Add(new EditorButton((enabled ? "[ON] " : "[OFF] ") + GetLocalizedControlName(cid), new Rectangle(x, y, innerW, h), () =>
                 {
                     if (cid == HudControlId.CycleProfile)
                         Session.WorkingCopy.ShowCycleProfileButton = !Session.WorkingCopy.ShowCycleProfileButton;
                     else
                         Session.ToggleControlEnabled(cid);
-                }, Active: enabled));
+                    Session.SelectedControl = cid;
+                    Session.SelectedCustomButtonId = null;
+                }, Active: Session.SelectedControl == cid));
                 y += h + gap;
             }
-            if (PaletteBuiltInControls.Length > pageSize)
-                list.Add(new EditorButton("Próxima >", new Rectangle(x, y, w, h), () => _controlsPage++));
-            return list;
+            return;
         }
 
         IReadOnlyDictionary<string, List<string>> grouped = ModKeybindBridge.GetGroupedKeybinds();
-        var flat = new List<(string Mod, string Key)>();
+        var entries = new List<(string Mod, string Key)>();
         foreach (var pair in grouped)
         {
-            foreach (string key in pair.Value)
-                flat.Add((pair.Key, key));
-        }
+            bool isVanilla = string.Equals(pair.Key, "Vanilla", StringComparison.Ordinal);
+            if ((_catalogTab == CatalogTab.Vanilla && !isVanilla) || (_catalogTab == CatalogTab.Mods && isVanilla))
+                continue;
 
-        if (flat.Count == 0)
+            for (int i = 0; i < pair.Value.Count; i++)
+            {
+                string key = pair.Value[i];
+                string combined = $"{pair.Key}: {key}";
+                if (query.Length == 0 || combined.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    entries.Add((pair.Key, key));
+            }
+        }
+        entries.Sort((a, b) =>
         {
-            emptyMessage = "Nenhum atalho de mod disponível. Ative um mod com atalhos e volte ao editor.";
-            return list;
-        }
+            int modCmp = string.Compare(a.Mod, b.Mod, StringComparison.OrdinalIgnoreCase);
+            return modCmp != 0 ? modCmp : string.Compare(a.Key, b.Key, StringComparison.OrdinalIgnoreCase);
+        });
 
-        int kStart = _keybindPage * pageSize;
-        if (kStart >= flat.Count)
+        if (entries.Count == 0)
         {
-            _keybindPage = 0;
-            kStart = 0;
+            infoText ??= _catalogTab == CatalogTab.Mods
+                ? "Nenhum atalho de mod encontrado."
+                : "Nenhum atalho vanilla encontrado.";
+            return;
         }
 
-        int kEnd = Math.Min(flat.Count, kStart + pageSize);
+        AddPagination(list, ref _catalogPage, entries.Count, pageSize, x, maxY - pageCtrlH, innerW, pageCtrlH, gap, out int kStart, out int kEnd);
         for (int i = kStart; i < kEnd; i++)
         {
-            var entry = flat[i];
-            string label = $"{entry.Mod}: {entry.Key}";
-            list.Add(new EditorButton(label, new Rectangle(x, y, w, h), () =>
+            var entry = entries[i];
+            string label = _catalogTab == CatalogTab.Vanilla ? entry.Key : $"{entry.Mod}: {entry.Key}";
+            list.Add(new EditorButton(label, new Rectangle(x, y, innerW, h), () =>
             {
+                if (_rebindMode && Session.SelectedCustomButtonId != null)
+                {
+                    Session.RebindCustomButton(Session.SelectedCustomButtonId, entry.Mod, entry.Key);
+                    _rebindMode = false;
+                    _drawerTab = 1;
+                    ShowEditorStatus("Atalho atualizado.");
+                    return;
+                }
+
                 Session.AddCustomButton(new CustomKeybindButtonSpec
                 {
                     ModName = entry.Mod,
@@ -840,14 +998,157 @@ public sealed class TouchControlsEditorSystem : ModSystem
                     NormalizedY = 0.5f,
                     TriggerMode = KeybindTriggerMode.Tap
                 });
+                _drawerTab = 1;
             }));
             y += h + gap;
         }
+    }
 
-        if (flat.Count > pageSize)
-            list.Add(new EditorButton("Próxima >", new Rectangle(x, y, w, h), () => _keybindPage++));
+    private static void AddPagination(
+        List<EditorButton> list,
+        ref int page,
+        int totalItems,
+        int pageSize,
+        int x,
+        int y,
+        int innerW,
+        int h,
+        int gap,
+        out int start,
+        out int end)
+    {
+        int totalPages = Math.Max(1, (totalItems + pageSize - 1) / pageSize);
+        if (page < 0 || page >= totalPages)
+            page = 0;
 
+        start = page * pageSize;
+        end = Math.Min(totalItems, start + pageSize);
+        if (totalPages <= 1)
+            return;
+
+        int half = (innerW - gap) / 2;
+        int capturedPage = page;
+        list.Add(new EditorButton("< Ant.", new Rectangle(x, y, half, h), () => _catalogPage = (capturedPage - 1 + totalPages) % totalPages));
+        list.Add(new EditorButton($"Próx. ({page + 1}/{totalPages}) >", new Rectangle(x + half + gap, y, half, h), () => _catalogPage = (capturedPage + 1) % totalPages));
+    }
+
+    private static List<SliderRect> BuildInspectorSliders()
+    {
+        var list = new List<SliderRect>(2);
+        if (!_drawerOpen || _drawerTab != 1)
+            return list;
+
+        CustomKeybindButtonSpec? spec = GetSelectedCustomSpec();
+        if (spec == null && (Session.SelectedControl == HudControlId.None || Session.SelectedControl == HudControlId.CycleProfile))
+            return list;
+
+        Rectangle drawer = GetDrawerRect();
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        int pad = Math.Max(6, (int)MathF.Round(8f * s));
+        int gap = Math.Max(4, (int)MathF.Round(5f * s));
+        int h = Math.Max(34, (int)MathF.Round(36f * s));
+        int x = drawer.X + pad;
+        int w = drawer.Width - pad * 2;
+        int y = drawer.Y + pad + h + gap + 28;
+
+        float scaleVal = spec != null ? spec.Scale : (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Scale ?? 1f);
+        float opacVal = spec != null ? spec.Opacity : (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Opacity ?? 1f);
+
+        list.Add(new SliderRect(SliderKind.Scale, $"Escala: {scaleVal:0.00}x", new Rectangle(x, y + 18, w, 16), scaleVal, 0.5f, 2.5f));
+        list.Add(new SliderRect(SliderKind.Opacity, $"Opacidade: {(int)MathF.Round(opacVal * 100f)}%", new Rectangle(x, y + 62, w, 16), opacVal, 0.1f, 1.0f));
         return list;
+    }
+
+    private static void BuildInspectorButtons(
+        List<EditorButton> list,
+        int x,
+        int y,
+        int innerW,
+        int h,
+        int gap,
+        out string? infoText)
+    {
+        infoText = null;
+        CustomKeybindButtonSpec? spec = GetSelectedCustomSpec();
+        if (spec == null && Session.SelectedControl == HudControlId.None)
+        {
+            infoText = "Selecione um controle na tela ou no Catálogo.";
+            return;
+        }
+
+        float nudgeStep = Session.WorkingCopy.SnapToGrid ? Math.Max(2f, Session.WorkingCopy.GridSizePx) : 2f;
+        int qW = (innerW - gap * 3) / 4;
+
+        if (spec != null)
+        {
+            bool modActive = ProfileMatcher.IsButtonModActive(spec.ModName, GetActiveModNames());
+            infoText = modActive
+                ? $"{spec.ModName}: {spec.KeybindName}"
+                : $"Mod inativo — {spec.ModName}: {spec.KeybindName}";
+            y += 120; // Header + 2 sliders
+
+            list.Add(new EditorButton("←", new Rectangle(x, y, qW, h), () => Session.NudgeSelectedCustomButton(-nudgeStep, 0f, TouchEngineSystem.CurrentSafeArea)));
+            list.Add(new EditorButton("→", new Rectangle(x + qW + gap, y, qW, h), () => Session.NudgeSelectedCustomButton(nudgeStep, 0f, TouchEngineSystem.CurrentSafeArea)));
+            list.Add(new EditorButton("↑", new Rectangle(x + (qW + gap) * 2, y, qW, h), () => Session.NudgeSelectedCustomButton(0f, -nudgeStep, TouchEngineSystem.CurrentSafeArea)));
+            list.Add(new EditorButton("↓", new Rectangle(x + (qW + gap) * 3, y, qW, h), () => Session.NudgeSelectedCustomButton(0f, nudgeStep, TouchEngineSystem.CurrentSafeArea)));
+            y += h + gap;
+
+            int half = (innerW - gap) / 2;
+            list.Add(new EditorButton("Rebind", new Rectangle(x, y, half, h), () =>
+            {
+                _rebindMode = true;
+                _drawerTab = 0;
+                _catalogTab = string.Equals(spec.ModName, "Vanilla", StringComparison.Ordinal) ? CatalogTab.Vanilla : CatalogTab.Mods;
+                _catalogPage = 0;
+            }));
+            list.Add(new EditorButton(spec.TriggerMode == KeybindTriggerMode.Tap ? "Modo: Tap" : "Modo: Hold", new Rectangle(x + half + gap, y, half, h),
+                () => spec.TriggerMode = spec.TriggerMode == KeybindTriggerMode.Tap ? KeybindTriggerMode.Hold : KeybindTriggerMode.Tap));
+            y += h + gap;
+
+            string lbl = _textEditTarget == TextEditTarget.CustomLabel ? _textEditBuffer + "_" : (string.IsNullOrEmpty(spec.Label) ? spec.KeybindName : spec.Label);
+            list.Add(new EditorButton($"Rótulo: {lbl}", new Rectangle(x, y, innerW, h),
+                () => BeginTextEdit(TextEditTarget.CustomLabel, "editor:custom_label", spec.Label),
+                Active: _textEditTarget == TextEditTarget.CustomLabel));
+            y += h + gap;
+
+            list.Add(new EditorButton("Remover botão", new Rectangle(x, y, innerW, h), () => Session.RemoveCustomButton(spec.Id), Destructive: true));
+            return;
+        }
+
+        HudControlId id = Session.SelectedControl;
+        infoText = GetLocalizedControlName(id);
+        if (id == HudControlId.CycleProfile)
+        {
+            y += 32;
+            list.Add(new EditorButton(Session.WorkingCopy.ShowCycleProfileButton ? "Ocultar" : "Mostrar", new Rectangle(x, y, innerW, h),
+                () => Session.WorkingCopy.ShowCycleProfileButton = !Session.WorkingCopy.ShowCycleProfileButton));
+            return;
+        }
+
+        y += 120; // Header + 2 sliders
+        list.Add(new EditorButton("←", new Rectangle(x, y, qW, h), () => Session.NudgeSelectedControl(-nudgeStep, 0f)));
+        list.Add(new EditorButton("→", new Rectangle(x + qW + gap, y, qW, h), () => Session.NudgeSelectedControl(nudgeStep, 0f)));
+        list.Add(new EditorButton("↑", new Rectangle(x + (qW + gap) * 2, y, qW, h), () => Session.NudgeSelectedControl(0f, -nudgeStep)));
+        list.Add(new EditorButton("↓", new Rectangle(x + (qW + gap) * 3, y, qW, h), () => Session.NudgeSelectedControl(0f, nudgeStep)));
+        y += h + gap;
+
+        ControlLayoutOverride ov = Session.WorkingCopy.GetOrCreateOverride(id);
+        list.Add(new EditorButton(ov.Enabled ? "Ocultar" : "Mostrar", new Rectangle(x, y, innerW, h),
+            () => Session.ToggleControlEnabled(id), Active: ov.Enabled));
+        y += h + gap;
+
+        if (id == HudControlId.MoveStick)
+        {
+            list.Add(new EditorButton(Session.WorkingCopy.MoveStickSwipeUpJump ? "Swipe ↑ Pular: ON" : "Swipe ↑ Pular: OFF",
+                new Rectangle(x, y, innerW, h),
+                () => Session.WorkingCopy.MoveStickSwipeUpJump = !Session.WorkingCopy.MoveStickSwipeUpJump,
+                Active: Session.WorkingCopy.MoveStickSwipeUpJump));
+            y += h + gap;
+            list.Add(new EditorButton(Session.WorkingCopy.MoveStickSwipeDownDrop ? "Swipe ↓ Descer: ON" : "Swipe ↓ Descer: OFF",
+                new Rectangle(x, y, innerW, h),
+                () => Session.WorkingCopy.MoveStickSwipeDownDrop = !Session.WorkingCopy.MoveStickSwipeDownDrop,
+                Active: Session.WorkingCopy.MoveStickSwipeDownDrop));
+        }
     }
 
     private static List<EditorButton> BuildResetConfirmButtons()
@@ -858,7 +1159,6 @@ public sealed class TouchControlsEditorSystem : ModSystem
         float panelH = MathF.Min(safe.Height, 150f * s);
         float px = safe.X + (safe.Width - panelW) * 0.5f;
         float py = safe.Y + (safe.Height - panelH) * 0.5f;
-
         float btnW = (panelW - 42f * s) * 0.5f;
         float btnH = MathF.Max(44f, 44f * s);
         float btnY = py + panelH - btnH - 14f * s;
@@ -870,10 +1170,8 @@ public sealed class TouchControlsEditorSystem : ModSystem
                 Session.ResetToDefault();
                 _resetConfirmOpen = false;
             }, Destructive: true),
-            new("Manter controles", new Rectangle((int)(px + panelW - btnW - 14f * s), (int)btnY, (int)btnW, (int)btnH), () =>
-            {
-                _resetConfirmOpen = false;
-            })
+            new("Manter controles", new Rectangle((int)(px + panelW - btnW - 14f * s), (int)btnY, (int)btnW, (int)btnH),
+                () => _resetConfirmOpen = false)
         };
     }
 
@@ -903,13 +1201,8 @@ public sealed class TouchControlsEditorSystem : ModSystem
             "tModMobile: Controls Editor",
             () =>
             {
-                if (!Main.dedServ &&
-                    ModContent.GetInstance<MobileConfig>().Enabled &&
-                    Session.IsOpen)
-                {
+                if (!Main.dedServ && ModContent.GetInstance<MobileConfig>().Enabled && Session.IsOpen)
                     DrawEditorOverlay(Main.spriteBatch);
-                }
-
                 return true;
             },
             InterfaceScaleType.None));
@@ -948,8 +1241,15 @@ public sealed class TouchControlsEditorSystem : ModSystem
             return;
         }
 
-        // 1. Preview underneath (works even when Main.LocalPlayer == null on title screen)
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        float textScale = Math.Clamp(0.72f * s, 0.48f, 1.6f);
+        Rectangle whiteSrc = new(HudAtlasMap.WhitePixel.X, HudAtlasMap.WhitePixel.Y, HudAtlasMap.WhitePixel.Width, HudAtlasMap.WhitePixel.Height);
+
+        // 1. Full-screen dimmed canvas + visual grid & center guides
         AppliedHudLayout preview = ComputePreviewLayout(config);
+        DrawGridAndGuides(spriteBatch, atlas, whiteSrc, preview);
+
+        // 2. Preview controls
         bool hasConflict = ProfileLayoutApplier.HasAnyConflict(preview, out var builtInConflicts, out var customConflicts);
         MobileHudRenderer.DrawPreview(
             spriteBatch,
@@ -959,52 +1259,53 @@ public sealed class TouchControlsEditorSystem : ModSystem
             Session.SelectedCustomButtonId,
             builtInConflicts,
             customConflicts,
-            Session.ActiveTab);
+            EditorTab.Custom);
 
-        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
-        float textScale = Math.Clamp(0.75f * s, 0.50f, 1.8f);
-        Rectangle whiteSrc = new(HudAtlasMap.WhitePixel.X, HudAtlasMap.WhitePixel.Y, HudAtlasMap.WhitePixel.Width, HudAtlasMap.WhitePixel.Height);
+        // 3. Top bar
+        List<EditorButton> topButtons = BuildTopBarButtons(out Rectangle topRect);
+        HudAtlas.DrawPanel(spriteBatch, topRect, NavyBg * 0.94f, borderScale: s);
+        for (int i = 0; i < topButtons.Count; i++)
+            DrawEditorButton(spriteBatch, atlas, font, whiteSrc, topButtons[i], textScale, s);
 
-        // 2. Top-center movable panel (up to 952s x 352s)
-        List<EditorButton> panelButtons = BuildPanelButtons(out Rectangle panelRect);
-        spriteBatch.Draw(atlas, panelRect, whiteSrc, new Color(29, 37, 68) * 0.94f);
-        HudAtlas.DrawPanel(spriteBatch, panelRect, Color.White * 0.94f, borderScale: s);
-
-        for (int i = 0; i < panelButtons.Count; i++)
-            DrawEditorButton(spriteBatch, atlas, font, whiteSrc, panelButtons[i], textScale);
-
-        string instruction = hasConflict
-            ? "Separe os controles destacados para aplicar."
-            : "Arraste um controle para reposicioná-lo.";
-        Color instrColor = hasConflict ? new Color(0xD9, 0x4A, 0x4A) : new Color(0xF2, 0xF6, 0xFC);
-        Vector2 instrSize = font.MeasureString(instruction) * textScale;
-        float instrX = panelRect.X + (panelRect.Width - instrSize.X) * 0.5f;
-        float instrY = panelRect.Bottom - instrSize.Y - 8f * s;
-        HudAtlas.DrawLabel(spriteBatch, font, instruction, new Vector2(instrX, instrY), instrColor, textScale, outline: true);
-
-        // 3. Property bar for selected control
-        foreach (EditorButton btn in BuildBottomBarButtons())
-            DrawEditorButton(spriteBatch, atlas, font, whiteSrc, btn, textScale);
-
-        // 4. Palette
-        if (_paletteOpen)
+        // 4. Collapsible side drawer (auto-hidden visually during drag)
+        if (_drawerOpen && !Session.ActiveDragFingerId.HasValue)
         {
-            List<EditorButton> paletteButtons = BuildPaletteButtons(out string? emptyMessage);
-            for (int i = 0; i < paletteButtons.Count; i++)
-                DrawEditorButton(spriteBatch, atlas, font, whiteSrc, paletteButtons[i], textScale);
+            List<EditorButton> drawerButtons = BuildDrawerButtons(out Rectangle drawerRect, out string? infoText);
+            HudAtlas.DrawPanel(spriteBatch, drawerRect, NavyBg * 0.94f, borderScale: s);
 
-            if (!string.IsNullOrEmpty(emptyMessage))
+            if (!string.IsNullOrEmpty(infoText))
             {
-                int msgW = Math.Max(220, (int)MathF.Round(340f * s));
-                int msgH = Math.Max(64, (int)MathF.Round(72f * s));
-                var msgRect = new Rectangle(panelRect.X, panelRect.Bottom + (int)MathF.Round(56f * s), msgW, msgH);
-                spriteBatch.Draw(atlas, msgRect, whiteSrc, new Color(29, 37, 68) * 0.94f);
-                HudAtlas.DrawPanel(spriteBatch, msgRect, Color.White * 0.94f, borderScale: s);
-                HudAtlas.DrawLabel(spriteBatch, font, emptyMessage, new Vector2(msgRect.X + 10, msgRect.Y + 10), new Color(0xF2, 0xF6, 0xFC), textScale * 0.85f, outline: true);
+                HudAtlas.DrawLabel(
+                    spriteBatch,
+                    font,
+                    infoText,
+                    new Vector2(drawerRect.X + 8 * s, drawerRect.Y + 48 * s),
+                    infoText.StartsWith("Mod inativo", StringComparison.Ordinal) ? GoldAccent : TextLight,
+                    textScale * 0.85f,
+                    outline: true);
             }
+
+            if (_drawerTab == 1)
+            {
+                List<SliderRect> sliders = BuildInspectorSliders();
+                for (int i = 0; i < sliders.Count; i++)
+                    DrawSlider(spriteBatch, atlas, font, whiteSrc, sliders[i], textScale * 0.85f, s);
+            }
+
+            for (int i = 0; i < drawerButtons.Count; i++)
+                DrawEditorButton(spriteBatch, atlas, font, whiteSrc, drawerButtons[i], textScale, s);
         }
 
-        // 5. Reset confirmation modal
+        // 5. Profile dropdown menu
+        if (_profileMenuOpen)
+        {
+            List<EditorButton> menuButtons = BuildProfileMenuButtons(out Rectangle menuRect);
+            HudAtlas.DrawPanel(spriteBatch, menuRect, NavyBg * 0.98f, borderScale: s);
+            for (int i = 0; i < menuButtons.Count; i++)
+                DrawEditorButton(spriteBatch, atlas, font, whiteSrc, menuButtons[i], textScale, s);
+        }
+
+        // 6. Reset confirmation modal
         if (_resetConfirmOpen)
         {
             RectF safe = TouchEngineSystem.CurrentSafeArea;
@@ -1015,32 +1316,125 @@ public sealed class TouchControlsEditorSystem : ModSystem
                 (int)(safe.Y + (safe.Height - modalH) * 0.5f),
                 (int)modalW,
                 (int)modalH);
-            spriteBatch.Draw(atlas, modalRect, whiteSrc, new Color(29, 37, 68) * 0.96f);
-            HudAtlas.DrawPanel(spriteBatch, modalRect, Color.White, borderScale: s);
-            HudAtlas.DrawLabel(
-                spriteBatch,
-                font,
-                "Restaurar os controles deste perfil?",
-                new Vector2(modalRect.X + 16f * s, modalRect.Y + 18f * s),
-                new Color(0xF2, 0xF6, 0xFC),
-                textScale,
-                outline: true);
-
+            HudAtlas.DrawPanel(spriteBatch, modalRect, NavyBg * 0.98f, borderScale: s);
+            HudAtlas.DrawLabel(spriteBatch, font, "Restaurar os controles deste perfil?",
+                new Vector2(modalRect.X + 16f * s, modalRect.Y + 18f * s), TextLight, textScale, outline: true);
             foreach (EditorButton btn in BuildResetConfirmButtons())
-                DrawEditorButton(spriteBatch, atlas, font, whiteSrc, btn, textScale);
+                DrawEditorButton(spriteBatch, atlas, font, whiteSrc, btn, textScale, s);
         }
 
-        // 6. Status banner
-        if (!string.IsNullOrEmpty(_statusBanner) && Environment.TickCount64 < _statusBannerExpiresAtMs)
+        // 7. Conflict / status banner
+        string? banner = hasConflict
+            ? "Separe os controles destacados para aplicar."
+            : (!string.IsNullOrEmpty(_statusBanner) && Environment.TickCount64 < _statusBannerExpiresAtMs ? _statusBanner : null);
+        if (!string.IsNullOrEmpty(banner))
         {
             MobileHudRenderer.DrawStatusLabel(
                 spriteBatch,
                 font,
-                _statusBanner,
-                new PointF(panelRect.Center.X, panelRect.Bottom + 24f * s),
+                banner,
+                new PointF(topRect.Center.X, topRect.Bottom + 24f * s),
                 s,
                 0.95f);
         }
+    }
+
+    private static void DrawGridAndGuides(SpriteBatch sb, Texture2D atlas, Rectangle whiteSrc, AppliedHudLayout preview)
+    {
+        RectF safe = TouchEngineSystem.CurrentSafeArea;
+        Rectangle full = new(0, 0, Math.Max(1, Main.screenWidth), Math.Max(1, Main.screenHeight));
+        sb.Draw(atlas, full, whiteSrc, new Color(10, 13, 24) * 0.58f);
+
+        int step = Math.Clamp(Session.WorkingCopy.GridSizePx, 8, 64);
+        if (Session.WorkingCopy.ShowGrid)
+        {
+            Color gridCol = BorderLight * 0.16f;
+            int minX = (int)MathF.Floor(safe.X);
+            int maxX = (int)MathF.Ceiling(safe.X + safe.Width);
+            int minY = (int)MathF.Floor(safe.Y);
+            int maxY = (int)MathF.Ceiling(safe.Y + safe.Height);
+
+            for (int gx = minX; gx <= maxX; gx += step)
+                sb.Draw(atlas, new Rectangle(gx, minY, 1, maxY - minY), whiteSrc, gridCol);
+            for (int gy = minY; gy <= maxY; gy += step)
+                sb.Draw(atlas, new Rectangle(minX, gy, maxX - minX, 1), whiteSrc, gridCol);
+        }
+
+        int cx = (int)MathF.Round(safe.X + safe.Width * 0.5f);
+        int cy = (int)MathF.Round(safe.Y + safe.Height * 0.5f);
+        bool snapX = false;
+        bool snapY = false;
+
+        if (Session.ActiveDragFingerId.HasValue)
+        {
+            PointF? selCenter = TryGetSelectedCenter(preview);
+            if (selCenter.HasValue)
+            {
+                snapX = MathF.Abs(selCenter.Value.X - cx) <= step;
+                snapY = MathF.Abs(selCenter.Value.Y - cy) <= step;
+            }
+        }
+
+        sb.Draw(atlas, new Rectangle(cx, (int)safe.Y, snapX ? 2 : 1, (int)safe.Height), whiteSrc, snapX ? GoldAccent * 0.85f : BorderLight * 0.32f);
+        sb.Draw(atlas, new Rectangle((int)safe.X, cy, (int)safe.Width, snapY ? 2 : 1), whiteSrc, snapY ? GoldAccent * 0.85f : BorderLight * 0.32f);
+    }
+
+    private static PointF? TryGetSelectedCenter(AppliedHudLayout preview)
+    {
+        if (Session.SelectedCustomButtonId != null)
+        {
+            for (int i = 0; i < preview.CustomButtons.Length; i++)
+            {
+                if (string.Equals(preview.CustomButtons[i].Spec.Id, Session.SelectedCustomButtonId, StringComparison.Ordinal))
+                    return preview.CustomButtons[i].VisualRect.Center;
+            }
+            return null;
+        }
+
+        HudLayout l = preview.Layout;
+        return Session.SelectedControl switch
+        {
+            HudControlId.MoveStick => l.MoveStick.Center,
+            HudControlId.AimStick => l.AimStick.Center,
+            HudControlId.Jump => l.Jump.Center,
+            HudControlId.Grapple => l.Grapple.Center,
+            HudControlId.Interact => l.Interact.Center,
+            HudControlId.SmartCursor => l.SmartCursor.Center,
+            HudControlId.LockOn => l.LockOn.Center,
+            HudControlId.UseItem => l.UseItem.Center,
+            HudControlId.QuickHeal => l.QuickHeal.VisualRect.Center,
+            HudControlId.QuickMana => l.QuickMana.VisualRect.Center,
+            HudControlId.QuickBuff => l.QuickBuff.VisualRect.Center,
+            HudControlId.Mount => l.Mount.VisualRect.Center,
+            HudControlId.AimModeToggle => l.AimModeToggle.VisualRect.Center,
+            HudControlId.AutoSwingToggle => l.AutoSwingToggle.VisualRect.Center,
+            HudControlId.ZoomIn => l.ZoomIn.VisualRect.Center,
+            HudControlId.ZoomOut => l.ZoomOut.VisualRect.Center,
+            HudControlId.Backpack => l.Backpack.VisualRect.Center,
+            HudControlId.Pause => l.Pause.VisualRect.Center,
+            HudControlId.Chat => l.Chat.VisualRect.Center,
+            HudControlId.CycleProfile => preview.CycleProfile.VisualRect.Center,
+            _ => null
+        };
+    }
+
+    private static void DrawSlider(
+        SpriteBatch sb,
+        Texture2D atlas,
+        DynamicSpriteFont font,
+        Rectangle whiteSrc,
+        SliderRect slider,
+        float textScale,
+        float s)
+    {
+        HudAtlas.DrawLabel(sb, font, slider.Label, new Vector2(slider.Track.X, slider.Track.Y - 18), TextLight, textScale, outline: true);
+        sb.Draw(atlas, slider.Track, whiteSrc, new Color(18, 24, 44) * 0.95f);
+        float t = Math.Clamp((slider.Value - slider.Min) / Math.Max(0.0001f, slider.Max - slider.Min), 0f, 1f);
+        int fillW = Math.Max(2, (int)MathF.Round(slider.Track.Width * t));
+        sb.Draw(atlas, new Rectangle(slider.Track.X, slider.Track.Y, fillW, slider.Track.Height), whiteSrc, GoldAccent * 0.9f);
+        int knobX = slider.Track.X + fillW - 5;
+        sb.Draw(atlas, new Rectangle(knobX, slider.Track.Y - 3, 10, slider.Track.Height + 6), whiteSrc, TextLight);
+        HudAtlas.DrawPanel(sb, slider.Track, BorderLight * 0.55f, borderScale: Math.Max(0.25f, s * 0.35f));
     }
 
     private static void DrawEditorButton(
@@ -1049,19 +1443,22 @@ public sealed class TouchControlsEditorSystem : ModSystem
         DynamicSpriteFont font,
         Rectangle whiteSrc,
         EditorButton btn,
-        float textScale)
+        float textScale,
+        float s)
     {
-        Color bg = btn.Destructive
-            ? new Color(0xB5, 0x33, 0x42) * 0.92f
-            : (btn.Active ? new Color(0x4C, 0x61, 0xA2) * 0.95f : new Color(0x32, 0x42, 0x7A) * 0.92f);
-        sb.Draw(atlas, btn.Rect, whiteSrc, bg);
+        Color tint = btn.Destructive
+            ? DangerRed * 0.95f
+            : (btn.Active ? new Color(0x4C, 0x61, 0xA2) : NavyBg * 0.95f);
+        HudAtlas.DrawPanel(sb, btn.Rect, tint, borderScale: Math.Max(0.4f, s * 0.65f));
 
-        Color border = btn.Active ? new Color(0xF5, 0xC5, 0x42) : new Color(0xD7, 0xE1, 0xF0);
-        int b = 2;
-        sb.Draw(atlas, new Rectangle(btn.Rect.X, btn.Rect.Y, btn.Rect.Width, b), whiteSrc, border);
-        sb.Draw(atlas, new Rectangle(btn.Rect.X, btn.Rect.Bottom - b, btn.Rect.Width, b), whiteSrc, border);
-        sb.Draw(atlas, new Rectangle(btn.Rect.X, btn.Rect.Y, b, btn.Rect.Height), whiteSrc, border);
-        sb.Draw(atlas, new Rectangle(btn.Rect.Right - b, btn.Rect.Y, b, btn.Rect.Height), whiteSrc, border);
+        if (btn.Active)
+        {
+            const int b = 2;
+            sb.Draw(atlas, new Rectangle(btn.Rect.X, btn.Rect.Y, btn.Rect.Width, b), whiteSrc, GoldAccent);
+            sb.Draw(atlas, new Rectangle(btn.Rect.X, btn.Rect.Bottom - b, btn.Rect.Width, b), whiteSrc, GoldAccent);
+            sb.Draw(atlas, new Rectangle(btn.Rect.X, btn.Rect.Y, b, btn.Rect.Height), whiteSrc, GoldAccent);
+            sb.Draw(atlas, new Rectangle(btn.Rect.Right - b, btn.Rect.Y, b, btn.Rect.Height), whiteSrc, GoldAccent);
+        }
 
         string display = btn.Label;
         float maxW = Math.Max(12f, btn.Rect.Width - 10f);
@@ -1076,7 +1473,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
         float tx = btn.Rect.X + (btn.Rect.Width - measured.X) * 0.5f;
         float ty = btn.Rect.Y + (btn.Rect.Height - measured.Y) * 0.5f;
-        HudAtlas.DrawLabel(sb, font, display, new Vector2(tx, ty), new Color(0xF2, 0xF6, 0xFC), textScale, outline: true);
+        HudAtlas.DrawLabel(sb, font, display, new Vector2(tx, ty), btn.Active ? GoldAccent : TextLight, textScale, outline: true);
     }
 
     private static string GetLocalizedControlName(HudControlId id) => id switch
@@ -1086,20 +1483,20 @@ public sealed class TouchControlsEditorSystem : ModSystem
         HudControlId.Jump => "Pular",
         HudControlId.Grapple => "Lançar gancho",
         HudControlId.Interact => "Interagir",
-        HudControlId.SmartCursor => "Alternar cursor inteligente",
+        HudControlId.SmartCursor => "Cursor inteligente",
         HudControlId.LockOn => "Travar alvo",
-        HudControlId.AimModeToggle => "Somente mirar / Mirar e usar",
-        HudControlId.AutoSwingToggle => "Alternar uso automático",
-        HudControlId.QuickHeal => "Usar cura",
-        HudControlId.QuickMana => "Usar mana",
-        HudControlId.QuickBuff => "Usar melhorias",
-        HudControlId.Mount => "Alternar montaria",
-        HudControlId.ZoomIn => "Ampliar mundo",
-        HudControlId.ZoomOut => "Reduzir mundo",
+        HudControlId.AimModeToggle => "Somente mirar / Usar",
+        HudControlId.AutoSwingToggle => "Uso automático",
+        HudControlId.QuickHeal => "Cura rápida",
+        HudControlId.QuickMana => "Mana rápida",
+        HudControlId.QuickBuff => "Melhorias rápidas",
+        HudControlId.Mount => "Montaria",
+        HudControlId.ZoomIn => "Ampliar",
+        HudControlId.ZoomOut => "Reduzir",
         HudControlId.CycleProfile => "Alternar perfil",
-        HudControlId.Backpack => "Abrir inventário",
-        HudControlId.Pause => "Pausar jogo",
-        HudControlId.Chat => "Abrir chat",
+        HudControlId.Backpack => "Inventário",
+        HudControlId.Pause => "Pausar",
+        HudControlId.Chat => "Chat",
         HudControlId.UseItem => "Usar item",
         _ => id.ToString()
     };
