@@ -33,29 +33,17 @@ public class MobileConfig : ModConfig
 
     public override ConfigScope Mode => ConfigScope.ClientSide;
 
+    [Header("Geral")]
     [DefaultValue(true)]
     public bool Enabled { get; set; } = true;
 
     [DefaultValue(InputPreference.Auto)]
     public InputPreference InputPreference { get; set; } = InputPreference.Auto;
 
-    [DefaultValue(450)]
-    [Range(200, 1000)]
-    public int LongPressMs { get; set; } = 450;
-
-    [DefaultValue(4.0f)]
-    [Range(0f, 15f)]
-    [Increment(0.5f)]
-    public float SafeMarginHorizontalPercent { get; set; } = 4.0f;
-
-    [DefaultValue(3.0f)]
-    [Range(0f, 15f)]
-    [Increment(0.5f)]
-    public float SafeMarginVerticalPercent { get; set; } = 3.0f;
-
     [DefaultValue(false)]
     public bool ShowDiagnosticOverlay { get; set; } = false;
 
+    [Header("Controles & Mira")]
     [DefaultValue(0.65f)]
     [Range(0.2f, 1.0f)]
     [Increment(0.05f)]
@@ -85,8 +73,26 @@ public class MobileConfig : ModConfig
     [DefaultValue(false)]
     public bool ShowZoomButtons { get; set; } = false;
 
-    [DefaultValue(false)]
-    public bool OpenTouchControlsEditor { get; set; } = false;
+    [Header("Editor de Layout")]
+    [Newtonsoft.Json.JsonIgnore]
+    [Label("Editor de Layout")]
+    [CustomModConfigItem(typeof(Core.Editor.OpenLayoutEditorConfigElement))]
+    public bool OpenLayoutEditor { get; set; } = false;
+
+    [Header("Gestos de UI & Margens")]
+    [DefaultValue(450)]
+    [Range(200, 1000)]
+    public int LongPressMs { get; set; } = 450;
+
+    [DefaultValue(4.0f)]
+    [Range(0f, 15f)]
+    [Increment(0.5f)]
+    public float SafeMarginHorizontalPercent { get; set; } = 4.0f;
+
+    [DefaultValue(3.0f)]
+    [Range(0f, 15f)]
+    [Increment(0.5f)]
+    public float SafeMarginVerticalPercent { get; set; } = 3.0f;
 
     [DefaultValue(false)]
     public bool VirtualCursorFallback { get; set; } = false;
@@ -140,12 +146,6 @@ public class MobileConfig : ModConfig
         {
             ConfigHadExplicitOrientationAtLoad = true;
             _resolvedOrientationAtLoad = HotbarOrientation;
-        }
-
-        if (OpenTouchControlsEditor)
-        {
-            OpenTouchControlsEditor = false;
-            Core.Editor.TouchControlsEditorSystem.OpenEditor();
         }
     }
 
