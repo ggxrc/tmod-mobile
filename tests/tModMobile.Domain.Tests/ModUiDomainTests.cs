@@ -510,9 +510,14 @@ public class ModUiDomainTests
             currentTopPx: 0f, visualTop: 100f, visualBottom: 620f, screenHeightUi: 720f, safeTopUi: 0f, safeBottomUi: 0f);
         Assert.Equal(0f, centered, 2);
 
-        // Tall modal slightly smaller than usable height clamps inside safe area
-        float clamped = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
+        // Tall modal slightly taller than usable height centers symmetrically (25..695 around 360)
+        float tallCentered = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
             currentTopPx: 0f, visualTop: 10f, visualBottom: 680f, screenHeightUi: 720f, safeTopUi: 20f, safeBottomUi: 20f, minEdgeMarginUi: 8f);
+        Assert.Equal(25f, 10f + tallCentered, 2);
+
+        // Modal that fits inside usable height clamps to usableTop (28) when shifted near edge
+        float clamped = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
+            currentTopPx: 0f, visualTop: 10f, visualBottom: 660f, screenHeightUi: 720f, safeTopUi: 20f, safeBottomUi: 20f, minEdgeMarginUi: 8f);
         Assert.InRange(10f + clamped, 28f - 0.01f, 32f + 0.01f);
 
         // Non-finite inputs return 0
