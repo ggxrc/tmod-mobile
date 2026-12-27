@@ -47,6 +47,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         public StyleDimension OrigMaxWidth;
         public StyleDimension OrigTop;
         public StyleDimension OrigHeight;
+        public StyleDimension OrigMaxHeight;
         public StyleDimension OrigLeft;
         public float OrigHAlign;
         public float OrigVAlign;
@@ -54,6 +55,10 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         public float OrigMarginRight;
         public float OrigMarginTop;
         public float OrigMarginBottom;
+        public int LastOrigW;
+        public int LastOrigH;
+        public float LastUiScale;
+        public RectF LastSafeArea;
         public readonly List<(UIScrollbar Bar, StyleDimension OrigWidth)> Scrollbars = new();
         public readonly List<(UIElement Button, StyleDimension OrigTop, StyleDimension OrigHeight)> BottomButtons = new();
     }
@@ -73,8 +78,10 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
         On_Main.SetDisplayMode += OnSetDisplayMode;
         On_UserInterface.Update += OnUserInterfaceUpdate;
+        On_UserInterface.Draw += OnUserInterfaceDraw;
         On_Main.DrawInterface += OnDrawInterface;
         On_Main.DrawMenu += OnDrawMenu;
+        Main.OnPostDraw += OnPostDraw;
     }
 
     public override void Unload()
@@ -83,8 +90,10 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         {
             On_Main.SetDisplayMode -= OnSetDisplayMode;
             On_UserInterface.Update -= OnUserInterfaceUpdate;
+            On_UserInterface.Draw -= OnUserInterfaceDraw;
             On_Main.DrawInterface -= OnDrawInterface;
             On_Main.DrawMenu -= OnDrawMenu;
+            Main.OnPostDraw -= OnPostDraw;
         }
 
         _layoutBackups = new ConditionalWeakTable<UIState, LayoutBackup>();
@@ -106,12 +115,17 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         }
 
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (config.Enabled && !(Main.gameMenu && Main.SettingDontScaleMainMenuUp))
+        if (config.Enabled)
         {
             float wanted = ReadWantedUiScale();
             var (origW, origH) = GetLogicalScreenSize();
-            float expected = NativeUiScaleMath.ComputeAllowedUiScale(wanted, origW, origH);
-            if (MathF.Abs(Main.UIScale - expected) > 0.01f)
+            float expected = NativeUiScaleMath.ResolveTargetUiScale(
+                Main.gameMenu,
+                Main.SettingDontScaleMainMenuUp,
+                wanted,
+                origW,
+                origH);
+            if (MathF.Abs(Main.UIScale - expected) > 0.005f)
             {
                 ApplyUiScaleFields(expected);
                 _lastEffectiveUiScale = expected;
@@ -198,7 +212,12 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             return;
 
         var (origW, origH) = GetLogicalScreenSize();
-        float effective = NativeUiScaleMath.ComputeAllowedUiScale(value, origW, origH);
+        float effective = NativeUiScaleMath.ResolveTargetUiScale(
+            Main.gameMenu,
+            Main.SettingDontScaleMainMenuUp,
+            value,
+            origW,
+            origH);
         ApplyUiScaleFields(effective);
 
         if (MathF.Abs(effective - _lastEffectiveUiScale) > 0.005f)
@@ -240,6 +259,23 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         ConsumeTouchClickEdgesAfterDraw();
     }
 
+    private static void OnPostDraw(GameTime gameTime)
+    {
+        if (Main.dedServ || !Main.gameMenu)
+            return;
+
+        if (PlayerInput.RealScreenWidth > 0 && PlayerInput.RealScreenHeight > 0)
+            PlayerInput.SetZoom_Unscaled();
+    }
+
+    private static void OnUserInterfaceDraw(On_UserInterface.orig_Draw orig, UserInterface self, SpriteBatch spriteBatch, GameTime time)
+    {
+        if (!Main.dedServ)
+            EnsureStateAdaptedAndSized(self);
+
+        orig(self, spriteBatch, time);
+    }
+
     private static void ConsumeTouchClickEdgesAfterDraw()
     {
         if (Main.dedServ ||
@@ -257,26 +293,51 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static void RecalculateWithUiZoom(UserInterface? ui)
     {
-        if (ui?.CurrentState == null)
+        if (ui?.CurrentState == null || PlayerInput.RealScreenWidth <= 0 || PlayerInput.RealScreenHeight <= 0)
             return;
 
         int savedW = Main.screenWidth;
         int savedH = Main.screenHeight;
+        UserInterface? prevActive = UserInterface.ActiveInstance;
         var (origW, origH) = GetLogicalScreenSize();
         float scale = Main.UIScale > 0.01f ? Main.UIScale : 1f;
         int uiW = Math.Max(1, (int)MathF.Round(origW / scale));
         int uiH = Math.Max(1, (int)MathF.Round(origH / scale));
         Main.screenWidth = uiW;
         Main.screenHeight = uiH;
+        UserInterface.ActiveInstance = ui;
         try
         {
             ui.Recalculate();
         }
         finally
         {
+            UserInterface.ActiveInstance = prevActive;
             Main.screenWidth = savedW;
             Main.screenHeight = savedH;
         }
+    }
+
+    private static void EnsureStateAdaptedAndSized(UserInterface self)
+    {
+        if (self.CurrentState == null)
+            return;
+
+        MobileConfig config = ModContent.GetInstance<MobileConfig>();
+        bool shouldAdapt = config.Enabled && TouchEngineSystem.CurrentMode == InputMode.Touch;
+        bool layoutChanged = ApplyOrRestoreStateLayout(self.CurrentState, shouldAdapt);
+
+        var (origW, origH) = GetLogicalScreenSize();
+        if (origW <= 0 || origH <= 0)
+            return;
+
+        float uiScale = MathF.Max(0.5f, Main.UIScale);
+        float expectedUiW = origW / uiScale;
+        float expectedUiH = origH / uiScale;
+        CalculatedStyle curDims = self.CurrentState.GetDimensions();
+        bool dimsMismatch = MathF.Abs(curDims.Width - expectedUiW) > 2f || MathF.Abs(curDims.Height - expectedUiH) > 2f;
+        if (layoutChanged || dimsMismatch)
+            RecalculateWithUiZoom(self);
     }
 
     private static void OnUserInterfaceUpdate(On_UserInterface.orig_Update orig, UserInterface self, GameTime time)
@@ -287,22 +348,9 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             return;
         }
 
+        EnsureStateAdaptedAndSized(self);
+
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (self.CurrentState != null)
-        {
-            bool shouldAdapt = config.Enabled && TouchEngineSystem.CurrentMode == InputMode.Touch;
-            bool layoutChanged = ApplyOrRestoreStateLayout(self.CurrentState, shouldAdapt);
-
-            var (origW, origH) = GetLogicalScreenSize();
-            float uiScale = MathF.Max(0.5f, Main.UIScale);
-            float expectedUiW = origW / uiScale;
-            float expectedUiH = origH / uiScale;
-            CalculatedStyle curDims = self.CurrentState.GetDimensions();
-            bool dimsMismatch = MathF.Abs(curDims.Width - expectedUiW) > 2f || MathF.Abs(curDims.Height - expectedUiH) > 2f;
-            if (layoutChanged || dimsMismatch)
-                RecalculateWithUiZoom(self);
-        }
-
         bool isActiveUi = (Main.gameMenu && self == Main.MenuUI) || (!Main.gameMenu && self == Main.InGameUI);
         if (isActiveUi &&
             config.Enabled &&
@@ -344,6 +392,20 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             backup.IsAdapted = true;
             return true;
         }
+        else if (shouldAdapt && backup.IsAdapted)
+        {
+            var (origW, origH) = GetLogicalScreenSize();
+            float uiScale = Main.UIScale > 0.01f ? Main.UIScale : 1f;
+            RectF safe = GetEffectiveSafeArea(origW, origH);
+            if (origW != backup.LastOrigW ||
+                origH != backup.LastOrigH ||
+                MathF.Abs(uiScale - backup.LastUiScale) > 0.005f ||
+                safe != backup.LastSafeArea)
+            {
+                ApplyBackupSpec(state, backup);
+                return true;
+            }
+        }
         else if (!shouldAdapt && backup.IsAdapted)
         {
             RestoreBackup(backup);
@@ -379,6 +441,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             backup.OrigMaxWidth = rootContainer.MaxWidth;
             backup.OrigTop = rootContainer.Top;
             backup.OrigHeight = rootContainer.Height;
+            backup.OrigMaxHeight = rootContainer.MaxHeight;
             backup.OrigLeft = rootContainer.Left;
             backup.OrigHAlign = rootContainer.HAlign;
             backup.OrigVAlign = rootContainer.VAlign;
@@ -402,14 +465,27 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         return backup;
     }
 
+    private static RectF GetEffectiveSafeArea(int origW, int origH)
+    {
+        RectF safe = TouchEngineSystem.CurrentSafeArea;
+        if (safe.Width <= 1f || safe.Height <= 1f)
+            return new RectF(0f, 0f, origW, origH);
+        return safe;
+    }
+
     private static void ApplyBackupSpec(UIState state, LayoutBackup backup)
     {
         NativePanelLayoutSpec spec = NativeUiPanelLayoutPolicy.ResolveForState(state.GetType().Name);
+        var (origW, origH) = GetLogicalScreenSize();
+        float uiScale = Main.UIScale > 0.01f ? Main.UIScale : 1f;
+        RectF safe = GetEffectiveSafeArea(origW, origH);
+        backup.LastOrigW = origW;
+        backup.LastOrigH = origH;
+        backup.LastUiScale = uiScale;
+        backup.LastSafeArea = safe;
+
         if (backup.RootContainer is { } container)
         {
-            var (origW, origH) = GetLogicalScreenSize();
-            float uiScale = Main.UIScale > 0.01f ? Main.UIScale : 1f;
-            RectF safe = TouchEngineSystem.CurrentSafeArea;
             float safeLeftUi = MathF.Max(0f, safe.X / uiScale);
             float safeRightUi = MathF.Max(0f, (origW - safe.Right) / uiScale);
             float safeTopUi = MathF.Max(0f, safe.Y / uiScale);
@@ -432,8 +508,8 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
             if (container.Height.Percent >= 0.90f)
                 container.Height.Set(-totalVertInset, 1f);
-            else if (container.MaxHeight.Pixels > 0f)
-                container.MaxHeight.Set(MathF.Min(container.MaxHeight.Pixels, MathF.Max(120f, (origH / uiScale) - topInset * 2f)), 0f);
+            else if (backup.OrigMaxHeight.Pixels > 0f)
+                container.MaxHeight.Set(MathF.Min(backup.OrigMaxHeight.Pixels, MathF.Max(120f, (origH / uiScale) - topInset * 2f)), 0f);
         }
 
         for (int i = 0; i < backup.Scrollbars.Count; i++)
@@ -458,6 +534,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             container.MaxWidth = backup.OrigMaxWidth;
             container.Top = backup.OrigTop;
             container.Height = backup.OrigHeight;
+            container.MaxHeight = backup.OrigMaxHeight;
             container.Left = backup.OrigLeft;
             container.HAlign = backup.OrigHAlign;
             container.VAlign = backup.OrigVAlign;

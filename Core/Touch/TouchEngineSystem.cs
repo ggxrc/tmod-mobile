@@ -78,8 +78,8 @@ public sealed class TouchEngineSystem : ModSystem
         TouchControlsEditorSystem.Profiles.ActiveIndex,
         Main.instance?.IsActive ?? true,
         HudAtlas.IsLoaded,
-        Main.screenWidth,
-        Main.screenHeight,
+        PlayerInput.RealScreenWidth > 0 ? PlayerInput.RealScreenWidth : Main.screenWidth,
+        PlayerInput.RealScreenHeight > 0 ? PlayerInput.RealScreenHeight : Main.screenHeight,
         config.SafeMarginHorizontalPercent,
         config.SafeMarginVerticalPercent);
 
@@ -138,8 +138,8 @@ public sealed class TouchEngineSystem : ModSystem
             CancelContext();
         }
 
-        float w = Main.screenWidth;
-        float h = Main.screenHeight;
+        float w = PlayerInput.RealScreenWidth > 0 ? PlayerInput.RealScreenWidth : Main.screenWidth;
+        float h = PlayerInput.RealScreenHeight > 0 ? PlayerInput.RealScreenHeight : Main.screenHeight;
         float zoom = Main.GameViewMatrix?.Zoom.X ?? 1f;
         float gravDir = (!Main.gameMenu && Main.LocalPlayer != null) ? Main.LocalPlayer.gravDir : 1f;
 

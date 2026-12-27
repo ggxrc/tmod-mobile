@@ -21,8 +21,24 @@ public static class NativeUiScaleMath
     public const float MinUiScale = 0.5f;
     public const float MaxUiScale = 2.0f;
     public const float ReferenceUiScale = 1.45f;
+    public const float MainMenuReferenceHeight = 900f;
     public const float MinVirtualUiWidth = 600f;
     public const float MinVirtualUiHeight = 450f;
+
+    public static float ComputeMainMenuUiScale(int screenH, bool dontScaleMainMenuUp) =>
+        (dontScaleMainMenuUp || screenH <= 0)
+            ? 1f
+            : MathF.Max(1f, screenH / MainMenuReferenceHeight);
+
+    public static float ResolveTargetUiScale(
+        bool isGameMenu,
+        bool dontScaleMainMenuUp,
+        float wantedScale,
+        int screenW,
+        int screenH) =>
+        isGameMenu
+            ? ComputeMainMenuUiScale(screenH, dontScaleMainMenuUp)
+            : ComputeAllowedUiScale(wantedScale, screenW, screenH);
 
     public static float ComputeAllowedUiScale(float wantedScale, int screenW, int screenH)
     {

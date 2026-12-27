@@ -396,6 +396,16 @@ public class ModUiDomainTests
     }
 
     [Fact]
+    public void NativeUiScaleMath_ResolveTargetUiScale_MatchesPreDrawMenuInMainMenuAndHonorsWantedInGame()
+    {
+        Assert.Equal(1.2f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: true, dontScaleMainMenuUp: false, wantedScale: 1.52f, screenW: 2400, screenH: 1080), 4);
+        Assert.Equal(1.0f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: true, dontScaleMainMenuUp: true, wantedScale: 1.52f, screenW: 2400, screenH: 1080), 4);
+        Assert.Equal(1.0f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: true, dontScaleMainMenuUp: false, wantedScale: 1.52f, screenW: 1280, screenH: 720), 4);
+        Assert.Equal(1.52f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: false, dontScaleMainMenuUp: false, wantedScale: 1.52f, screenW: 2400, screenH: 1080), 4);
+        Assert.Equal(1.6f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: false, dontScaleMainMenuUp: false, wantedScale: 2.0f, screenW: 1280, screenH: 720), 3);
+    }
+
+    [Fact]
     public void DisplayResolutionCatalog_SynthesizesNativeAspectAndStandardModes_WhenOnlyOneReported()
     {
         var single = new[] { new ResolutionMode(2400, 1080) };
