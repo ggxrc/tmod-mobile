@@ -515,10 +515,16 @@ public class ModUiDomainTests
             currentTopPx: 0f, visualTop: 10f, visualBottom: 680f, screenHeightUi: 720f, safeTopUi: 20f, safeBottomUi: 20f, minEdgeMarginUi: 8f);
         Assert.Equal(25f, 10f + tallCentered, 2);
 
-        // Modal that fits inside usable height clamps to usableTop (28) when shifted near edge
-        float clamped = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
+        // Modal that fits inside usable height [28, 692] centers exactly at 35..685
+        float fitted = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
             currentTopPx: 0f, visualTop: 10f, visualBottom: 660f, screenHeightUi: 720f, safeTopUi: 20f, safeBottomUi: 20f, minEdgeMarginUi: 8f);
-        Assert.InRange(10f + clamped, 28f - 0.01f, 32f + 0.01f);
+        Assert.Equal(35f, 10f + fitted, 2);
+        Assert.Equal(685f, 660f + fitted, 2);
+
+        // Asymmetric safe insets [58, 702] (center 380) shift 10..510 to 130..630
+        float asymOffset = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
+            currentTopPx: 0f, visualTop: 10f, visualBottom: 510f, screenHeightUi: 720f, safeTopUi: 50f, safeBottomUi: 10f, minEdgeMarginUi: 8f);
+        Assert.Equal(120f, asymOffset, 2);
 
         // Non-finite inputs return 0
         Assert.Equal(0f, NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(0f, float.NaN, 500f, 720f, 0f, 0f));
