@@ -5,10 +5,12 @@ using System.IO;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
+using ReLogic.Content;
 using ReLogic.Graphics;
 using Terraria;
 using Terraria.GameContent;
 using Terraria.GameInput;
+using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.UI;
 using tModMobile.Common.Config;
@@ -147,7 +149,49 @@ public sealed class TouchControlsEditorSystem : ModSystem
     private static readonly Color BorderLight = new(0xD7, 0xE1, 0xF0);
     private static readonly Color TextLight = new(0xF2, 0xF6, 0xFC);
     private static readonly Color DangerRed = new(0xB5, 0x33, 0x42);
-    private static readonly Color ConflictRed = new(0xD9, 0x4A, 0x4A);
+
+    private static readonly (string Name, AtlasRect Rect)[] CuratedAtlasGlyphs =
+    {
+        ("Jump", HudAtlasMap.GlyphJump),
+        ("Grapple", HudAtlasMap.GlyphGrapple),
+        ("Interact", HudAtlasMap.GlyphInteract),
+        ("SmartCursor", HudAtlasMap.GlyphSmartCursor),
+        ("LockOn", HudAtlasMap.GlyphLockOn),
+        ("AimOnly", HudAtlasMap.GlyphAimOnly),
+        ("AimAndUse", HudAtlasMap.GlyphAimAndUse),
+        ("AutoSwing", HudAtlasMap.GlyphAutoSwing),
+        ("ZoomIn", HudAtlasMap.GlyphZoomIn),
+        ("ZoomOut", HudAtlasMap.GlyphZoomOut),
+        ("Backpack", HudAtlasMap.Backpack),
+        ("Pause", HudAtlasMap.Pause),
+        ("Chat", HudAtlasMap.Chat),
+        ("UseItem", HudAtlasMap.UseItem),
+        ("Star", HudAtlasMap.Star),
+        ("Cursor", HudAtlasMap.Cursor),
+        ("TabCrafting", HudAtlasMap.TabCrafting),
+        ("TabEquipment", HudAtlasMap.TabEquipment),
+        ("TabHousing", HudAtlasMap.TabHousing),
+        ("TabBestiary", HudAtlasMap.TabBestiary),
+        ("ActionSort", HudAtlasMap.ActionSort),
+        ("ActionTrash", HudAtlasMap.ActionTrash),
+        ("ActionQuickStack", HudAtlasMap.ActionQuickStack),
+        ("ActionRestock", HudAtlasMap.ActionRestock)
+    };
+
+    public static bool TryGetAtlasGlyph(string glyphName, out AtlasRect rect)
+    {
+        for (int i = 0; i < CuratedAtlasGlyphs.Length; i++)
+        {
+            if (string.Equals(CuratedAtlasGlyphs[i].Name, glyphName, StringComparison.OrdinalIgnoreCase))
+            {
+                rect = CuratedAtlasGlyphs[i].Rect;
+                return true;
+            }
+        }
+
+        rect = default;
+        return false;
+    }
 
     private static readonly HudControlId[] CatalogHudControls =
     {
@@ -178,8 +222,27 @@ public sealed class TouchControlsEditorSystem : ModSystem
         None = 0,
         ProfileName = 1,
         CustomLabel = 2,
-        CatalogSearch = 3
+        CatalogSearch = 3,
+        IconSearch = 4,
+        CustomInitials = 5
     }
+
+    private enum IconPickerTab
+    {
+        FromMod = 0,
+        AtlasGlyphs = 1,
+        VanillaGame = 2,
+        InitialsColor = 3
+    }
+
+    private readonly record struct IconEntry(
+        string Key,
+        string DisplayName,
+        string OwnerMod,
+        CustomIconKind Kind,
+        int VanillaId,
+        string TexturePath,
+        int SuggestionScore);
 
     private enum SliderKind
     {
@@ -224,6 +287,14 @@ public sealed class TouchControlsEditorSystem : ModSystem
     private static string _textEditBuffer = string.Empty;
     private static SliderKind _activeSlider = SliderKind.None;
     private static long? _activeSliderFingerId;
+    private static bool _iconPickerOpen;
+    private static IconPickerTab _iconPickerTab = IconPickerTab.FromMod;
+    private static int _iconPickerPage;
+    private static string _iconSearchText = string.Empty;
+    private static readonly List<IconEntry> _iconModEntries = new();
+    private static readonly List<IconEntry> _iconAtlasEntries = new();
+    private static readonly List<IconEntry> _iconVanillaEntries = new();
+    private static readonly Dictionary<string, Asset<Texture2D>?> _iconModTextureCache = new(StringComparer.Ordinal);
     private static string? _statusBanner;
     private static long _statusBannerExpiresAtMs;
 
@@ -294,6 +365,15 @@ public sealed class TouchControlsEditorSystem : ModSystem
         {
             _catalogSearch = _textEditBuffer;
             _catalogPage = 0;
+        }
+        else if (_textEditTarget == TextEditTarget.IconSearch)
+        {
+            _iconSearchText = _textEditBuffer;
+            _iconPickerPage = 0;
+        }
+        else if (_textEditTarget == TextEditTarget.CustomInitials && _textEditBuffer.Length > 4)
+        {
+            _textEditBuffer = _textEditBuffer.Substring(0, 4);
         }
 
         if (!UniversalModUiSystem.TextOwner.IsComposing)
@@ -461,6 +541,18 @@ public sealed class TouchControlsEditorSystem : ModSystem
                     _catalogSearch = _textEditBuffer;
                     _catalogPage = 0;
                     break;
+                case TextEditTarget.IconSearch:
+                    _iconSearchText = _textEditBuffer;
+                    _iconPickerPage = 0;
+                    break;
+                case TextEditTarget.CustomInitials:
+                    CustomKeybindButtonSpec? initSpec = GetSelectedCustomSpec();
+                    if (initSpec != null)
+                    {
+                        string trimmed = _textEditBuffer.Trim();
+                        initSpec.Initials = trimmed.Length > 4 ? trimmed.Substring(0, 4) : trimmed;
+                    }
+                    break;
             }
         }
 
@@ -484,7 +576,151 @@ public sealed class TouchControlsEditorSystem : ModSystem
         _drawerSearchFocused = false;
         _activeSlider = SliderKind.None;
         _activeSliderFingerId = null;
+        CloseIconPicker();
         Session.EndControlDrag();
+    }
+
+    private static void OpenIconPicker(CustomKeybindButtonSpec spec)
+    {
+        EndTextEdit(commit: false);
+        _profileMenuOpen = false;
+        _iconPickerOpen = true;
+        _iconPickerPage = 0;
+        _iconSearchText = string.Empty;
+        _iconModTextureCache.Clear();
+        BuildIconPickerIndex(spec);
+
+        bool hasOwnerModItems = false;
+        for (int i = 0; i < _iconModEntries.Count; i++)
+        {
+            if (string.Equals(_iconModEntries[i].OwnerMod, spec.ModName, StringComparison.OrdinalIgnoreCase))
+            {
+                hasOwnerModItems = true;
+                break;
+            }
+        }
+
+        _iconPickerTab = hasOwnerModItems ? IconPickerTab.FromMod : IconPickerTab.AtlasGlyphs;
+    }
+
+    private static void CloseIconPicker()
+    {
+        if (_textEditTarget is TextEditTarget.IconSearch or TextEditTarget.CustomInitials)
+            EndTextEdit(commit: false);
+
+        _iconPickerOpen = false;
+        _iconSearchText = string.Empty;
+        _iconModEntries.Clear();
+        _iconAtlasEntries.Clear();
+        _iconVanillaEntries.Clear();
+        _iconModTextureCache.Clear();
+    }
+
+    // Metadata-only index: NEVER calls LoadItem/LoadBuff in bulk.
+    private static void BuildIconPickerIndex(CustomKeybindButtonSpec spec)
+    {
+        _iconModEntries.Clear();
+        _iconAtlasEntries.Clear();
+        _iconVanillaEntries.Clear();
+
+        for (int i = 0; i < CuratedAtlasGlyphs.Length; i++)
+        {
+            string name = CuratedAtlasGlyphs[i].Name;
+            int score = CustomButtonVisuals.ScoreSuggestion(spec.ModName, spec.KeybindName, string.Empty, name);
+            _iconAtlasEntries.Add(new IconEntry(
+                ParsedIconKey.FormatAtlas(name),
+                name,
+                "Atlas",
+                CustomIconKind.AtlasGlyph,
+                0,
+                string.Empty,
+                score));
+        }
+
+        Mod[]? mods = ModLoader.Mods;
+        if (mods != null)
+        {
+            for (int m = 0; m < mods.Length; m++)
+            {
+                Mod mod = mods[m];
+                if (mod == null || string.Equals(mod.Name, "ModLoader", StringComparison.Ordinal))
+                    continue;
+
+                foreach (ModItem item in mod.GetContent<ModItem>())
+                {
+                    string display = item.DisplayName?.Value ?? item.Name;
+                    int score = CustomButtonVisuals.ScoreSuggestion(spec.ModName, spec.KeybindName, mod.Name, display);
+                    _iconModEntries.Add(new IconEntry(
+                        ParsedIconKey.FormatItem(mod.Name, item.Name),
+                        display,
+                        mod.Name,
+                        CustomIconKind.ModItem,
+                        0,
+                        item.Texture ?? string.Empty,
+                        score));
+                }
+
+                foreach (ModBuff buff in mod.GetContent<ModBuff>())
+                {
+                    string display = buff.DisplayName?.Value ?? buff.Name;
+                    int score = CustomButtonVisuals.ScoreSuggestion(spec.ModName, spec.KeybindName, mod.Name, display);
+                    _iconModEntries.Add(new IconEntry(
+                        ParsedIconKey.FormatBuff(mod.Name, buff.Name),
+                        display,
+                        mod.Name,
+                        CustomIconKind.ModBuff,
+                        0,
+                        buff.Texture ?? string.Empty,
+                        score));
+                }
+            }
+        }
+
+        _iconModEntries.Sort((a, b) =>
+        {
+            int sc = b.SuggestionScore.CompareTo(a.SuggestionScore);
+            return sc != 0 ? sc : string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+        });
+
+        for (int id = 1; id < ItemID.Count; id++)
+        {
+            string name = Lang.GetItemNameValue(id);
+            if (string.IsNullOrWhiteSpace(name))
+                continue;
+
+            int score = CustomButtonVisuals.ScoreSuggestion(spec.ModName, spec.KeybindName, "Vanilla", name);
+            _iconVanillaEntries.Add(new IconEntry(
+                ParsedIconKey.FormatVanillaItem(id),
+                name,
+                "Vanilla",
+                CustomIconKind.VanillaItem,
+                id,
+                string.Empty,
+                score));
+        }
+
+        for (int id = 1; id < BuffID.Count; id++)
+        {
+            string name = Lang.GetBuffName(id);
+            if (string.IsNullOrWhiteSpace(name))
+                continue;
+
+            int score = CustomButtonVisuals.ScoreSuggestion(spec.ModName, spec.KeybindName, "Vanilla", name);
+            _iconVanillaEntries.Add(new IconEntry(
+                ParsedIconKey.FormatVanillaBuff(id),
+                name,
+                "Vanilla",
+                CustomIconKind.VanillaBuff,
+                id,
+                string.Empty,
+                score));
+        }
+
+        _iconVanillaEntries.Sort((a, b) =>
+        {
+            int sc = b.SuggestionScore.CompareTo(a.SuggestionScore);
+            return sc != 0 ? sc : string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+        });
     }
 
     private static CustomKeybindButtonSpec? GetSelectedCustomSpec() =>
@@ -523,6 +759,13 @@ public sealed class TouchControlsEditorSystem : ModSystem
         {
             if (evt.Phase == TouchPhase.Down)
                 TryHandleButtons(BuildResetConfirmButtons(), pos);
+            return;
+        }
+
+        if (_iconPickerOpen)
+        {
+            if (evt.Phase == TouchPhase.Down)
+                TryHandleIconPickerDown(pos);
             return;
         }
 
@@ -1111,6 +1354,9 @@ public sealed class TouchControlsEditorSystem : ModSystem
                 Active: _textEditTarget == TextEditTarget.CustomLabel));
             y += h + gap;
 
+            list.Add(new EditorButton("Ícone / Cor", new Rectangle(x, y, innerW, h), () => OpenIconPicker(spec)));
+            y += h + gap;
+
             list.Add(new EditorButton("Remover botão", new Rectangle(x, y, innerW, h), () => Session.RemoveCustomButton(spec.Id), Destructive: true));
             return;
         }
@@ -1305,7 +1551,11 @@ public sealed class TouchControlsEditorSystem : ModSystem
                 DrawEditorButton(spriteBatch, atlas, font, whiteSrc, menuButtons[i], textScale, s);
         }
 
-        // 6. Reset confirmation modal
+        // 6. Icon Picker modal
+        if (_iconPickerOpen)
+            DrawIconPickerModal(spriteBatch, atlas, font, whiteSrc, textScale, s);
+
+        // 7. Reset confirmation modal
         if (_resetConfirmOpen)
         {
             RectF safe = TouchEngineSystem.CurrentSafeArea;
@@ -1474,6 +1724,332 @@ public sealed class TouchControlsEditorSystem : ModSystem
         float tx = btn.Rect.X + (btn.Rect.Width - measured.X) * 0.5f;
         float ty = btn.Rect.Y + (btn.Rect.Height - measured.Y) * 0.5f;
         HudAtlas.DrawLabel(sb, font, display, new Vector2(tx, ty), btn.Active ? GoldAccent : TextLight, textScale, outline: true);
+    }
+
+    private static Rectangle GetIconPickerRect()
+    {
+        RectF safe = TouchEngineSystem.CurrentSafeArea;
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        int w = (int)MathF.Round(Math.Clamp(620f * s, 320f, safe.Width - 24f));
+        int h = (int)MathF.Round(Math.Clamp(410f * s, 260f, safe.Height - 24f));
+        int x = (int)MathF.Round(safe.X + (safe.Width - w) * 0.5f);
+        int y = (int)MathF.Round(safe.Y + (safe.Height - h) * 0.5f);
+        return new Rectangle(x, y, w, h);
+    }
+
+    private static List<IconEntry> GetFilteredIconEntries()
+    {
+        List<IconEntry> source = _iconPickerTab switch
+        {
+            IconPickerTab.FromMod => _iconModEntries,
+            IconPickerTab.AtlasGlyphs => _iconAtlasEntries,
+            IconPickerTab.VanillaGame => _iconVanillaEntries,
+            _ => _iconAtlasEntries
+        };
+
+        string q = _iconSearchText.Trim();
+        if (q.Length == 0)
+            return source;
+
+        var filtered = new List<IconEntry>();
+        for (int i = 0; i < source.Count; i++)
+        {
+            IconEntry e = source[i];
+            if (e.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                e.OwnerMod.Contains(q, StringComparison.OrdinalIgnoreCase))
+            {
+                filtered.Add(e);
+            }
+        }
+        return filtered;
+    }
+
+    private static void BuildIconPickerChrome(
+        CustomKeybindButtonSpec spec,
+        out Rectangle modal,
+        out List<EditorButton> buttons,
+        out List<(IconEntry Entry, Rectangle Cell)> gridCells)
+    {
+        modal = GetIconPickerRect();
+        buttons = new List<EditorButton>();
+        gridCells = new List<(IconEntry, Rectangle)>();
+
+        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
+        int pad = Math.Max(8, (int)MathF.Round(10f * s));
+        int gap = Math.Max(4, (int)MathF.Round(6f * s));
+        int h = Math.Max(34, (int)MathF.Round(36f * s));
+        int innerW = modal.Width - pad * 2;
+        int x = modal.X + pad;
+        int y = modal.Y + pad;
+
+        int closeW = 38;
+        int tabW = (innerW - closeW - gap * 4) / 4;
+        buttons.Add(new EditorButton("Do Mod", new Rectangle(x, y, tabW, h), () => { _iconPickerTab = IconPickerTab.FromMod; _iconPickerPage = 0; }, Active: _iconPickerTab == IconPickerTab.FromMod));
+        buttons.Add(new EditorButton("Glifos HUD", new Rectangle(x + tabW + gap, y, tabW, h), () => { _iconPickerTab = IconPickerTab.AtlasGlyphs; _iconPickerPage = 0; }, Active: _iconPickerTab == IconPickerTab.AtlasGlyphs));
+        buttons.Add(new EditorButton("Vanilla", new Rectangle(x + (tabW + gap) * 2, y, tabW, h), () => { _iconPickerTab = IconPickerTab.VanillaGame; _iconPickerPage = 0; }, Active: _iconPickerTab == IconPickerTab.VanillaGame));
+        buttons.Add(new EditorButton("Sigla+Cor", new Rectangle(x + (tabW + gap) * 3, y, tabW, h), () => { _iconPickerTab = IconPickerTab.InitialsColor; }, Active: _iconPickerTab == IconPickerTab.InitialsColor));
+        buttons.Add(new EditorButton("X", new Rectangle(modal.Right - pad - closeW, y, closeW, h), CloseIconPicker, Destructive: true));
+        y += h + gap;
+
+        if (_iconPickerTab == IconPickerTab.InitialsColor)
+        {
+            int clearW = Math.Max(84, (int)MathF.Round(100f * s));
+            string initDisplay = _textEditTarget == TextEditTarget.CustomInitials
+                ? _textEditBuffer + "_"
+                : (spec.Initials == null ? $"Auto ({CustomButtonVisuals.ResolveInitials(null, spec.Label, spec.KeybindName)})" : (spec.Initials.Length == 0 ? "(Vazia)" : spec.Initials));
+
+            buttons.Add(new EditorButton($"Sigla: {initDisplay}", new Rectangle(x, y, innerW - clearW - gap, h), () =>
+            {
+                spec.IconKey = "none";
+                spec.VanillaIconId = 0;
+                BeginTextEdit(TextEditTarget.CustomInitials, "editor:custom_initials", spec.Initials ?? string.Empty);
+            }, Active: _textEditTarget == TextEditTarget.CustomInitials));
+
+            buttons.Add(new EditorButton("Auto", new Rectangle(modal.Right - pad - clearW, y, clearW, h), () =>
+            {
+                spec.IconKey = "none";
+                spec.VanillaIconId = 0;
+                spec.Initials = null;
+                EndTextEdit(commit: false);
+            }));
+            y += h + gap * 2;
+
+            // 12 color swatches (6x2)
+            const int cols = 6;
+            int swGap = gap;
+            int swW = (innerW - swGap * (cols - 1)) / cols;
+            int swH = Math.Max(38, (int)MathF.Round(46f * s));
+            for (int i = 0; i < CustomButtonVisuals.Palette12Hex.Length; i++)
+            {
+                int col = i % cols;
+                int row = i / cols;
+                string hex = CustomButtonVisuals.Palette12Hex[i];
+                var swRect = new Rectangle(x + col * (swW + swGap), y + row * (swH + swGap), swW, swH);
+                buttons.Add(new EditorButton(string.Empty, swRect, () =>
+                {
+                    spec.IconKey = "none";
+                    spec.VanillaIconId = 0;
+                    spec.ColorHex = hex;
+                }, Active: string.Equals(spec.ColorHex, hex, StringComparison.OrdinalIgnoreCase)));
+            }
+            return;
+        }
+
+        // Search row
+        string searchLabel = _textEditTarget == TextEditTarget.IconSearch
+            ? _textEditBuffer + "_"
+            : (string.IsNullOrEmpty(_iconSearchText) ? "Buscar ícone..." : _iconSearchText);
+        buttons.Add(new EditorButton(searchLabel, new Rectangle(x, y, innerW, h),
+            () => BeginTextEdit(TextEditTarget.IconSearch, "editor:icon_search", _iconSearchText),
+            Active: _textEditTarget == TextEditTarget.IconSearch));
+        y += h + gap;
+
+        // 6x4 lazy grid
+        const int gridCols = 6;
+        const int gridRows = 4;
+        const int pageSize = gridCols * gridRows;
+        int footerH = h;
+        int gridH = Math.Max(80, modal.Bottom - pad - footerH - gap - y);
+        int cellW = Math.Max(36, (innerW - gap * (gridCols - 1)) / gridCols);
+        int cellH = Math.Max(36, (gridH - gap * (gridRows - 1)) / gridRows);
+
+        List<IconEntry> entries = GetFilteredIconEntries();
+        int totalPages = Math.Max(1, (entries.Count + pageSize - 1) / pageSize);
+        if (_iconPickerPage < 0 || _iconPickerPage >= totalPages)
+            _iconPickerPage = 0;
+
+        int start = _iconPickerPage * pageSize;
+        int end = Math.Min(entries.Count, start + pageSize);
+        for (int i = start; i < end; i++)
+        {
+            int local = i - start;
+            int col = local % gridCols;
+            int row = local / gridCols;
+            var cell = new Rectangle(x + col * (cellW + gap), y + row * (cellH + gap), cellW, cellH);
+            gridCells.Add((entries[i], cell));
+        }
+
+        int fy = modal.Bottom - pad - footerH;
+        int half = (innerW - gap) / 2;
+        if (totalPages > 1)
+        {
+            buttons.Add(new EditorButton("< Ant.", new Rectangle(x, fy, half, footerH), () => _iconPickerPage = (_iconPickerPage - 1 + totalPages) % totalPages));
+            buttons.Add(new EditorButton($"Próx. ({_iconPickerPage + 1}/{totalPages}) >", new Rectangle(x + half + gap, fy, half, footerH), () => _iconPickerPage = (_iconPickerPage + 1) % totalPages));
+        }
+        else
+        {
+            buttons.Add(new EditorButton("Usar Sigla+Cor", new Rectangle(x, fy, innerW, footerH), () => _iconPickerTab = IconPickerTab.InitialsColor));
+        }
+    }
+
+    private static void TryHandleIconPickerDown(PointF pos)
+    {
+        CustomKeybindButtonSpec? spec = GetSelectedCustomSpec();
+        if (spec == null)
+        {
+            CloseIconPicker();
+            return;
+        }
+
+        BuildIconPickerChrome(spec, out Rectangle modal, out List<EditorButton> buttons, out List<(IconEntry Entry, Rectangle Cell)> cells);
+        if (TryHandleButtons(buttons, pos))
+            return;
+
+        for (int i = 0; i < cells.Count; i++)
+        {
+            if (!cells[i].Cell.Contains((int)pos.X, (int)pos.Y))
+                continue;
+
+            IconEntry entry = cells[i].Entry;
+            Texture2D? tex = ResolvePickerEntryTexture(entry, out _);
+            if (entry.Kind != CustomIconKind.AtlasGlyph && (tex == null || tex.Width > 128 || tex.Height > 128))
+            {
+                ShowEditorStatus("Ícone inválido ou maior que 128px.");
+                return;
+            }
+
+            spec.IconKey = entry.Key;
+            spec.VanillaIconId = entry.Kind == CustomIconKind.VanillaItem ? entry.VanillaId : 0;
+            CloseIconPicker();
+            ShowEditorStatus("Ícone aplicado.");
+            return;
+        }
+
+        if (!modal.Contains((int)pos.X, (int)pos.Y))
+            CloseIconPicker();
+    }
+
+    // Lazy visible-page texture lookup; enforces Width <= 128 && Height <= 128.
+    private static Texture2D? ResolvePickerEntryTexture(IconEntry entry, out Rectangle srcRect)
+    {
+        srcRect = default;
+        if (entry.Kind == CustomIconKind.AtlasGlyph)
+        {
+            if (TryGetAtlasGlyph(entry.DisplayName, out AtlasRect glyph))
+            {
+                srcRect = new Rectangle(glyph.X, glyph.Y, glyph.Width, glyph.Height);
+                return HudAtlas.Texture;
+            }
+            return null;
+        }
+
+        Texture2D? tex = null;
+        if (entry.Kind == CustomIconKind.VanillaItem)
+        {
+            tex = HudAtlas.GetItemTexture(entry.VanillaId);
+        }
+        else if (entry.Kind == CustomIconKind.VanillaBuff)
+        {
+            if (TextureAssets.Buff != null && entry.VanillaId > 0 && entry.VanillaId < TextureAssets.Buff.Length)
+            {
+                Asset<Texture2D>? asset = TextureAssets.Buff[entry.VanillaId];
+                if (asset != null && !asset.IsLoaded)
+                    Main.instance.LoadBuff(entry.VanillaId);
+                asset = TextureAssets.Buff[entry.VanillaId];
+                tex = asset != null && asset.IsLoaded ? asset.Value : null;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(entry.TexturePath))
+        {
+            if (!_iconModTextureCache.TryGetValue(entry.TexturePath, out Asset<Texture2D>? asset))
+            {
+                ModContent.RequestIfExists<Texture2D>(entry.TexturePath, out asset, AssetRequestMode.AsyncLoad);
+                _iconModTextureCache[entry.TexturePath] = asset;
+            }
+            tex = asset != null && asset.IsLoaded ? asset.Value : null;
+        }
+
+        if (tex == null || !(tex.Width <= 128 && tex.Height <= 128))
+            return null;
+
+        int side = Math.Min(tex.Width, tex.Height);
+        srcRect = new Rectangle(0, 0, side, side);
+        return tex;
+    }
+
+    private static void DrawIconPickerModal(
+        SpriteBatch sb,
+        Texture2D atlas,
+        DynamicSpriteFont font,
+        Rectangle whiteSrc,
+        float textScale,
+        float s)
+    {
+        CustomKeybindButtonSpec? spec = GetSelectedCustomSpec();
+        if (spec == null)
+        {
+            CloseIconPicker();
+            return;
+        }
+
+        BuildIconPickerChrome(spec, out Rectangle modal, out List<EditorButton> buttons, out List<(IconEntry Entry, Rectangle Cell)> cells);
+        HudAtlas.DrawPanel(sb, modal, NavyBg * 0.98f, borderScale: s);
+
+        for (int i = 0; i < buttons.Count; i++)
+            DrawEditorButton(sb, atlas, font, whiteSrc, buttons[i], textScale, s);
+
+        if (_iconPickerTab == IconPickerTab.InitialsColor)
+        {
+            // Paint 12 color swatches directly over their buttons + contrast preview below.
+            float pad = Math.Max(8f, 10f * s);
+            int innerW = modal.Width - (int)pad * 2;
+            int gap = Math.Max(4, (int)MathF.Round(6f * s));
+            int h = Math.Max(34, (int)MathF.Round(36f * s));
+            int swW = (innerW - gap * 5) / 6;
+            int swH = Math.Max(38, (int)MathF.Round(46f * s));
+            int sx = modal.X + (int)pad;
+            int sy = modal.Y + (int)pad + (h + gap) * 2 + gap;
+
+            for (int i = 0; i < CustomButtonVisuals.Palette12Hex.Length; i++)
+            {
+                string hex = CustomButtonVisuals.Palette12Hex[i];
+                var r = new Rectangle(sx + (i % 6) * (swW + gap) + 4, sy + (i / 6) * (swH + gap) + 4, swW - 8, swH - 8);
+                Color swatch = BorderLight;
+                if (LayoutProfileStore.TryParseHexColor(hex, out byte cr, out byte cg, out byte cb))
+                    swatch = new Color(cr, cg, cb);
+                sb.Draw(atlas, r, whiteSrc, swatch);
+            }
+
+            // Live preview badge
+            int prevSize = Math.Max(56, (int)MathF.Round(72f * s));
+            var prevRect = new Rectangle(modal.Center.X - prevSize / 2, modal.Bottom - prevSize - 24, prevSize, prevSize);
+            Color fill = BorderLight;
+            if (LayoutProfileStore.TryParseHexColor(spec.ColorHex, out byte br, out byte bg, out byte bb))
+                fill = new Color(br, bg, bb);
+            sb.Draw(atlas, prevRect, whiteSrc, fill);
+            HudAtlas.DrawPanel(sb, prevRect, GoldAccent * 0.9f, borderScale: Math.Max(0.4f, s * 0.5f));
+            string initials = CustomButtonVisuals.ResolveInitials(spec.Initials, spec.Label, spec.KeybindName);
+            if (!string.IsNullOrEmpty(initials))
+            {
+                string fgHex = CustomButtonVisuals.PickContrastForegroundHex(spec.ColorHex);
+                Color fg = TextLight;
+                if (LayoutProfileStore.TryParseHexColor(fgHex, out byte fr, out byte fgg, out byte fb))
+                    fg = new Color(fr, fgg, fb);
+                Vector2 m = font.MeasureString(initials) * (textScale * 1.1f);
+                HudAtlas.DrawLabel(sb, font, initials, new Vector2(prevRect.X + (prevRect.Width - m.X) * 0.5f, prevRect.Y + (prevRect.Height - m.Y) * 0.5f), fg, textScale * 1.1f, outline: false);
+            }
+            return;
+        }
+
+        for (int i = 0; i < cells.Count; i++)
+        {
+            var (entry, cell) = cells[i];
+            bool selected = string.Equals(spec.IconKey, entry.Key, StringComparison.Ordinal);
+            HudAtlas.DrawPanel(sb, cell, selected ? new Color(0x4C, 0x61, 0xA2) : NavyBg * 0.92f, borderScale: Math.Max(0.35f, s * 0.45f));
+
+            Texture2D? tex = ResolvePickerEntryTexture(entry, out Rectangle srcRect);
+            if (tex != null && srcRect.Width > 0 && srcRect.Height > 0)
+            {
+                int maxSide = Math.Max(16, Math.Min(cell.Width, cell.Height) - 10);
+                float fit = MathF.Min((float)maxSide / srcRect.Width, (float)maxSide / srcRect.Height);
+                Vector2 origin = new(srcRect.Width * 0.5f, srcRect.Height * 0.5f);
+                sb.Draw(tex, new Vector2(cell.Center.X, cell.Center.Y), srcRect, Color.White, 0f, origin, fit, SpriteEffects.None, 0f);
+            }
+            else
+            {
+                HudAtlas.DrawLabel(sb, font, "…", new Vector2(cell.Center.X - 4, cell.Center.Y - 8), BorderLight * 0.6f, textScale * 0.8f);
+            }
+        }
     }
 
     private static string GetLocalizedControlName(HudControlId id) => id switch
