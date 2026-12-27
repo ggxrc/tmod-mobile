@@ -5,14 +5,18 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Mono.Cecil;
 using Mono.Cecil.Cil;
 using MonoMod.Cil;
+using ReLogic.Graphics;
 using Terraria;
 using Terraria.GameContent;
 using Terraria.GameContent.UI.Elements;
 using Terraria.GameInput;
+using Terraria.Localization;
 using Terraria.ModLoader;
 using Terraria.UI;
+using Terraria.UI.Chat;
 using tModMobile.Common.Config;
 using tModMobile.Core.Editor;
 using tModMobile.Core.Touch;
@@ -37,10 +41,36 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         typeof(Main).Assembly.GetType("Terraria.ModLoader.Config.UI.UIModConfig");
     private static readonly Type? BooleanElementType =
         typeof(Main).Assembly.GetType("Terraria.ModLoader.Config.UI.BooleanElement");
+    private static readonly Type? ConfigElementType =
+        typeof(Main).Assembly.GetType("Terraria.ModLoader.Config.UI.ConfigElement");
+    private static readonly Type? RangeElementType =
+        typeof(Main).Assembly.GetType("Terraria.ModLoader.Config.UI.RangeElement");
     private static readonly FieldInfo? ModConfigMessageField =
         UiModConfigType?.GetField("message", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
     private static readonly MethodInfo? BooleanElementDrawSelfMethod =
         BooleanElementType?.GetMethod("DrawSelf", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly MethodInfo? ConfigElementDrawSelfMethod =
+        ConfigElementType?.GetMethod("DrawSelf", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly MethodInfo? MenuLoaderUpdateInnerMethod =
+        typeof(MenuLoader).GetMethod("UpdateAndDrawModMenuInner", BindingFlags.Static | BindingFlags.NonPublic);
+    private static readonly MethodInfo? MainDrawVersionNumberMethod =
+        typeof(Main).GetMethod("DrawVersionNumber", BindingFlags.Static | BindingFlags.NonPublic);
+    private static readonly MethodInfo? MainHandleNewsMethod =
+        typeof(Main).GetMethod("HandleNews", BindingFlags.Static | BindingFlags.NonPublic);
+    private static readonly FieldInfo? MainNewsTextField =
+        typeof(Main).GetField("newsText", BindingFlags.Static | BindingFlags.NonPublic);
+    private static readonly MethodInfo? UiTextPanelStringDrawSelfMethod =
+        typeof(UITextPanel<string>).GetMethod("DrawSelf", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly MethodInfo? UiTextPanelLocalizedDrawSelfMethod =
+        typeof(UITextPanel<LocalizedText>).GetMethod("DrawSelf", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo? UiTextPanelStringScaleField =
+        typeof(UITextPanel<string>).GetField("_textScale", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo? UiTextPanelStringSizeField =
+        typeof(UITextPanel<string>).GetField("_textSize", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo? UiTextPanelLocalizedScaleField =
+        typeof(UITextPanel<LocalizedText>).GetField("_textScale", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo? UiTextPanelLocalizedSizeField =
+        typeof(UITextPanel<LocalizedText>).GetField("_textSize", BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo? MainMhField =
         typeof(Main).GetField("mH", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
     private static readonly FieldInfo? MinimapLeftOffsetField =
@@ -78,14 +108,18 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         public int LastOrigH;
         public float LastUiScale;
         public RectF LastSafeArea;
+        public int LastChildCount = -1;
         public readonly List<(UIScrollbar Bar, StyleDimension OrigWidth)> Scrollbars = new();
         public readonly List<(UIElement Button, StyleDimension OrigTop, StyleDimension OrigHeight)> BottomButtons = new();
+        public readonly List<(UIElement Panel, StyleDimension OrigMinWidth)> PercentTextPanels = new();
     }
 
     private static ConditionalWeakTable<UIState, LayoutBackup> _layoutBackups = new();
     private static bool _initialized;
     private static bool _pendingRecalculateUi;
     private static float _lastEffectiveUiScale = -1f;
+    private static float _lastMenuSwapScale = 1f;
+    private static float _lastMenuSwapMaxWidth = float.PositiveInfinity;
 
     public override void Load()
     {
@@ -96,6 +130,18 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             MonoModHooks.Add(UiScaleSetMethod, (Action<Action<float>, float>)OnSetUiScale);
         if (BooleanElementDrawSelfMethod != null)
             MonoModHooks.Modify(BooleanElementDrawSelfMethod, OnBooleanElementDrawSelfIl);
+        if (ConfigElementDrawSelfMethod != null)
+            MonoModHooks.Modify(ConfigElementDrawSelfMethod, OnConfigElementDrawSelfIl);
+        if (MenuLoaderUpdateInnerMethod != null)
+            MonoModHooks.Modify(MenuLoaderUpdateInnerMethod, OnMenuLoaderDrawIl);
+        if (MainDrawVersionNumberMethod != null)
+            MonoModHooks.Modify(MainDrawVersionNumberMethod, OnDrawVersionNumberIl);
+        if (MainHandleNewsMethod != null)
+            MonoModHooks.Modify(MainHandleNewsMethod, OnHandleNewsIl);
+        if (UiTextPanelStringDrawSelfMethod != null)
+            MonoModHooks.Add(UiTextPanelStringDrawSelfMethod, (Action<Action<UITextPanel<string>, SpriteBatch>, UITextPanel<string>, SpriteBatch>)OnUiTextPanelStringDrawSelf);
+        if (UiTextPanelLocalizedDrawSelfMethod != null)
+            MonoModHooks.Add(UiTextPanelLocalizedDrawSelfMethod, (Action<Action<UITextPanel<LocalizedText>, SpriteBatch>, UITextPanel<LocalizedText>, SpriteBatch>)OnUiTextPanelLocalizedDrawSelf);
 
         On_Main.SetDisplayMode += OnSetDisplayMode;
         On_Main.PreDrawMenu += OnPreDrawMenu;
@@ -107,6 +153,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         On_UserInterface.Draw += OnUserInterfaceDraw;
         On_Main.DrawInterface += OnDrawInterface;
         On_Main.DrawMenu += OnDrawMenu;
+        IL_Main.DrawMenu += OnDrawMenuIl;
         Main.OnPostDraw += OnPostDraw;
     }
 
@@ -124,6 +171,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             On_UserInterface.Draw -= OnUserInterfaceDraw;
             On_Main.DrawInterface -= OnDrawInterface;
             On_Main.DrawMenu -= OnDrawMenu;
+            IL_Main.DrawMenu -= OnDrawMenuIl;
             Main.OnPostDraw -= OnPostDraw;
         }
 
@@ -131,6 +179,8 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         _initialized = false;
         _pendingRecalculateUi = false;
         _lastEffectiveUiScale = -1f;
+        _lastMenuSwapScale = 1f;
+        _lastMenuSwapMaxWidth = float.PositiveInfinity;
     }
 
     public override void PostUpdateInput()
@@ -346,6 +396,354 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         string text = on ? Lang.menu[126].Value : Lang.menu[124].Value;
         float textW = FontAssets.ItemStack.Value.MeasureString(text).X * 0.8f;
         return MathF.Max(60f, textW + 40f);
+    }
+
+    private static float ScaleMainMenuLogo(float rawLogoScale) =>
+        NativeUiScaleMath.ScaleMainMenuLogo(rawLogoScale, !Main.dedServ && ModContent.GetInstance<MobileConfig>().Enabled);
+
+    private static void OnDrawMenuIl(ILContext il)
+    {
+        var cursor = new ILCursor(il);
+        if (!cursor.TryGotoNext(MoveType.Before, i =>
+                i.OpCode == OpCodes.Call &&
+                i.Operand is MethodReference mr &&
+                mr.DeclaringType.Name == "MenuLoader" &&
+                mr.Name == "UpdateAndDrawModMenu"))
+        {
+            return;
+        }
+
+        FieldReference? logoField = null;
+        int logoLocal = -1;
+        Instruction? prev = cursor.Prev;
+        while (prev != null && prev.OpCode == OpCodes.Nop)
+            prev = prev.Previous;
+
+        if (prev != null)
+        {
+            if (prev.MatchLdloc(out int idx))
+                logoLocal = idx;
+            else if ((prev.OpCode == OpCodes.Ldfld || prev.OpCode == OpCodes.Ldsfld) && prev.Operand is FieldReference fr)
+                logoField = fr;
+        }
+
+        cursor.EmitDelegate<Func<float, float>>(ScaleMainMenuLogo);
+        cursor.Index++;
+
+        if (logoLocal < 0 && logoField == null)
+            return;
+
+        var targets = new List<Instruction>(6);
+        Instruction? scan = cursor.Next;
+        int scanned = 0;
+        while (scan != null && scanned < 300 && targets.Count < 6)
+        {
+            scanned++;
+            bool matchesLoad = (logoLocal >= 0 && scan.MatchLdloc(out int curIdx) && curIdx == logoLocal) ||
+                               (logoField != null &&
+                                (scan.OpCode == OpCodes.Ldfld || scan.OpCode == OpCodes.Ldsfld) &&
+                                scan.Operand is FieldReference curFr &&
+                                curFr.FullName == logoField.FullName);
+
+            if (matchesLoad)
+            {
+                Instruction? ahead = scan.Next;
+                for (int step = 0; step < 4 && ahead != null; step++, ahead = ahead.Next)
+                {
+                    if (ahead.OpCode == OpCodes.Callvirt &&
+                        ahead.Operand is MethodReference callMr &&
+                        callMr.DeclaringType.Name == "SpriteBatch" &&
+                        callMr.Name == "Draw")
+                    {
+                        targets.Add(scan);
+                        break;
+                    }
+                }
+            }
+
+            scan = scan.Next;
+        }
+
+        for (int i = 0; i < targets.Count; i++)
+        {
+            cursor.Goto(targets[i], MoveType.After);
+            cursor.EmitDelegate<Func<float, float>>(ScaleMainMenuLogo);
+        }
+    }
+
+    private static MainMenuFooterLayout ComputeCurrentMainMenuFooterLayout(float themeRawW, float themeRawH)
+    {
+        DynamicSpriteFont font = FontAssets.MouseText.Value;
+        float sw = MathF.Max(1f, Main.screenWidth);
+        float sh = MathF.Max(1f, Main.screenHeight);
+
+        string supportMsg = Language.GetTextValue("tModLoader.PatreonSupport");
+        float leftW = 10f + font.MeasureString(ModLoader.versionedName ?? string.Empty).X;
+        leftW = MathF.Max(leftW, font.MeasureString(supportMsg).X + 10f + font.MeasureString("patreon.com/tModLoader").X);
+        leftW = MathF.Max(leftW, 18f + 30f * 6f);
+
+        string switchText = Language.GetTextValue("tModLoader.SwitchVersionInfoButton");
+        Vector2 switchSize = font.MeasureString(switchText);
+
+        string rawNews = MainNewsTextField?.GetValue(null) as string ?? "December 2026 Stable Update";
+        string newsText = Language.GetTextValue("tModLoader.LatestNews", rawNews);
+        Vector2 newsSize = ChatManager.GetStringSize(font, newsText, Vector2.One);
+
+        return MainMenuFooterLayoutMath.Compute(
+            sw,
+            sh,
+            leftW,
+            themeRawW,
+            themeRawH,
+            switchSize.X,
+            switchSize.Y,
+            newsSize.X,
+            newsSize.Y);
+    }
+
+    private static void OnMenuLoaderDrawIl(ILContext il)
+    {
+        var cursor = new ILCursor(il);
+        if (!cursor.TryGotoNext(MoveType.After, i =>
+                i.OpCode == OpCodes.Call &&
+                i.Operand is MethodReference mr &&
+                mr.DeclaringType.Name == "ChatManager" &&
+                mr.Name == "GetStringSize"))
+        {
+            return;
+        }
+
+        if (cursor.TryGotoNext(MoveType.After, i => i.MatchNewobj<Rectangle>()))
+            cursor.EmitDelegate<Func<Rectangle, Rectangle>>(AdjustMenuSwapRect);
+
+        if (cursor.TryGotoNext(MoveType.Before, i =>
+                i.OpCode == OpCodes.Call &&
+                i.Operand is MethodReference mr &&
+                mr.DeclaringType.Name == "ChatManager" &&
+                mr.Name == "DrawColorCodedStringWithShadow" &&
+                mr.Parameters.Count == 10))
+        {
+            cursor.Remove();
+            cursor.EmitDelegate<Func<SpriteBatch, DynamicSpriteFont, string, Vector2, Color, float, Vector2, Vector2, float, float, Vector2>>(DrawFittedMenuSwapText);
+        }
+    }
+
+    private static Rectangle AdjustMenuSwapRect(Rectangle raw)
+    {
+        if (Main.dedServ || !ModContent.GetInstance<MobileConfig>().Enabled || raw.Width <= 0 || raw.Height <= 0)
+        {
+            _lastMenuSwapScale = 1f;
+            _lastMenuSwapMaxWidth = float.PositiveInfinity;
+            return raw;
+        }
+
+        MainMenuFooterLayout layout = ComputeCurrentMainMenuFooterLayout(raw.Width, raw.Height);
+        _lastMenuSwapScale = layout.ThemeScale;
+        _lastMenuSwapMaxWidth = layout.ThemeMaxWidth;
+        return new Rectangle(
+            (int)MathF.Round(layout.ThemeRect.X),
+            (int)MathF.Round(layout.ThemeRect.Y),
+            Math.Max(1, (int)MathF.Round(layout.ThemeRect.Width)),
+            Math.Max(1, (int)MathF.Round(layout.ThemeRect.Height)));
+    }
+
+    private static Vector2 DrawFittedMenuSwapText(
+        SpriteBatch sb,
+        DynamicSpriteFont font,
+        string text,
+        Vector2 position,
+        Color baseColor,
+        float rotation,
+        Vector2 origin,
+        Vector2 baseScale,
+        float maxWidth,
+        float spread)
+    {
+        if (Main.dedServ || !ModContent.GetInstance<MobileConfig>().Enabled)
+            return ChatManager.DrawColorCodedStringWithShadow(sb, font, text, position, baseColor, rotation, origin, baseScale, maxWidth, spread);
+
+        Vector2 scaled = baseScale * _lastMenuSwapScale;
+        string display = text;
+        float drawMaxW = maxWidth;
+        if (float.IsFinite(_lastMenuSwapMaxWidth) && _lastMenuSwapMaxWidth > 20f)
+        {
+            if (text.IndexOf('[') < 0)
+            {
+                if (ChatManager.GetStringSize(font, display, scaled).X > _lastMenuSwapMaxWidth)
+                {
+                    while (display.Length > 4 && ChatManager.GetStringSize(font, display + "…", scaled).X > _lastMenuSwapMaxWidth)
+                        display = display.Substring(0, display.Length - 1);
+                    display += "…";
+                }
+            }
+            else
+            {
+                drawMaxW = _lastMenuSwapMaxWidth;
+            }
+        }
+
+        return ChatManager.DrawColorCodedStringWithShadow(sb, font, display, position, baseColor, rotation, origin, scaled, drawMaxW, spread);
+    }
+
+    private static void OnDrawVersionNumberIl(ILContext il)
+    {
+        var cursor = new ILCursor(il);
+        while (cursor.TryGotoNext(MoveType.Before, i => i.MatchLdcR4(1.2f)))
+        {
+            cursor.Remove();
+            cursor.EmitDelegate<Func<float>>(ComputeSwitchVersionScale);
+        }
+    }
+
+    private static float ComputeSwitchVersionScale()
+    {
+        if (Main.dedServ || !ModContent.GetInstance<MobileConfig>().Enabled)
+            return 1.2f;
+
+        return ComputeCurrentMainMenuFooterLayout(260f, 24f).SwitchVersionScale;
+    }
+
+    private static void OnHandleNewsIl(ILContext il)
+    {
+        var cursor = new ILCursor(il);
+        while (cursor.TryGotoNext(MoveType.Before, i => i.MatchLdcR4(1.2f)))
+        {
+            cursor.Remove();
+            cursor.EmitDelegate<Func<float>>(ComputeNewsScale);
+        }
+
+        cursor.Index = 0;
+        while (cursor.TryGotoNext(MoveType.Before, i => i.MatchLdcR4(38f)))
+        {
+            cursor.Remove();
+            cursor.EmitDelegate<Func<float>>(ComputeNewsBottomOffset);
+        }
+    }
+
+    private static float ComputeNewsScale()
+    {
+        if (Main.dedServ || !ModContent.GetInstance<MobileConfig>().Enabled)
+            return 1.2f;
+
+        return ComputeCurrentMainMenuFooterLayout(260f, 24f).NewsScale;
+    }
+
+    private static float ComputeNewsBottomOffset()
+    {
+        if (Main.dedServ || !ModContent.GetInstance<MobileConfig>().Enabled)
+            return 38f;
+
+        return ComputeCurrentMainMenuFooterLayout(260f, 24f).NewsBottomOffset;
+    }
+
+    private static void OnUiTextPanelStringDrawSelf(Action<UITextPanel<string>, SpriteBatch> orig, UITextPanel<string> self, SpriteBatch spriteBatch) =>
+        DrawFittedTextPanel(orig, self, spriteBatch, UiTextPanelStringScaleField, UiTextPanelStringSizeField);
+
+    private static void OnUiTextPanelLocalizedDrawSelf(Action<UITextPanel<LocalizedText>, SpriteBatch> orig, UITextPanel<LocalizedText> self, SpriteBatch spriteBatch) =>
+        DrawFittedTextPanel(orig, self, spriteBatch, UiTextPanelLocalizedScaleField, UiTextPanelLocalizedSizeField);
+
+    private static void DrawFittedTextPanel<T>(
+        Action<UITextPanel<T>, SpriteBatch> orig,
+        UITextPanel<T> self,
+        SpriteBatch spriteBatch,
+        FieldInfo? scaleField,
+        FieldInfo? sizeField)
+    {
+        if (Main.dedServ ||
+            !ModContent.GetInstance<MobileConfig>().Enabled ||
+            scaleField == null ||
+            sizeField == null)
+        {
+            orig(self, spriteBatch);
+            return;
+        }
+
+        CalculatedStyle inner = self.GetInnerDimensions();
+        object? rawScale = scaleField.GetValue(self);
+        object? rawSize = sizeField.GetValue(self);
+        if (inner.Width <= 8f || rawScale is not float origScale || rawSize is not Vector2 origSize || origSize.X <= inner.Width)
+        {
+            orig(self, spriteBatch);
+            return;
+        }
+
+        float ratio = MathF.Max(0.45f, (inner.Width - 2f) / origSize.X);
+        scaleField.SetValue(self, origScale * ratio);
+        sizeField.SetValue(self, origSize * ratio);
+        try
+        {
+            orig(self, spriteBatch);
+        }
+        finally
+        {
+            scaleField.SetValue(self, origScale);
+            sizeField.SetValue(self, origSize);
+        }
+    }
+
+    private static void OnConfigElementDrawSelfIl(ILContext il)
+    {
+        var cursor = new ILCursor(il);
+        if (!cursor.TryGotoNext(MoveType.Before, i =>
+                i.OpCode == OpCodes.Call &&
+                i.Operand is MethodReference mr &&
+                mr.DeclaringType.Name == "ChatManager" &&
+                mr.Name == "DrawColorCodedStringWithShadow" &&
+                mr.Parameters.Count == 10))
+        {
+            return;
+        }
+
+        cursor.Remove();
+        cursor.Emit(OpCodes.Ldarg_0);
+        cursor.EmitDelegate<Func<SpriteBatch, DynamicSpriteFont, string, Vector2, Color, float, Vector2, Vector2, float, float, object, Vector2>>(DrawFittedConfigLabel);
+    }
+
+    private static Vector2 DrawFittedConfigLabel(
+        SpriteBatch sb,
+        DynamicSpriteFont font,
+        string text,
+        Vector2 pos,
+        Color color,
+        float rotation,
+        Vector2 origin,
+        Vector2 baseScale,
+        float maxWidth,
+        float spread,
+        object element)
+    {
+        if (Main.dedServ || !ModContent.GetInstance<MobileConfig>().Enabled)
+            return ChatManager.DrawColorCodedStringWithShadow(sb, font, text, pos, color, rotation, origin, baseScale, maxWidth, spread);
+
+        float reserve = 0f;
+        if (BooleanElementType?.IsInstanceOfType(element) == true)
+        {
+            reserve = ComputeBooleanLabelRightOffset(element) + 12f;
+        }
+        else if (RangeElementType?.IsInstanceOfType(element) == true)
+        {
+            reserve = MathF.Min(maxWidth * 0.45f, 196f);
+        }
+        else if (element is UIElement uiEl)
+        {
+            CalculatedStyle elDim = uiEl.GetDimensions();
+            foreach (UIElement child in uiEl.Children)
+            {
+                CalculatedStyle childDim = child.GetDimensions();
+                if (childDim.Width > 0f && childDim.X - elDim.X >= elDim.Width * 0.35f)
+                    reserve = MathF.Max(reserve, elDim.X + elDim.Width - childDim.X + 8f);
+            }
+        }
+
+        float availW = MathF.Max(60f, maxWidth - reserve - 16f);
+        Vector2 measured = ChatManager.GetStringSize(font, text, baseScale);
+        if (measured.X > availW)
+        {
+            float nextScale = Math.Clamp(baseScale.X * (availW / MathF.Max(1f, measured.X)), 0.55f, baseScale.X);
+            baseScale = new Vector2(nextScale, nextScale);
+        }
+
+        return ChatManager.DrawColorCodedStringWithShadow(sb, font, text, pos, color, rotation, origin, baseScale, availW, spread);
     }
 
     private static void OnDrawInterfaceMapOrMinimap(On_Main.orig_DrawInterface_16_MapOrMinimap orig, Main self)
@@ -568,8 +966,63 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         float expectedUiH = origH / uiScale;
         CalculatedStyle curDims = self.CurrentState.GetDimensions();
         bool dimsMismatch = MathF.Abs(curDims.Width - expectedUiW) > 2f || MathF.Abs(curDims.Height - expectedUiH) > 2f;
-        if (layoutChanged || dimsMismatch)
+        LayoutBackup? backup = null;
+        bool childCountChanged = false;
+        if (_layoutBackups.TryGetValue(self.CurrentState, out backup) && backup.IsAdapted && backup.RootContainer != null)
+            childCountChanged = CountChildren(backup.RootContainer) != backup.LastChildCount;
+
+        if (layoutChanged || dimsMismatch || childCountChanged)
+        {
             RecalculateWithUiZoom(self);
+            if (shouldAdapt && backup is { IsAdapted: true, RootContainer: { } container })
+            {
+                bool hasBounds = false;
+                float visTop = float.MaxValue;
+                float visBottom = float.MinValue;
+                if (container is UIPanel)
+                {
+                    CalculatedStyle cd = container.GetOuterDimensions();
+                    if (cd.Width > 0.5f && cd.Height > 0.5f)
+                    {
+                        visTop = cd.Y;
+                        visBottom = cd.Y + cd.Height;
+                        hasBounds = true;
+                    }
+                }
+
+                foreach (UIElement child in container.Children)
+                {
+                    CalculatedStyle d = child.GetOuterDimensions();
+                    if (d.Width <= 0.5f || d.Height <= 0.5f)
+                        continue;
+
+                    if (d.Y < visTop) visTop = d.Y;
+                    if (d.Y + d.Height > visBottom) visBottom = d.Y + d.Height;
+                    hasBounds = true;
+                }
+
+                if (hasBounds)
+                {
+                    RectF safe = GetEffectiveSafeArea(origW, origH);
+                    float safeTopUi = MathF.Max(0f, safe.Y / uiScale);
+                    float safeBottomUi = MathF.Max(0f, (origH - safe.Bottom) / uiScale);
+                    float newTopPx = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
+                        container.Top.Pixels,
+                        visTop,
+                        visBottom,
+                        expectedUiH,
+                        safeTopUi,
+                        safeBottomUi);
+                    if (MathF.Abs(newTopPx - container.Top.Pixels) > 0.75f)
+                    {
+                        container.Top.Set(newTopPx, 0f);
+                        RecalculateWithUiZoom(self);
+                    }
+                }
+
+                backup.LastChildCount = CountChildren(container);
+            }
+        }
     }
 
     private static void OnUserInterfaceUpdate(On_UserInterface.orig_Update orig, UserInterface self, GameTime time)
@@ -666,7 +1119,10 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             CollectBottomButtons(state, bottomButtons, messagePanel);
         }
 
-        if (rootContainer == null && scrollbars.Count == 0 && bottomButtons.Count == 0)
+        var percentTextPanels = new List<UIElement>();
+        CollectPercentTextPanels(state, percentTextPanels);
+
+        if (rootContainer == null && scrollbars.Count == 0 && bottomButtons.Count == 0 && percentTextPanels.Count == 0)
             return null;
 
         var backup = new LayoutBackup { RootContainer = rootContainer };
@@ -694,6 +1150,9 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
         foreach (UIElement btn in bottomButtons)
             backup.BottomButtons.Add((btn, btn.Top, btn.Height));
+
+        foreach (UIElement panel in percentTextPanels)
+            backup.PercentTextPanels.Add((panel, panel.MinWidth));
 
         ApplyBackupSpec(state, backup);
         backup.IsAdapted = true;
@@ -741,11 +1200,25 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             container.Width.Set(0f, spec.WidthPercent);
             container.MaxWidth.Set(maxUsableWidth, 0f);
 
-            if (container.Height.Percent >= 0.90f)
-                container.Height.Set(-totalVertInset, 1f);
-            else if (backup.OrigMaxHeight.Pixels > 0f)
-                container.MaxHeight.Set(MathF.Min(backup.OrigMaxHeight.Pixels, MathF.Max(120f, (origH / uiScale) - topInset * 2f)), 0f);
+            float screenHUi = origH / uiScale;
+            if (backup.OrigHeight.Percent >= 0.90f)
+            {
+                float targetH = MathF.Max(260f, (screenHUi - totalVertInset) * spec.HeightScale);
+                container.Height.Set(targetH, 0f);
+            }
+            else if (backup.OrigHeight.Percent > 0.01f || backup.OrigHeight.Pixels > 0f)
+            {
+                container.Height.Set(backup.OrigHeight.Pixels * spec.HeightScale, backup.OrigHeight.Percent * spec.HeightScale);
+            }
+
+            if (backup.OrigMaxHeight.Pixels > 0f)
+                container.MaxHeight.Set(MathF.Min(backup.OrigMaxHeight.Pixels * spec.HeightScale, MathF.Max(180f, screenHUi - topInset * 2f)), 0f);
+
+            backup.LastChildCount = -1;
         }
+
+        for (int i = 0; i < backup.PercentTextPanels.Count; i++)
+            backup.PercentTextPanels[i].Panel.MinWidth.Set(0f, 0f);
 
         for (int i = 0; i < backup.Scrollbars.Count; i++)
             backup.Scrollbars[i].Bar.Width.Set(26f, 0f);
@@ -778,6 +1251,9 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             container.MarginTop = backup.OrigMarginTop;
             container.MarginBottom = backup.OrigMarginBottom;
         }
+
+        for (int i = 0; i < backup.PercentTextPanels.Count; i++)
+            backup.PercentTextPanels[i].Panel.MinWidth = backup.PercentTextPanels[i].OrigMinWidth;
 
         for (int i = 0; i < backup.Scrollbars.Count; i++)
             backup.Scrollbars[i].Bar.Width = backup.Scrollbars[i].OrigWidth;
@@ -839,6 +1315,25 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
             CollectBottomButtons(child, results, exclude);
         }
+    }
+
+    private static void CollectPercentTextPanels(UIElement root, List<UIElement> results)
+    {
+        foreach (UIElement child in root.Children)
+        {
+            if ((child is UITextPanel<string> || child is UITextPanel<LocalizedText>) && child.Width.Percent > 0.05f)
+                results.Add(child);
+
+            CollectPercentTextPanels(child, results);
+        }
+    }
+
+    private static int CountChildren(UIElement root)
+    {
+        int count = 0;
+        foreach (UIElement child in root.Children)
+            count += 1 + CountChildren(child);
+        return count;
     }
 
     private static UIScrollbar? FindBestScrollbar(UIState state, Vector2 scrollPosUi)

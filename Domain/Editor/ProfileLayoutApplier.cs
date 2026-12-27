@@ -91,9 +91,17 @@ public static class ProfileLayoutApplier
                 ctrl.IsVisible));
         }
 
+        CircleControl appliedMoveStick = ApplyCircle(baseLayout.MoveStick);
+        float moveAoeScale = Math.Clamp(
+            FiniteOr(profile.MoveStickActivationScale, HudLayoutBuilder.DefaultMoveStickActivationScale),
+            HudLayoutBuilder.MinMoveStickActivationScale,
+            HudLayoutBuilder.MaxMoveStickActivationScale);
+        float moveAoeRadius = appliedMoveStick.HitRadius > 0f ? appliedMoveStick.HitRadius * moveAoeScale : 0f;
+
         HudLayout applied = baseLayout with
         {
-            MoveStick = ApplyCircle(baseLayout.MoveStick),
+            MoveStick = appliedMoveStick,
+            MoveStickActivationRadius = moveAoeRadius,
             AimStick = ApplyCircle(baseLayout.AimStick),
             Jump = ApplyCircle(baseLayout.Jump),
             Grapple = ApplyCircle(baseLayout.Grapple),

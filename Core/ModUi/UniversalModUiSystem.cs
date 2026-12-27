@@ -922,7 +922,12 @@ public sealed class UniversalModUiSystem : ModSystem
         float borderScale = Math.Clamp(s * 0.7f, 0.55f, 1.0f);
         foreach (var btn in GetUiShortcutButtons())
         {
-            Vector2 labelSize = font.MeasureString(btn.Label) * textScale;
+            Vector2 rawSize = font.MeasureString(btn.Label);
+            float labelScale = textScale;
+            float availW = MathF.Max(10f, btn.Rect.Width - 6f);
+            if (rawSize.X * labelScale > availW)
+                labelScale = Math.Clamp(availW / MathF.Max(1f, rawSize.X), 0.35f, labelScale);
+            Vector2 labelSize = rawSize * labelScale;
             var labelPos = new Vector2(
                 MathF.Round(btn.Rect.X + (btn.Rect.Width - labelSize.X) * 0.5f),
                 MathF.Round(btn.Rect.Y + (btn.Rect.Height - labelSize.Y) * 0.5f));
@@ -931,11 +936,11 @@ public sealed class UniversalModUiSystem : ModSystem
             if (btn.Active)
             {
                 spriteBatch.Draw(atlas, btn.Rect, borderSrc, goldAccent);
-                HudAtlas.DrawLabel(spriteBatch, font, btn.Label, labelPos, goldAccent, textScale, outline: true);
+                HudAtlas.DrawLabel(spriteBatch, font, btn.Label, labelPos, goldAccent, labelScale, outline: true);
             }
             else
             {
-                HudAtlas.DrawLabel(spriteBatch, font, btn.Label, labelPos, Color.White, textScale, outline: true);
+                HudAtlas.DrawLabel(spriteBatch, font, btn.Label, labelPos, Color.White, labelScale, outline: true);
             }
         }
 
@@ -1114,7 +1119,14 @@ public sealed class UniversalModUiSystem : ModSystem
     private static void DrawBtn(SpriteBatch sb, Texture2D atlas, DynamicSpriteFont font, Rectangle src, Rectangle rect, string label)
     {
         sb.Draw(atlas, rect, src, new Color(24, 34, 58, 230));
-        sb.DrawString(font, label, new Vector2(rect.X + 8, rect.Y + 8), Color.White, 0f, Vector2.Zero, 0.75f, SpriteEffects.None, 0f);
+        Vector2 raw = font.MeasureString(label);
+        float scale = 0.75f;
+        float availW = MathF.Max(8f, rect.Width - 8f);
+        if (raw.X * scale > availW)
+            scale = Math.Clamp(availW / MathF.Max(1f, raw.X), 0.35f, scale);
+        Vector2 sz = raw * scale;
+        var pos = new Vector2(rect.X + (rect.Width - sz.X) * 0.5f, rect.Y + (rect.Height - sz.Y) * 0.5f);
+        sb.DrawString(font, label, pos, Color.White, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
     }
 
     public static void ToggleVirtualKeyboardManual()

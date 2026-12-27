@@ -258,7 +258,8 @@ public sealed class TouchControlsEditorSystem : ModSystem
     {
         None = 0,
         Scale = 1,
-        Opacity = 2
+        Opacity = 2,
+        MoveStickAoE = 3
     }
 
     private enum CatalogTab
@@ -1061,6 +1062,10 @@ public sealed class TouchControlsEditorSystem : ModSystem
                 else
                     Session.SetSelectedScale(Math.Clamp(val, 0.5f, 2.5f));
             }
+            else if (kind == SliderKind.MoveStickAoE)
+            {
+                Session.SetMoveStickActivationScale(val);
+            }
             else if (!IsVanillaControl(Session.SelectedControl))
             {
                 Session.SetSelectedOpacity(Math.Clamp(val, 0.1f, 1.0f));
@@ -1558,11 +1563,35 @@ public sealed class TouchControlsEditorSystem : ModSystem
     }
 
     private static Rectangle GetInspectorModalRect(EditorMetrics m) =>
-        CenteredModalRect(1280f * m.Scale, 820f * m.Scale, 560f, 480f);
+        CenteredModalRect(1280f * m.Scale, 900f * m.Scale, 560f, 520f);
+
+    private static void ComputeInspectorRowLayout(
+        EditorMetrics m,
+        Rectangle modal,
+        int rowCount,
+        int sliderCount,
+        out int rowBtnH,
+        out int rowGap,
+        out int labelSpace)
+    {
+        int availH = Math.Max(140, modal.Height - m.Pad * 2 - m.BtnH - m.Gap);
+        rowGap = m.Gap;
+        labelSpace = Math.Max(20, (int)MathF.Round(30f * m.Scale));
+        rowBtnH = m.BtnH;
+
+        int needed = rowCount * rowBtnH + sliderCount * labelSpace + Math.Max(0, rowCount - 1) * rowGap;
+        if (needed > availH)
+        {
+            rowGap = Math.Max(4, rowGap / 2);
+            labelSpace = Math.Max(16, (int)MathF.Round(labelSpace * 0.72f));
+            int availForButtons = Math.Max(rowCount * 28, availH - sliderCount * labelSpace - Math.Max(0, rowCount - 1) * rowGap);
+            rowBtnH = Math.Clamp(availForButtons / Math.Max(1, rowCount), 28, m.BtnH);
+        }
+    }
 
     private static List<SliderRect> BuildInspectorSliders(EditorMetrics m)
     {
-        var list = new List<SliderRect>(2);
+        var list = new List<SliderRect>(3);
         if (_activeModal != EditorModal.Inspector)
             return list;
 
@@ -1570,30 +1599,51 @@ public sealed class TouchControlsEditorSystem : ModSystem
         if (spec == null && (Session.SelectedControl == HudControlId.None || Session.SelectedControl == HudControlId.CycleProfile))
             return list;
 
+        bool isVanilla = spec == null && IsVanillaControl(Session.SelectedControl);
+        bool isMoveStick = spec == null && Session.SelectedControl == HudControlId.MoveStick;
+        int sliderCount = isVanilla ? 1 : (isMoveStick ? 3 : 2);
+        int rowCount = spec != null ? 6 : (isVanilla ? 4 : (isMoveStick ? 6 : 4));
+
         Rectangle modal = GetInspectorModalRect(m);
+        ComputeInspectorRowLayout(m, modal, rowCount, sliderCount, out int rowBtnH, out int rowGap, out int labelSpace);
+
         int innerW = modal.Width - m.Pad * 2;
         int stepW = Math.Max(78, (int)MathF.Round(116f * m.Scale));
         int trackX = modal.X + m.Pad + stepW + m.Gap;
         int trackW = Math.Max(120, innerW - (stepW + m.Gap) * 2);
-        int trackH = Math.Max(28, (int)MathF.Round(42f * m.Scale));
-        int y = modal.Y + m.Pad + m.BtnH + m.Gap;
-        int labelSpace = Math.Max(24, (int)MathF.Round(30f * m.Scale));
+        int trackH = Math.Clamp((int)MathF.Round(42f * m.Scale), 20, Math.Max(20, rowBtnH - 6));
+        int y = modal.Y + m.Pad + m.BtnH + rowGap;
 
         float scaleVal = spec != null
             ? spec.Scale
             : (GetVanillaOverride(Session.SelectedControl)?.Scale ?? (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Scale ?? 1f));
-        float minScale = IsVanillaControl(Session.SelectedControl) ? VanillaUiLayoutMath.MinVanillaScale : 0.5f;
-        float maxScale = IsVanillaControl(Session.SelectedControl) ? VanillaUiLayoutMath.MaxVanillaScale : 2.5f;
-        int scaleTrackY = y + labelSpace + Math.Max(0, (m.BtnH - trackH) / 2);
+        float minScale = isVanilla ? VanillaUiLayoutMath.MinVanillaScale : 0.5f;
+        float maxScale = isVanilla ? VanillaUiLayoutMath.MaxVanillaScale : 2.5f;
+        int scaleTrackY = y + labelSpace + Math.Max(0, (rowBtnH - trackH) / 2);
         list.Add(new SliderRect(SliderKind.Scale, $"Escala: {scaleVal:0.00}x", new Rectangle(trackX, scaleTrackY, trackW, trackH), scaleVal, minScale, maxScale));
+        y += labelSpace + rowBtnH + rowGap;
 
-        if (!IsVanillaControl(Session.SelectedControl))
+        if (!isVanilla)
         {
             float opacVal = spec != null ? spec.Opacity : (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Opacity ?? 1f);
-            int opacRowY = y + labelSpace + m.BtnH + m.Gap;
-            int opacTrackY = opacRowY + labelSpace + Math.Max(0, (m.BtnH - trackH) / 2);
+            int opacTrackY = y + labelSpace + Math.Max(0, (rowBtnH - trackH) / 2);
             list.Add(new SliderRect(SliderKind.Opacity, $"Opacidade: {(int)MathF.Round(opacVal * 100f)}%", new Rectangle(trackX, opacTrackY, trackW, trackH), opacVal, 0.1f, 1.0f));
+            y += labelSpace + rowBtnH + rowGap;
         }
+
+        if (isMoveStick)
+        {
+            float aoeVal = Session.WorkingCopy.MoveStickActivationScale;
+            int aoeTrackY = y + labelSpace + Math.Max(0, (rowBtnH - trackH) / 2);
+            list.Add(new SliderRect(
+                SliderKind.MoveStickAoE,
+                $"Área de Ativação: {aoeVal:0.00}x",
+                new Rectangle(trackX, aoeTrackY, trackW, trackH),
+                aoeVal,
+                HudLayoutBuilder.MinMoveStickActivationScale,
+                HudLayoutBuilder.MaxMoveStickActivationScale));
+        }
+
         return list;
     }
 
@@ -1634,26 +1684,39 @@ public sealed class TouchControlsEditorSystem : ModSystem
         }
 
         int stepW = Math.Max(78, (int)MathF.Round(116f * m.Scale));
-        int labelSpace = Math.Max(24, (int)MathF.Round(30f * m.Scale));
         VanillaUiElementOverride? vov = spec == null ? GetVanillaOverride(Session.SelectedControl) : null;
+        bool isMoveStick = spec == null && Session.SelectedControl == HudControlId.MoveStick;
+        int sliderCount = vov != null ? 1 : (isMoveStick ? 3 : 2);
+        int rowCount = spec != null ? 6 : (vov != null ? 4 : (isMoveStick ? 6 : 4));
+        ComputeInspectorRowLayout(m, modal, rowCount, sliderCount, out int rowBtnH, out int rowGap, out int labelSpace);
+
         float curScale = spec != null ? spec.Scale : (vov?.Scale ?? (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Scale ?? 1f));
         float curOpac = spec != null ? spec.Opacity : (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Opacity ?? 1f);
 
-        y += m.BtnH + m.Gap;
+        y += m.BtnH + rowGap;
 
         // Scale row ±0.05 buttons
         int scaleBtnY = y + labelSpace;
-        list.Add(new EditorButton("-0.05", new Rectangle(x, scaleBtnY, stepW, m.BtnH), () => ApplyInspectorNumericValue(SliderKind.Scale, curScale - 0.05f)));
-        list.Add(new EditorButton("+0.05", new Rectangle(modal.Right - m.Pad - stepW, scaleBtnY, stepW, m.BtnH), () => ApplyInspectorNumericValue(SliderKind.Scale, curScale + 0.05f)));
-        y = scaleBtnY + m.BtnH + m.Gap;
+        list.Add(new EditorButton("-0.05", new Rectangle(x, scaleBtnY, stepW, rowBtnH), () => ApplyInspectorNumericValue(SliderKind.Scale, curScale - 0.05f)));
+        list.Add(new EditorButton("+0.05", new Rectangle(modal.Right - m.Pad - stepW, scaleBtnY, stepW, rowBtnH), () => ApplyInspectorNumericValue(SliderKind.Scale, curScale + 0.05f)));
+        y = scaleBtnY + rowBtnH + rowGap;
 
         if (vov == null)
         {
             // Opacity row ±0.05 buttons
             int opacBtnY = y + labelSpace;
-            list.Add(new EditorButton("-5%", new Rectangle(x, opacBtnY, stepW, m.BtnH), () => ApplyInspectorNumericValue(SliderKind.Opacity, curOpac - 0.05f)));
-            list.Add(new EditorButton("+5%", new Rectangle(modal.Right - m.Pad - stepW, opacBtnY, stepW, m.BtnH), () => ApplyInspectorNumericValue(SliderKind.Opacity, curOpac + 0.05f)));
-            y = opacBtnY + m.BtnH + m.Gap;
+            list.Add(new EditorButton("-5%", new Rectangle(x, opacBtnY, stepW, rowBtnH), () => ApplyInspectorNumericValue(SliderKind.Opacity, curOpac - 0.05f)));
+            list.Add(new EditorButton("+5%", new Rectangle(modal.Right - m.Pad - stepW, opacBtnY, stepW, rowBtnH), () => ApplyInspectorNumericValue(SliderKind.Opacity, curOpac + 0.05f)));
+            y = opacBtnY + rowBtnH + rowGap;
+        }
+
+        if (isMoveStick)
+        {
+            float curAoe = Session.WorkingCopy.MoveStickActivationScale;
+            int aoeBtnY = y + labelSpace;
+            list.Add(new EditorButton("-0.10", new Rectangle(x, aoeBtnY, stepW, rowBtnH), () => ApplyInspectorNumericValue(SliderKind.MoveStickAoE, curAoe - 0.10f)));
+            list.Add(new EditorButton("+0.10", new Rectangle(modal.Right - m.Pad - stepW, aoeBtnY, stepW, rowBtnH), () => ApplyInspectorNumericValue(SliderKind.MoveStickAoE, curAoe + 0.10f)));
+            y = aoeBtnY + rowBtnH + rowGap;
         }
 
         // Nudge row
@@ -1662,29 +1725,29 @@ public sealed class TouchControlsEditorSystem : ModSystem
         int qLastW = innerW - (qW + m.Gap) * 3;
         if (spec != null)
         {
-            list.Add(new EditorButton("←", new Rectangle(x, y, qW, m.BtnH), () => Session.NudgeSelectedCustomButton(-nudgeStep, 0f, TouchEngineSystem.CurrentSafeArea)));
-            list.Add(new EditorButton("→", new Rectangle(x + qW + m.Gap, y, qW, m.BtnH), () => Session.NudgeSelectedCustomButton(nudgeStep, 0f, TouchEngineSystem.CurrentSafeArea)));
-            list.Add(new EditorButton("↑", new Rectangle(x + (qW + m.Gap) * 2, y, qW, m.BtnH), () => Session.NudgeSelectedCustomButton(0f, -nudgeStep, TouchEngineSystem.CurrentSafeArea)));
-            list.Add(new EditorButton("↓", new Rectangle(x + (qW + m.Gap) * 3, y, qLastW, m.BtnH), () => Session.NudgeSelectedCustomButton(0f, nudgeStep, TouchEngineSystem.CurrentSafeArea)));
+            list.Add(new EditorButton("←", new Rectangle(x, y, qW, rowBtnH), () => Session.NudgeSelectedCustomButton(-nudgeStep, 0f, TouchEngineSystem.CurrentSafeArea)));
+            list.Add(new EditorButton("→", new Rectangle(x + qW + m.Gap, y, qW, rowBtnH), () => Session.NudgeSelectedCustomButton(nudgeStep, 0f, TouchEngineSystem.CurrentSafeArea)));
+            list.Add(new EditorButton("↑", new Rectangle(x + (qW + m.Gap) * 2, y, qW, rowBtnH), () => Session.NudgeSelectedCustomButton(0f, -nudgeStep, TouchEngineSystem.CurrentSafeArea)));
+            list.Add(new EditorButton("↓", new Rectangle(x + (qW + m.Gap) * 3, y, qLastW, rowBtnH), () => Session.NudgeSelectedCustomButton(0f, nudgeStep, TouchEngineSystem.CurrentSafeArea)));
         }
         else if (vov != null)
         {
             ComputeEditorVanillaRects(out RectF mmRect, out RectF infoRect);
             RectF curRect = Session.SelectedControl == HudControlId.VanillaMinimap ? mmRect : infoRect;
             RectF safe = TouchEngineSystem.CurrentSafeArea;
-            list.Add(new EditorButton("←", new Rectangle(x, y, qW, m.BtnH), () => Session.NudgeSelectedVanillaControl(-nudgeStep, 0f, curRect, safe)));
-            list.Add(new EditorButton("→", new Rectangle(x + qW + m.Gap, y, qW, m.BtnH), () => Session.NudgeSelectedVanillaControl(nudgeStep, 0f, curRect, safe)));
-            list.Add(new EditorButton("↑", new Rectangle(x + (qW + m.Gap) * 2, y, qW, m.BtnH), () => Session.NudgeSelectedVanillaControl(0f, -nudgeStep, curRect, safe)));
-            list.Add(new EditorButton("↓", new Rectangle(x + (qW + m.Gap) * 3, y, qLastW, m.BtnH), () => Session.NudgeSelectedVanillaControl(0f, nudgeStep, curRect, safe)));
+            list.Add(new EditorButton("←", new Rectangle(x, y, qW, rowBtnH), () => Session.NudgeSelectedVanillaControl(-nudgeStep, 0f, curRect, safe)));
+            list.Add(new EditorButton("→", new Rectangle(x + qW + m.Gap, y, qW, rowBtnH), () => Session.NudgeSelectedVanillaControl(nudgeStep, 0f, curRect, safe)));
+            list.Add(new EditorButton("↑", new Rectangle(x + (qW + m.Gap) * 2, y, qW, rowBtnH), () => Session.NudgeSelectedVanillaControl(0f, -nudgeStep, curRect, safe)));
+            list.Add(new EditorButton("↓", new Rectangle(x + (qW + m.Gap) * 3, y, qLastW, rowBtnH), () => Session.NudgeSelectedVanillaControl(0f, nudgeStep, curRect, safe)));
         }
         else
         {
-            list.Add(new EditorButton("←", new Rectangle(x, y, qW, m.BtnH), () => Session.NudgeSelectedControl(-nudgeStep, 0f)));
-            list.Add(new EditorButton("→", new Rectangle(x + qW + m.Gap, y, qW, m.BtnH), () => Session.NudgeSelectedControl(nudgeStep, 0f)));
-            list.Add(new EditorButton("↑", new Rectangle(x + (qW + m.Gap) * 2, y, qW, m.BtnH), () => Session.NudgeSelectedControl(0f, -nudgeStep)));
-            list.Add(new EditorButton("↓", new Rectangle(x + (qW + m.Gap) * 3, y, qLastW, m.BtnH), () => Session.NudgeSelectedControl(0f, nudgeStep)));
+            list.Add(new EditorButton("←", new Rectangle(x, y, qW, rowBtnH), () => Session.NudgeSelectedControl(-nudgeStep, 0f)));
+            list.Add(new EditorButton("→", new Rectangle(x + qW + m.Gap, y, qW, rowBtnH), () => Session.NudgeSelectedControl(nudgeStep, 0f)));
+            list.Add(new EditorButton("↑", new Rectangle(x + (qW + m.Gap) * 2, y, qW, rowBtnH), () => Session.NudgeSelectedControl(0f, -nudgeStep)));
+            list.Add(new EditorButton("↓", new Rectangle(x + (qW + m.Gap) * 3, y, qLastW, rowBtnH), () => Session.NudgeSelectedControl(0f, nudgeStep)));
         }
-        y += m.BtnH + m.Gap;
+        y += rowBtnH + rowGap;
 
         int halfW = (innerW - m.Gap) / 2;
         int rightW = innerW - halfW - m.Gap;
@@ -1695,7 +1758,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
             title = string.IsNullOrWhiteSpace(spec.Label) ? spec.KeybindName : spec.Label;
             subtitle = modActive ? $"{spec.ModName}: {spec.KeybindName}" : $"Mod inativo — {spec.ModName}";
 
-            list.Add(new EditorButton("Trocar Atalho", new Rectangle(x, y, halfW, m.BtnH), () =>
+            list.Add(new EditorButton("Trocar Atalho", new Rectangle(x, y, halfW, rowBtnH), () =>
             {
                 _rebindMode = true;
                 _catalogTab = string.Equals(spec.ModName, "Vanilla", StringComparison.Ordinal) ? CatalogTab.Vanilla : CatalogTab.Mods;
@@ -1703,21 +1766,21 @@ public sealed class TouchControlsEditorSystem : ModSystem
                 _activeModal = EditorModal.Catalog;
             }));
             list.Add(new EditorButton(spec.TriggerMode == KeybindTriggerMode.Tap ? "Modo: Tap" : "Modo: Hold",
-                new Rectangle(x + halfW + m.Gap, y, rightW, m.BtnH),
+                new Rectangle(x + halfW + m.Gap, y, rightW, rowBtnH),
                 () => spec.TriggerMode = spec.TriggerMode == KeybindTriggerMode.Tap ? KeybindTriggerMode.Hold : KeybindTriggerMode.Tap,
                 Tone: ButtonTone.Active));
-            y += m.BtnH + m.Gap;
+            y += rowBtnH + rowGap;
 
             string lbl = _textEditTarget == TextEditTarget.CustomLabel
                 ? _textEditBuffer + "_"
                 : (string.IsNullOrEmpty(spec.Label) ? spec.KeybindName : spec.Label);
-            list.Add(new EditorButton($"Rótulo: {lbl}", new Rectangle(x, y, halfW, m.BtnH),
+            list.Add(new EditorButton($"Rótulo: {lbl}", new Rectangle(x, y, halfW, rowBtnH),
                 () => BeginTextEdit(TextEditTarget.CustomLabel, "editor:custom_label", spec.Label)));
-            list.Add(new EditorButton("Ícone e Cor", new Rectangle(x + halfW + m.Gap, y, rightW, m.BtnH),
+            list.Add(new EditorButton("Ícone e Cor", new Rectangle(x + halfW + m.Gap, y, rightW, rowBtnH),
                 () => OpenIconPicker(spec), Tone: ButtonTone.Active));
-            y += m.BtnH + m.Gap;
+            y += rowBtnH + rowGap;
 
-            list.Add(new EditorButton("Remover Botão", new Rectangle(x, y, innerW, m.BtnH), () =>
+            list.Add(new EditorButton("Remover Botão", new Rectangle(x, y, innerW, rowBtnH), () =>
             {
                 Session.RemoveCustomButton(spec.Id);
                 _activeModal = EditorModal.None;
@@ -1729,29 +1792,29 @@ public sealed class TouchControlsEditorSystem : ModSystem
         title = GetLocalizedControlName(id);
         if (vov != null)
         {
-            list.Add(new EditorButton(vov.Enabled ? "Visível: SIM" : "Visível: NÃO", new Rectangle(x, y, innerW, m.BtnH),
+            list.Add(new EditorButton(vov.Enabled ? "Visível: SIM" : "Visível: NÃO", new Rectangle(x, y, innerW, rowBtnH),
                 () => Session.ToggleControlEnabled(id),
                 Tone: vov.Enabled ? ButtonTone.Confirm : ButtonTone.Default));
-            y += m.BtnH + m.Gap;
-            list.Add(new EditorButton("Posição/Tamanho Padrão", new Rectangle(x, y, innerW, m.BtnH),
+            y += rowBtnH + rowGap;
+            list.Add(new EditorButton("Posição/Tamanho Padrão", new Rectangle(x, y, innerW, rowBtnH),
                 Session.ResetSelectedVanillaPosition));
             return list;
         }
 
         ControlLayoutOverride ov = Session.WorkingCopy.GetOrCreateOverride(id);
-        list.Add(new EditorButton(ov.Enabled ? "Visível: SIM" : "Visível: NÃO", new Rectangle(x, y, innerW, m.BtnH),
+        list.Add(new EditorButton(ov.Enabled ? "Visível: SIM" : "Visível: NÃO", new Rectangle(x, y, innerW, rowBtnH),
             () => Session.ToggleControlEnabled(id),
             Tone: ov.Enabled ? ButtonTone.Confirm : ButtonTone.Default));
-        y += m.BtnH + m.Gap;
+        y += rowBtnH + rowGap;
 
         if (id == HudControlId.MoveStick)
         {
             list.Add(new EditorButton(Session.WorkingCopy.MoveStickSwipeUpJump ? "Swipe ↑ Pular: ON" : "Swipe ↑ Pular: OFF",
-                new Rectangle(x, y, halfW, m.BtnH),
+                new Rectangle(x, y, halfW, rowBtnH),
                 () => Session.WorkingCopy.MoveStickSwipeUpJump = !Session.WorkingCopy.MoveStickSwipeUpJump,
                 Tone: Session.WorkingCopy.MoveStickSwipeUpJump ? ButtonTone.Confirm : ButtonTone.Default));
             list.Add(new EditorButton(Session.WorkingCopy.MoveStickSwipeDownDrop ? "Swipe ↓ Descer: ON" : "Swipe ↓ Descer: OFF",
-                new Rectangle(x + halfW + m.Gap, y, rightW, m.BtnH),
+                new Rectangle(x + halfW + m.Gap, y, rightW, rowBtnH),
                 () => Session.WorkingCopy.MoveStickSwipeDownDrop = !Session.WorkingCopy.MoveStickSwipeDownDrop,
                 Tone: Session.WorkingCopy.MoveStickSwipeDownDrop ? ButtonTone.Confirm : ButtonTone.Default));
         }
@@ -2498,8 +2561,9 @@ public sealed class TouchControlsEditorSystem : ModSystem
         SliderRect slider,
         EditorMetrics m)
     {
-        int labelY = slider.Track.Y - Math.Max(26, (int)MathF.Round(34f * m.Scale));
-        HudAtlas.DrawLabel(sb, font, slider.Label, new Vector2(slider.Track.X, labelY), TextLight, m.SubScale, outline: true);
+        int labelH = Math.Max(18, (int)MathF.Round(28f * m.Scale));
+        int labelY = slider.Track.Y - labelH - Math.Max(2, (int)MathF.Round(6f * m.Scale));
+        DrawFittedLeftLabel(sb, font, slider.Label, new Rectangle(slider.Track.X, labelY, Math.Max(40, slider.Track.Width), labelH), TextLight, m.SubScale, Math.Max(0.45f, m.SubScale * 0.65f));
 
         VanillaUiAssets.DrawVanillaPanel(sb, slider.Track, new Color(20, 26, 48) * 0.96f, BorderLight * 0.7f, inner: true, fallbackScale: m.Scale);
         float t = Math.Clamp((slider.Value - slider.Min) / Math.Max(0.0001f, slider.Max - slider.Min), 0f, 1f);
@@ -2561,7 +2625,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
         if (string.IsNullOrEmpty(text))
             return;
 
-        string display = FitTextWithScale(font, text, Math.Max(16f, rect.Width - 18f), maxScale, minScale, out float usedScale, out Vector2 measured);
+        string display = FitTextWithScale(font, text, Math.Max(16f, rect.Width - 18f), maxScale, minScale, out float usedScale, out Vector2 measured, Math.Max(12f, rect.Height - 6f));
         float tx = rect.X + (rect.Width - measured.X) * 0.5f;
         float ty = rect.Y + (rect.Height - measured.Y) * 0.5f;
         HudAtlas.DrawLabel(sb, font, display, new Vector2(tx, ty), color, usedScale, outline: true);
@@ -2579,7 +2643,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
         if (string.IsNullOrEmpty(text))
             return;
 
-        string display = FitTextWithScale(font, text, Math.Max(16f, rect.Width - 12f), maxScale, minScale, out float usedScale, out Vector2 measured);
+        string display = FitTextWithScale(font, text, Math.Max(16f, rect.Width - 12f), maxScale, minScale, out float usedScale, out Vector2 measured, Math.Max(12f, rect.Height - 6f));
         float ty = rect.Y + (rect.Height - measured.Y) * 0.5f;
         HudAtlas.DrawLabel(sb, font, display, new Vector2(rect.X + 6f, ty), color, usedScale, outline: true);
     }
@@ -2591,26 +2655,31 @@ public sealed class TouchControlsEditorSystem : ModSystem
         float maxScale,
         float minScale,
         out float usedScale,
-        out Vector2 measured)
+        out Vector2 measured,
+        float maxHeight = float.PositiveInfinity)
     {
         Vector2 raw = font.MeasureString(text);
-        if (raw.X * maxScale <= maxWidth)
+        float effMaxScale = maxScale;
+        if (float.IsFinite(maxHeight) && maxHeight > 4f && raw.Y * effMaxScale > maxHeight)
+            effMaxScale = Math.Clamp(maxHeight / MathF.Max(1f, raw.Y), MathF.Min(minScale, 0.35f), effMaxScale);
+
+        if (raw.X * effMaxScale <= maxWidth)
         {
-            usedScale = maxScale;
+            usedScale = effMaxScale;
             measured = raw * usedScale;
             return text;
         }
 
         if (raw.X * minScale <= maxWidth)
         {
-            usedScale = Math.Clamp(maxWidth / Math.Max(1f, raw.X), minScale, maxScale);
+            usedScale = Math.Clamp(maxWidth / Math.Max(1f, raw.X), minScale, effMaxScale);
             measured = raw * usedScale;
             return text;
         }
 
-        usedScale = minScale;
+        usedScale = MathF.Min(minScale, effMaxScale);
         string display = text;
-        while (display.Length > 3 && font.MeasureString(display + "…").X * usedScale > maxWidth)
+        while (display.Length > 1 && font.MeasureString(display + "…").X * usedScale > maxWidth)
             display = display.Substring(0, display.Length - 1);
         display += "…";
         measured = font.MeasureString(display) * usedScale;

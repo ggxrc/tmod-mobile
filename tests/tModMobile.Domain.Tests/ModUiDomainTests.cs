@@ -459,10 +459,15 @@ public class ModUiDomainTests
         NativePanelLayoutSpec generic = NativeUiPanelLayoutPolicy.ResolveForState("UIMods");
 
         Assert.Equal(charSel, worldSel);
-        Assert.InRange(charSel.WidthPercent, 0.65f, 0.80f);
-        Assert.InRange(charSel.MaxWidthPx, 800f, 1000f);
+        Assert.InRange(charSel.WidthPercent, 0.65f, 0.70f);
+        Assert.InRange(charSel.MaxWidthPx, 780f, 835f);
+        Assert.Equal(0.85f, charSel.HeightScale, 4);
         Assert.True(modCfg.EnlargeBottomButtons && modCfg.WidenScrollbars);
-        Assert.InRange(generic.WidthPercent, 0.65f, 0.80f);
+        Assert.InRange(modCfg.WidthPercent, 0.68f, 0.70f);
+        Assert.InRange(modCfg.MaxWidthPx, 820f, 835f);
+        Assert.Equal(0.85f, modCfg.HeightScale, 4);
+        Assert.InRange(generic.WidthPercent, 0.65f, 0.70f);
+        Assert.Equal(0.85f, generic.HeightScale, 4);
         Assert.True(generic.WidenScrollbars);
 
         // BUG-20: vertical insets must be symmetric (top margin == bottom margin)
@@ -485,6 +490,82 @@ public class ModUiDomainTests
         var (topNan, totalNan) = NativeUiPanelLayoutPolicy.ComputeCenteredVerticalInsets(float.NaN, -10f, float.PositiveInfinity);
         Assert.Equal(0f, topNan);
         Assert.Equal(0f, totalNan);
+    }
+
+    [Fact]
+    public void NativeUiPanelLayoutPolicy_ComputeVisualCenterTopOffset_CentersAsymmetricModalsAndClampsToSafeArea()
+    {
+        // UICharacterSelect-like bounds (-35 header above, +65 bottom offset) -> shifts down to visual center
+        float charTop = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
+            currentTopPx: 0f, visualTop: 40f, visualBottom: 560f, screenHeightUi: 720f, safeTopUi: 10f, safeBottomUi: 10f);
+        Assert.Equal(60f, charTop, 2);
+
+        // UIModConfig-like bounds (-50 header above, +33 bottom) -> shifts down to visual center
+        float cfgTop = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
+            currentTopPx: 10f, visualTop: 20f, visualBottom: 600f, screenHeightUi: 700f, safeTopUi: 0f, safeBottomUi: 0f);
+        Assert.Equal(50f, cfgTop, 2);
+
+        // Already centered -> zero delta
+        float centered = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
+            currentTopPx: 0f, visualTop: 100f, visualBottom: 620f, screenHeightUi: 720f, safeTopUi: 0f, safeBottomUi: 0f);
+        Assert.Equal(0f, centered, 2);
+
+        // Tall modal slightly smaller than usable height clamps inside safe area
+        float clamped = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
+            currentTopPx: 0f, visualTop: 10f, visualBottom: 680f, screenHeightUi: 720f, safeTopUi: 20f, safeBottomUi: 20f, minEdgeMarginUi: 8f);
+        Assert.InRange(10f + clamped, 28f - 0.01f, 32f + 0.01f);
+
+        // Non-finite inputs return 0
+        Assert.Equal(0f, NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(0f, float.NaN, 500f, 720f, 0f, 0f));
+        Assert.Equal(0f, NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(0f, 100f, 50f, 720f, 0f, 0f));
+    }
+
+    [Fact]
+    public void NativeUiScaleMath_ScaleMainMenuLogo_ReducesBy25PercentWhenEnabled()
+    {
+        Assert.Equal(0.75f, NativeUiScaleMath.ScaleMainMenuLogo(1.0f, modEnabled: true), 4);
+        Assert.Equal(0.90f, NativeUiScaleMath.ScaleMainMenuLogo(1.2f, modEnabled: true), 4);
+        Assert.Equal(1.2f, NativeUiScaleMath.ScaleMainMenuLogo(1.2f, modEnabled: false), 4);
+        Assert.True(float.IsNaN(NativeUiScaleMath.ScaleMainMenuLogo(float.NaN, modEnabled: true)));
+    }
+
+    [Fact]
+    public void MainMenuFooterLayoutMath_PreventsOverlapAcrossResolutionsAndLongPortugueseText()
+    {
+        static bool Overlaps(RectF a, RectF b) =>
+            a.X < b.X + b.Width - 0.1f && a.X + a.Width > b.X + 0.1f &&
+            a.Y < b.Y + b.Height - 0.1f && a.Y + a.Height > b.Y + 0.1f;
+
+        (float W, float H)[] sizes = { (800f, 600f), (960f, 540f), (1422f, 640f) };
+        foreach (var (w, h) in sizes)
+        {
+            const float leftW = 290f;
+            var leftRect = new RectF(0f, h - 90f, leftW, 90f);
+            MainMenuFooterLayout layout = MainMenuFooterLayoutMath.Compute(
+                screenW: w,
+                screenH: h,
+                leftBlockWidth: leftW,
+                themeRawW: 540f,
+                themeRawH: 26f,
+                switchRawW: 410f,
+                switchRawH: 26f,
+                newsRawW: 360f,
+                newsRawH: 26f);
+
+            // In bounds
+            Assert.True(layout.ThemeRect.X >= -0.1f && layout.ThemeRect.Right <= w + 0.1f);
+            Assert.True(layout.ThemeRect.Y >= -0.1f && layout.ThemeRect.Bottom <= h + 0.1f);
+            Assert.True(layout.SwitchVersionRect.X >= -0.1f && layout.SwitchVersionRect.Right <= w + 0.1f);
+            Assert.True(layout.NewsRect.X >= -0.1f && layout.NewsRect.Right <= w + 0.1f);
+            Assert.True(layout.NewsRect.Y >= -0.1f && layout.NewsRect.Bottom <= h + 0.1f);
+
+            // Zero overlaps between theme, switch version, news, and (on wide screens) left block
+            Assert.False(Overlaps(layout.ThemeRect, layout.SwitchVersionRect));
+            Assert.False(Overlaps(layout.ThemeRect, layout.NewsRect));
+            Assert.False(Overlaps(layout.SwitchVersionRect, layout.NewsRect));
+            if (w >= 960f)
+                Assert.False(Overlaps(layout.ThemeRect, leftRect));
+        }
     }
 
     [Fact]

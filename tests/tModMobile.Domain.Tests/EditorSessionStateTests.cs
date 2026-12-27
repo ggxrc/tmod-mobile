@@ -387,4 +387,29 @@ public class EditorSessionStateTests
         Assert.False(restored!.ActiveProfile.InfoAccs.UseCustomPosition);
         Assert.True(restored.ActiveProfile.Minimap.Enabled);
     }
+
+    [Fact]
+    public void SetMoveStickActivationScale_ClampsAndIsTransactional()
+    {
+        LayoutProfileCollection original = LayoutProfileStore.CreateDefaultCollection();
+        var session = new EditorSessionState();
+
+        session.Open(original);
+        session.SetMoveStickActivationScale(2.40f);
+        Assert.Equal(2.40f, session.WorkingCopy.MoveStickActivationScale, 3);
+        session.SetMoveStickActivationScale(0.20f);
+        Assert.Equal(HudLayoutBuilder.MinMoveStickActivationScale, session.WorkingCopy.MoveStickActivationScale, 3);
+        session.SetMoveStickActivationScale(5.00f);
+        Assert.Equal(HudLayoutBuilder.MaxMoveStickActivationScale, session.WorkingCopy.MoveStickActivationScale, 3);
+        session.SetMoveStickActivationScale(float.NaN);
+        Assert.Equal(HudLayoutBuilder.MaxMoveStickActivationScale, session.WorkingCopy.MoveStickActivationScale, 3);
+
+        LayoutProfileCollection? cancelled = session.CancelCollection();
+        Assert.Equal(HudLayoutBuilder.DefaultMoveStickActivationScale, cancelled!.ActiveProfile.MoveStickActivationScale, 3);
+
+        session.Open(original);
+        session.SetMoveStickActivationScale(2.15f);
+        LayoutProfileCollection? applied = session.ApplyCollection();
+        Assert.Equal(2.15f, applied!.ActiveProfile.MoveStickActivationScale, 3);
+    }
 }

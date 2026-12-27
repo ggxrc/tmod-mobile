@@ -181,7 +181,11 @@ public static class MobileHudRenderer
             DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePillBorder, rect, BorderColor * MathF.Min(1f, idleAlpha + 0.2f));
             string name = TouchControlsEditorSystem.ActiveProfileForHud.Name;
             float nameScale = labelScale * 0.85f;
-            Vector2 nameSize = font.MeasureString(name) * nameScale;
+            Vector2 rawNameSize = font.MeasureString(name);
+            float availNameW = MathF.Max(12f, rect.Width - 10f);
+            if (rawNameSize.X * nameScale > availNameW)
+                nameScale = Math.Clamp(availNameW / MathF.Max(1f, rawNameSize.X), 0.35f, nameScale);
+            Vector2 nameSize = rawNameSize * nameScale;
             var namePos = new Vector2(
                 rect.X + (rect.Width - nameSize.X) * 0.5f,
                 rect.Y + (rect.Height - nameSize.Y) * 0.5f);
@@ -441,6 +445,41 @@ public static class MobileHudRenderer
         }
 
         // Basics (Simple, Advanced, Custom)
+        float moveAoeR = HudLayoutBuilder.GetEffectiveMoveStickActivationRadius(layout);
+        if (layout.MoveStick.VisualRadius > 0f && moveAoeR > 0f)
+        {
+            bool selMove = selectedControl == HudControlId.MoveStick;
+            Color aoeColor = selMove ? GoldAccent : new Color(0x6C, 0xD4, 0xFF);
+            Rectangle aoeRect = CenteredRect(layout.MoveStick.Center.X, layout.MoveStick.Center.Y, moveAoeR * 2f, moveAoeR * 2f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBase, aoeRect, aoeColor * (selMove ? 0.14f : 0.06f));
+
+            const int segments = 48;
+            int thick = Math.Max(2, (int)MathF.Round(3f * s));
+            Color ringColor = aoeColor * (selMove ? 0.85f : 0.42f);
+            float step = MathHelper.TwoPi / segments;
+            for (int i = 0; i < segments; i++)
+            {
+                float a0 = i * step;
+                float a1 = (i + 1) * step;
+                var p0 = new Vector2(layout.MoveStick.Center.X + MathF.Cos(a0) * moveAoeR, layout.MoveStick.Center.Y + MathF.Sin(a0) * moveAoeR);
+                var p1 = new Vector2(layout.MoveStick.Center.X + MathF.Cos(a1) * moveAoeR, layout.MoveStick.Center.Y + MathF.Sin(a1) * moveAoeR);
+                Vector2 diff = p1 - p0;
+                float len = diff.Length();
+                float rot = MathF.Atan2(diff.Y, diff.X);
+                spriteBatch.Draw(atlas, p0, ToSourceRect(HudAtlasMap.WhitePixel), ringColor, rot, new Vector2(0f, 0.5f), new Vector2(len + 1f, thick), SpriteEffects.None, 0f);
+            }
+
+            if (selMove)
+            {
+                const string aoeLabel = "Área de ativação";
+                float aoeTextScale = Math.Clamp(labelScale * 0.85f, 0.45f, 1.4f);
+                Vector2 aoeTextSize = font.MeasureString(aoeLabel) * aoeTextScale;
+                float lx = Math.Clamp(layout.MoveStick.Center.X - aoeTextSize.X * 0.5f, 8f, MathF.Max(8f, Main.screenWidth - aoeTextSize.X - 8f));
+                float ly = Math.Clamp(layout.MoveStick.Center.Y - moveAoeR - aoeTextSize.Y - 4f, 8f, MathF.Max(8f, Main.screenHeight - aoeTextSize.Y - 8f));
+                HudAtlas.DrawLabel(spriteBatch, font, aoeLabel, new Vector2(lx, ly), GoldBright, aoeTextScale, outline: true);
+            }
+        }
+
         DrawPreviewStick(layout.MoveStick, layout.MoveStickThumbRadius);
         DrawPreviewStick(layout.AimStick, layout.AimStickThumbRadius);
         DrawPreviewCircle(layout.Jump, HudAtlasMap.GlyphJump);
@@ -499,7 +538,11 @@ public static class MobileHudRenderer
                 DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePillBorder, cr, bCol * ((sel || conf) ? 1f : MathF.Min(1f, globalIdle + 0.2f)));
                 string cycleName = TouchControlsEditorSystem.ActiveProfileForHud.Name;
                 float cycleScale = labelScale * 0.85f;
-                Vector2 cycleSize = font.MeasureString(cycleName) * cycleScale;
+                Vector2 rawCycleSize = font.MeasureString(cycleName);
+                float availCycleW = MathF.Max(12f, cr.Width - 10f);
+                if (rawCycleSize.X * cycleScale > availCycleW)
+                    cycleScale = Math.Clamp(availCycleW / MathF.Max(1f, rawCycleSize.X), 0.35f, cycleScale);
+                Vector2 cycleSize = rawCycleSize * cycleScale;
                 var cyclePos = new Vector2(
                     cr.X + (cr.Width - cycleSize.X) * 0.5f,
                     cr.Y + (cr.Height - cycleSize.Y) * 0.5f);
@@ -530,7 +573,11 @@ public static class MobileHudRenderer
             return;
 
         float labelScale = Math.Clamp(0.85f * s, 0.55f, 2.0f);
-        Vector2 size = font.MeasureString(text) * labelScale;
+        float maxTextW = MathF.Max(120f, Main.screenWidth - 48f);
+        Vector2 rawSize = font.MeasureString(text);
+        if (rawSize.X * labelScale > maxTextW)
+            labelScale = Math.Clamp(maxTextW / MathF.Max(1f, rawSize.X), 0.40f, labelScale);
+        Vector2 size = rawSize * labelScale;
         int padX = Math.Max(8, (int)MathF.Round(12f * s));
         int padY = Math.Max(4, (int)MathF.Round(6f * s));
         int w = (int)MathF.Ceiling(size.X) + padX * 2;

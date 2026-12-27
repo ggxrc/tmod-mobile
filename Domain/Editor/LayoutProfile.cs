@@ -69,6 +69,7 @@ public sealed class LayoutProfile
     public List<string> LinkedMods { get; set; } = new();
     public bool MoveStickSwipeUpJump { get; set; } = true;
     public bool MoveStickSwipeDownDrop { get; set; } = true;
+    public float MoveStickActivationScale { get; set; } = HudLayoutBuilder.DefaultMoveStickActivationScale;
     public bool ShowCycleProfileButton { get; set; } = true;
     public float CycleProfileX { get; set; } = 0.50f;
     public float CycleProfileY { get; set; } = 0.08f;
@@ -413,6 +414,10 @@ public static class LayoutProfileStore
             profile.Name = string.IsNullOrWhiteSpace(profile.Name) ? "Profile" : profile.Name.Trim();
 
             profile.GridSizePx = Math.Clamp(profile.GridSizePx, 4, 64);
+            profile.MoveStickActivationScale = Math.Clamp(
+                FiniteOr(profile.MoveStickActivationScale, HudLayoutBuilder.DefaultMoveStickActivationScale),
+                HudLayoutBuilder.MinMoveStickActivationScale,
+                HudLayoutBuilder.MaxMoveStickActivationScale);
             profile.LinkedMods = NormalizeLinkedMods(profile.LinkedMods);
             if (profile.Scope == ProfileScope.Modpack && profile.LinkedMods.Count == 0)
                 profile.Scope = ProfileScope.Global;

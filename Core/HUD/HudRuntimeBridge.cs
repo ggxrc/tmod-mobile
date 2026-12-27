@@ -299,7 +299,11 @@ public sealed class HudRuntimeBridge
                 return TouchLayer.Hud;
             }
 
-            HudControlId hit = HudLayoutBuilder.HitTestGameplay(CurrentLayout, screenPos);
+            HudControlId hit = HudLayoutBuilder.HitTestGameplay(
+                CurrentLayout,
+                screenPos,
+                allowMoveStick: !_moveStickFingerId.HasValue,
+                allowAimStick: !_aimStickFingerId.HasValue);
             if (hit != HudControlId.None)
             {
                 control = hit;
@@ -318,7 +322,7 @@ public sealed class HudRuntimeBridge
 
         if (!IsGameplayHudVisible && CanMoveInInventory)
         {
-            if (CurrentLayout.MoveStick.ContainsHit(screenPos))
+            if (!_moveStickFingerId.HasValue && HudLayoutBuilder.IsPointInMoveStickActivationArea(CurrentLayout, screenPos))
             {
                 control = HudControlId.MoveStick;
                 return TouchLayer.Hud;
@@ -353,6 +357,9 @@ public sealed class HudRuntimeBridge
             case TouchPhase.Down:
                 if (!IsGameplayHudVisible && CanMoveInInventory)
                 {
+                    if (hitControl == HudControlId.MoveStick && _moveStickFingerId.HasValue)
+                        return;
+
                     if (hitControl is HudControlId.MoveStick or HudControlId.Jump)
                     {
                         _fingerControls[evt.FingerId] = hitControl;
@@ -375,6 +382,12 @@ public sealed class HudRuntimeBridge
                                 _pendingTapCustomButtonIds.Add(spec.Id);
                         }
                     }
+                    return;
+                }
+
+                if ((hitControl == HudControlId.MoveStick && _moveStickFingerId.HasValue) ||
+                    (hitControl == HudControlId.AimStick && _aimStickFingerId.HasValue))
+                {
                     return;
                 }
 
@@ -1007,6 +1020,8 @@ public sealed class HudRuntimeBridge
         switch (control)
         {
             case HudControlId.MoveStick:
+                if (_moveStickFingerId.HasValue)
+                    break;
                 _moveStickFingerId = fingerId;
                 _moveStickScreenPos = screenPos;
                 _hasMoveStickUpdate = true;
@@ -1014,6 +1029,8 @@ public sealed class HudRuntimeBridge
                 break;
 
             case HudControlId.AimStick:
+                if (_aimStickFingerId.HasValue)
+                    break;
                 _aimStickFingerId = fingerId;
                 _aimStickScreenPos = screenPos;
                 _aimStickOffset = ClampOffset(

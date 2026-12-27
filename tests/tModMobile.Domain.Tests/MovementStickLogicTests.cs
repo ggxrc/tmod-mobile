@@ -130,4 +130,31 @@ public class MovementStickLogicTests
         Assert.Equal(0, opposite.DashPulseDir);
         Assert.True(opposite.MoveLeft);
     }
+
+    [Fact]
+    public void OnDown_WhileActive_KeepsExistingAnchorFixedUntilRelease()
+    {
+        var stick = new MovementStickLogic();
+        var fixedCenter = new PointF(200f, 800f);
+        var firstDown = new PointF(240f, 760f);
+        var movedPos = new PointF(300f, 760f);
+        var secondDown = new PointF(500f, 400f);
+
+        stick.OnDown(firstDown, MovementStickMode.Dynamic, fixedCenter);
+        stick.OnMove(movedPos, 100f, 100.0);
+        PointF knobBefore = stick.CurrentKnobOffset;
+
+        // Second OnDown while held must not jump anchor or reset knob offset
+        stick.OnDown(secondDown, MovementStickMode.Dynamic, fixedCenter);
+        Assert.True(stick.IsActive);
+        Assert.Equal(firstDown, stick.AnchorCenter);
+        Assert.Equal(knobBefore, stick.CurrentKnobOffset);
+
+        // After release, re-anchoring at a new touch works normally
+        stick.OnUp();
+        stick.OnDown(secondDown, MovementStickMode.Dynamic, fixedCenter);
+        Assert.True(stick.IsActive);
+        Assert.Equal(secondDown, stick.AnchorCenter);
+        Assert.Equal(default, stick.CurrentKnobOffset);
+    }
 }

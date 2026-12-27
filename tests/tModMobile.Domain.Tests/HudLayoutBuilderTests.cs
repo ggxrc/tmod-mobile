@@ -769,4 +769,43 @@ public class HudLayoutBuilderTests
         Assert.Equal(editorApplied.Layout.QuickBuff.VisualRect, gameplayApplied.Layout.QuickBuff.VisualRect);
         Assert.Equal(editorApplied.Layout.Mount.VisualRect, gameplayApplied.Layout.Mount.VisualRect);
     }
+
+    [Fact]
+    public void MoveStickActivationArea_MatchesCustomRadius_PrioritizesButtons_AndRespectsLockFlags()
+    {
+        var vp = new ViewportSnapshot(2400f, 1080f, 1f, 1f, 0f, 0f, 1f);
+        RectF safe = CoordinateMapper.ComputeSafeArea(2400f, 1080f, 4f, 3f);
+        float s = CoordinateMapper.ComputeResponsiveScale(1080f);
+        HudLayout baseLayout = HudLayoutBuilder.Build(vp, safe, s, MovementStickMode.Dynamic, HotbarOrientation.Horizontal, true, 0, false, default);
+
+        var profile = new LayoutProfile { MoveStickActivationScale = 1.50f };
+        profile.CustomButtons.Add(new CustomKeybindButtonSpec { Id = "c", NormalizedX = 0.5f, NormalizedY = 0.5f });
+        AppliedHudLayout applied = ProfileLayoutApplier.Apply(baseLayout, profile, safe, s);
+        HudLayout layout = applied.Layout;
+
+        float aoeR = HudLayoutBuilder.GetEffectiveMoveStickActivationRadius(layout);
+        Assert.Equal(layout.MoveStick.HitRadius * 1.50f, aoeR, 2);
+
+        // Inside custom AoE (beyond stick base HitRadius) hits MoveStick
+        var insideAoe = new PointF(layout.MoveStick.Center.X + layout.MoveStick.HitRadius * 1.25f, layout.MoveStick.Center.Y);
+        Assert.True(HudLayoutBuilder.IsPointInMoveStickActivationArea(layout, insideAoe));
+        Assert.Equal(HudControlId.MoveStick, HudLayoutBuilder.HitTestGameplay(layout, insideAoe));
+
+        // Outside custom AoE returns None (acts as normal world tap)
+        var outsideAoe = new PointF(layout.MoveStick.Center.X + aoeR + 24f, layout.MoveStick.Center.Y);
+        Assert.False(HudLayoutBuilder.IsPointInMoveStickActivationArea(layout, outsideAoe));
+        Assert.Equal(HudControlId.None, HudLayoutBuilder.HitTestGameplay(layout, outsideAoe));
+
+        // Buttons inside AoE still win over MoveStick
+        var withBtn = baseLayout with
+        {
+            Jump = new CircleControl(HudControlId.Jump, insideAoe, 32f, 36f),
+            MoveStickActivationRadius = aoeR
+        };
+        Assert.Equal(HudControlId.Jump, HudLayoutBuilder.HitTestGameplay(withBtn, insideAoe));
+
+        // Lock flags prevent re-claiming an active stick
+        Assert.Equal(HudControlId.None, HudLayoutBuilder.HitTestGameplay(layout, insideAoe, allowMoveStick: false));
+        Assert.Equal(HudControlId.None, HudLayoutBuilder.HitTestGameplay(layout, layout.AimStick.Center, allowAimStick: false));
+    }
 }

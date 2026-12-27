@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using tModMobile.Domain.Input;
 
 namespace tModMobile.Domain.ModUi;
 
@@ -29,6 +30,15 @@ public static class NativeUiScaleMath
     public const float MinVirtualUiHeight = 450f;
     public const float MinMenuVirtualWidth = 800f;
     public const float MinMenuVirtualHeight = 540f;
+    public const float MainMenuLogoScaleMultiplier = 0.75f;
+
+    public static float ScaleMainMenuLogo(float rawLogoScale, bool modEnabled)
+    {
+        if (!modEnabled || !float.IsFinite(rawLogoScale))
+            return rawLogoScale;
+
+        return rawLogoScale * MainMenuLogoScaleMultiplier;
+    }
 
     public static float ComputeMainMenuUiScale(int screenW, int screenH, float wantedScale, bool dontScaleMainMenuUp)
     {
@@ -165,17 +175,52 @@ public readonly record struct NativePanelLayoutSpec(
     float MaxTopPx,
     float MaxHeightInsetPx,
     bool WidenScrollbars,
-    bool EnlargeBottomButtons);
+    bool EnlargeBottomButtons,
+    float HeightScale = 0.85f);
 
 public static class NativeUiPanelLayoutPolicy
 {
     public static NativePanelLayoutSpec ResolveForState(string stateTypeName) => stateTypeName switch
     {
-        "UICharacterSelect" or "UIWorldSelect" => new(0.80f, 960f, 56f, 112f, true, false),
-        "UIModConfig" or "UIModConfigList" => new(0.82f, 980f, 58f, 116f, true, true),
-        "UICharacterCreation" or "UIWorldCreation" => new(0.80f, 920f, 56f, 112f, true, false),
-        _ => new(0.80f, 960f, 60f, 120f, true, false)
+        "UICharacterSelect" or "UIWorldSelect" => new(0.68f, 816f, 56f, 112f, true, false, 0.85f),
+        "UIModConfig" or "UIModConfigList" => new(0.70f, 833f, 58f, 116f, true, true, 0.85f),
+        "UICharacterCreation" or "UIWorldCreation" => new(0.68f, 782f, 56f, 112f, true, false, 0.85f),
+        _ => new(0.68f, 816f, 60f, 120f, true, false, 0.85f)
     };
+
+    public static float ComputeVisualCenterTopOffset(
+        float currentTopPx,
+        float visualTop,
+        float visualBottom,
+        float screenHeightUi,
+        float safeTopUi,
+        float safeBottomUi,
+        float minEdgeMarginUi = 8f)
+    {
+        if (!float.IsFinite(currentTopPx) ||
+            !float.IsFinite(visualTop) ||
+            !float.IsFinite(visualBottom) ||
+            !float.IsFinite(screenHeightUi) ||
+            !float.IsFinite(safeTopUi) ||
+            !float.IsFinite(safeBottomUi) ||
+            !float.IsFinite(minEdgeMarginUi) ||
+            screenHeightUi <= 1f ||
+            visualBottom <= visualTop)
+        {
+            return 0f;
+        }
+
+        float sTop = safeTopUi > 0f ? safeTopUi : 0f;
+        float sBot = safeBottomUi > 0f ? safeBottomUi : 0f;
+        float edge = minEdgeMarginUi > 0f ? minEdgeMarginUi : 0f;
+        float usableTop = sTop + edge;
+        float usableBottom = MathF.Max(usableTop + 1f, screenHeightUi - sBot - edge);
+        float delta = ((usableTop + usableBottom) * 0.5f) - ((visualTop + visualBottom) * 0.5f);
+        if (visualBottom - visualTop <= usableBottom - usableTop)
+            delta = Math.Clamp(delta, usableTop - visualTop, usableBottom - visualBottom);
+
+        return currentTopPx + delta;
+    }
 
     public static (float TopInsetPx, float TotalHeightInsetPx) ComputeCenteredVerticalInsets(
         float minMarginPx,
@@ -241,4 +286,104 @@ public sealed class InventoryScrollAccumulator
     }
 
     public void Reset() => _accumPx = 0f;
+}
+
+public readonly record struct MainMenuFooterLayout(
+    RectF ThemeRect,
+    float ThemeScale,
+    float ThemeMaxWidth,
+    RectF SwitchVersionRect,
+    float SwitchVersionScale,
+    RectF NewsRect,
+    float NewsScale,
+    float NewsBottomOffset);
+
+public static class MainMenuFooterLayoutMath
+{
+    public static MainMenuFooterLayout Compute(
+        float screenW,
+        float screenH,
+        float leftBlockWidth,
+        float themeRawW,
+        float themeRawH,
+        float switchRawW,
+        float switchRawH,
+        float newsRawW,
+        float newsRawH)
+    {
+        static float PositiveOr(float value, float fallback) =>
+            float.IsFinite(value) && value > 0f ? value : fallback;
+
+        float sw = PositiveOr(screenW, 800f);
+        float sh = PositiveOr(screenH, 600f);
+        float leftW = float.IsFinite(leftBlockWidth) && leftBlockWidth > 0f ? MathF.Min(leftBlockWidth, sw * 0.48f) : 0f;
+        float tRawW = PositiveOr(themeRawW, 200f);
+        float tRawH = PositiveOr(themeRawH, 24f);
+        float sRawW = PositiveOr(switchRawW, 200f);
+        float sRawH = PositiveOr(switchRawH, 24f);
+        float nRawW = PositiveOr(newsRawW, 200f);
+        float nRawH = PositiveOr(newsRawH, 24f);
+
+        float maxRightW = MathF.Max(110f, MathF.Min(sw * 0.34f, MathF.Max(140f, (sw - leftW - 36f) * 0.44f)));
+        float switchScale = Math.Clamp(MathF.Min(0.85f, maxRightW / MathF.Max(1f, sRawW)), 0.45f, 0.85f);
+        float newsScale = Math.Clamp(MathF.Min(0.85f, maxRightW / MathF.Max(1f, nRawW)), 0.45f, 0.85f);
+
+        float switchW = sRawW * switchScale;
+        float switchH = sRawH * switchScale;
+        var switchRect = new RectF(
+            MathF.Max(0f, sw - 10f - switchW),
+            MathF.Max(0f, sh - 2f - switchH),
+            switchW,
+            switchH);
+
+        float newsBottomOffset = switchH + 8f;
+        float newsW = nRawW * newsScale;
+        float newsH = nRawH * newsScale;
+        var newsRect = new RectF(
+            MathF.Max(0f, sw - 10f - newsW),
+            MathF.Max(0f, sh - newsBottomOffset - newsH),
+            newsW,
+            newsH);
+
+        float slotLeft = leftW + 16f;
+        float slotRight = switchRect.X - 16f;
+        float availW = slotRight - slotLeft;
+
+        float themeScale;
+        float themeMaxW;
+        float themeW;
+        float themeH;
+        float themeX;
+        float themeY;
+
+        if (availW >= 180f)
+        {
+            themeScale = Math.Clamp(MathF.Min(0.88f, availW / MathF.Max(1f, tRawW)), 0.50f, 0.88f);
+            themeMaxW = availW;
+            themeW = MathF.Min(availW, tRawW * themeScale);
+            themeH = tRawH * themeScale;
+            themeX = slotLeft + (availW - themeW) * 0.5f;
+            themeY = MathF.Max(0f, sh - 2f - themeH);
+        }
+        else
+        {
+            float availNarrow = MathF.Max(120f, sw - 32f);
+            themeScale = Math.Clamp(MathF.Min(0.82f, availNarrow / MathF.Max(1f, tRawW)), 0.45f, 0.82f);
+            themeMaxW = availNarrow;
+            themeW = MathF.Min(availNarrow, tRawW * themeScale);
+            themeH = tRawH * themeScale;
+            themeX = (sw - themeW) * 0.5f;
+            themeY = MathF.Max(0f, MathF.Min(newsRect.Y, sh - 56f) - themeH - 6f);
+        }
+
+        return new MainMenuFooterLayout(
+            new RectF(themeX, themeY, themeW, themeH),
+            themeScale,
+            themeMaxW,
+            switchRect,
+            switchScale,
+            newsRect,
+            newsScale,
+            newsBottomOffset);
+    }
 }

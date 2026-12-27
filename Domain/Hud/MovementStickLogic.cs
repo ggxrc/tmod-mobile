@@ -36,6 +36,9 @@ public sealed class MovementStickLogic
 
     public void OnDown(PointF screenPos, MovementStickMode mode, PointF fixedCenter)
     {
+        if (IsActive)
+            return;
+
         _mode = mode;
         _fixedCenter = fixedCenter;
         AnchorCenter = mode == MovementStickMode.Dynamic ? screenPos : fixedCenter;

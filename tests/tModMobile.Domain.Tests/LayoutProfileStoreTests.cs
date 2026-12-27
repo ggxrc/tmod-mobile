@@ -480,4 +480,30 @@ public class LayoutProfileStoreTests
         Assert.Equal(new[] { key }, tracker.ReleaseAll());
         Assert.Empty(tracker.OwnedKeys);
     }
+
+    [Fact]
+    public void MoveStickActivationScale_DefaultsClampsSanitizesAndRoundTrips()
+    {
+        // Legacy JSON missing moveStickActivationScale gets default 1.60f
+        LayoutProfileCollection legacy = LayoutProfileStore.DeserializeOrDefault("{\"activeIndex\":0,\"profiles\":[{\"name\":\"Old\"}]}");
+        Assert.Equal(HudLayoutBuilder.DefaultMoveStickActivationScale, legacy.ActiveProfile.MoveStickActivationScale, 3);
+
+        // Valid custom value round-trips
+        legacy.ActiveProfile.MoveStickActivationScale = 2.25f;
+        LayoutProfileCollection reloaded = LayoutProfileStore.DeserializeOrDefault(LayoutProfileStore.Serialize(legacy));
+        Assert.Equal(2.25f, reloaded.ActiveProfile.MoveStickActivationScale, 3);
+
+        // Out-of-bounds and NaN values clamp safely
+        reloaded.ActiveProfile.MoveStickActivationScale = 0.1f;
+        LayoutProfileStore.Validate(reloaded);
+        Assert.Equal(HudLayoutBuilder.MinMoveStickActivationScale, reloaded.ActiveProfile.MoveStickActivationScale, 3);
+
+        reloaded.ActiveProfile.MoveStickActivationScale = 9.0f;
+        LayoutProfileStore.Validate(reloaded);
+        Assert.Equal(HudLayoutBuilder.MaxMoveStickActivationScale, reloaded.ActiveProfile.MoveStickActivationScale, 3);
+
+        reloaded.ActiveProfile.MoveStickActivationScale = float.NaN;
+        LayoutProfileStore.Validate(reloaded);
+        Assert.Equal(HudLayoutBuilder.DefaultMoveStickActivationScale, reloaded.ActiveProfile.MoveStickActivationScale, 3);
+    }
 }

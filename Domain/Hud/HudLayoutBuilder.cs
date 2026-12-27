@@ -60,7 +60,8 @@ public sealed record HudLayout(
     CircleControl UseItem = default,
     RectControl Backpack = default,
     RectControl Pause = default,
-    RectControl Chat = default);
+    RectControl Chat = default,
+    float MoveStickActivationRadius = 0f);
 
 public readonly record struct GridMetrics(
     float OriginX,
@@ -78,6 +79,9 @@ public readonly record struct GridMetrics(
 public static class HudLayoutBuilder
 {
     public const int HotbarSlotCount = 10;
+    public const float DefaultMoveStickActivationScale = 1.60f;
+    public const float MinMoveStickActivationScale = 1.00f;
+    public const float MaxMoveStickActivationScale = 3.00f;
 
     public static GridMetrics ComputeGridMetrics(ViewportSnapshot vp, RectF safeArea, float hudScale)
     {
@@ -375,7 +379,8 @@ public static class HudLayoutBuilder
                 UseItem: useItem2,
                 Backpack: backpack2,
                 Pause: pause2,
-                Chat: chat2);
+                Chat: chat2,
+                MoveStickActivationRadius: moveStick2.HitRadius * DefaultMoveStickActivationScale);
         }
         else
         {
@@ -526,10 +531,39 @@ public static class HudLayoutBuilder
             MapCloseX: mapCloseX,
             Backpack: legacyBackpack,
             Pause: legacyPause,
-            Chat: legacyChat);
+            Chat: legacyChat,
+            MoveStickActivationRadius: moveStick.HitRadius * DefaultMoveStickActivationScale);
     }
 
-    public static HudControlId HitTestGameplay(HudLayout layout, PointF pos)
+    public static float GetEffectiveMoveStickActivationRadius(HudLayout layout)
+    {
+        if (layout.MoveStick.HitRadius <= 0f)
+            return 0f;
+
+        return float.IsFinite(layout.MoveStickActivationRadius) && layout.MoveStickActivationRadius > 0.01f
+            ? layout.MoveStickActivationRadius
+            : layout.MoveStick.HitRadius;
+    }
+
+    public static bool IsPointInMoveStickActivationArea(HudLayout layout, PointF pos)
+    {
+        if (!float.IsFinite(pos.X) || !float.IsFinite(pos.Y) || layout.MoveStick.HitRadius <= 0f)
+            return false;
+
+        float r = GetEffectiveMoveStickActivationRadius(layout);
+        if (r <= 0f)
+            return false;
+
+        float dx = pos.X - layout.MoveStick.Center.X;
+        float dy = pos.Y - layout.MoveStick.Center.Y;
+        return dx * dx + dy * dy <= r * r;
+    }
+
+    public static HudControlId HitTestGameplay(
+        HudLayout layout,
+        PointF pos,
+        bool allowMoveStick = true,
+        bool allowAimStick = true)
     {
         if (!float.IsFinite(pos.X) || !float.IsFinite(pos.Y))
             return HudControlId.None;
@@ -566,12 +600,9 @@ public static class HudLayoutBuilder
             if (ContainsHit(layout.ZoomOut, pos)) return HudControlId.ZoomOut;
         }
 
-        if (layout.AimStick.ContainsHit(pos)) return HudControlId.AimStick;
+        if (allowAimStick && layout.AimStick.ContainsHit(pos)) return HudControlId.AimStick;
 
-        bool hitMove = layout.MoveMode == MovementStickMode.Fixed
-            ? layout.MoveStick.ContainsHit(pos)
-            : layout.MoveDynamicZone.Contains(pos.X, pos.Y);
-        if (hitMove) return HudControlId.MoveStick;
+        if (allowMoveStick && IsPointInMoveStickActivationArea(layout, pos)) return HudControlId.MoveStick;
 
         return HudControlId.None;
     }

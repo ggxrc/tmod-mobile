@@ -483,6 +483,17 @@ public sealed class EditorSessionState
         ov.Opacity = Math.Clamp(opacity, 0.1f, 1.0f);
     }
 
+    public void SetMoveStickActivationScale(float scale)
+    {
+        if (!IsOpen || !float.IsFinite(scale))
+            return;
+
+        WorkingCopy.MoveStickActivationScale = Math.Clamp(
+            scale,
+            HudLayoutBuilder.MinMoveStickActivationScale,
+            HudLayoutBuilder.MaxMoveStickActivationScale);
+    }
+
     public void ToggleControlEnabled(HudControlId id)
     {
         if (!IsOpen)
