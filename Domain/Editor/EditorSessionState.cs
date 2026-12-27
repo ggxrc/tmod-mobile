@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
 
@@ -162,6 +163,77 @@ public sealed class EditorSessionState
             return false;
 
         return WorkingProfiles.RenameProfile(WorkingProfiles.ActiveIndex, newName);
+    }
+
+    public LayoutProfile? DuplicateActiveProfile()
+    {
+        if (!IsOpen)
+            return null;
+
+        LayoutProfile duplicated = WorkingProfiles.DuplicateProfile(WorkingProfiles.ActiveIndex);
+        ClearSelection();
+        return duplicated;
+    }
+
+    public bool DeleteActiveProfile()
+    {
+        if (!IsOpen)
+            return false;
+
+        bool deleted = WorkingProfiles.DeleteProfile(WorkingProfiles.ActiveIndex);
+        if (deleted)
+            ClearSelection();
+
+        return deleted;
+    }
+
+    public void LinkActiveProfileToMods(IEnumerable<string>? activeMods)
+    {
+        if (!IsOpen)
+            return;
+
+        List<string> normalized = LayoutProfileStore.NormalizeLinkedMods(activeMods);
+        if (normalized.Count == 0)
+        {
+            UnlinkActiveProfileToGlobal();
+            return;
+        }
+
+        WorkingCopy.Scope = ProfileScope.Modpack;
+        WorkingCopy.LinkedMods = normalized;
+    }
+
+    public void UnlinkActiveProfileToGlobal()
+    {
+        if (!IsOpen)
+            return;
+
+        WorkingCopy.Scope = ProfileScope.Global;
+        WorkingCopy.LinkedMods.Clear();
+    }
+
+    public bool ToggleShowGrid()
+    {
+        if (!IsOpen)
+            return false;
+
+        WorkingCopy.ShowGrid = !WorkingCopy.ShowGrid;
+        return WorkingCopy.ShowGrid;
+    }
+
+    public int CycleGridSizePreset()
+    {
+        if (!IsOpen)
+            return 16;
+
+        WorkingCopy.GridSizePx = WorkingCopy.GridSizePx switch
+        {
+            8 => 16,
+            16 => 32,
+            32 => 8,
+            _ => 8
+        };
+        return WorkingCopy.GridSizePx;
     }
 
     public void ResetToDefault()
@@ -375,5 +447,84 @@ public sealed class EditorSessionState
             SelectedCustomButtonId = null;
 
         return removed > 0;
+    }
+
+    public bool RebindCustomButton(string id, string modName, string keybindName)
+    {
+        if (!IsOpen || string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(keybindName))
+            return false;
+
+        CustomKeybindButtonSpec? spec = WorkingCopy.CustomButtons.Find(b => b.Id == id);
+        if (spec == null)
+            return false;
+
+        spec.ModName = string.IsNullOrWhiteSpace(modName) ? "Vanilla" : modName.Trim();
+        spec.KeybindName = keybindName.Trim();
+        return true;
+    }
+
+    public bool UpdateCustomButtonVisuals(
+        string id,
+        string? iconKey,
+        string? colorHex,
+        string? initials,
+        string? label = null)
+    {
+        if (!IsOpen || string.IsNullOrWhiteSpace(id))
+            return false;
+
+        CustomKeybindButtonSpec? spec = WorkingCopy.CustomButtons.Find(b => b.Id == id);
+        if (spec == null)
+            return false;
+
+        spec.IconKey = iconKey;
+        if (colorHex != null)
+            spec.ColorHex = colorHex;
+        spec.Initials = initials;
+        if (label != null)
+            spec.Label = label;
+
+        LayoutProfileStore.NormalizeCustomButton(spec);
+        return true;
+    }
+
+    public void SetSelectedCustomScale(float scale)
+    {
+        if (!IsOpen || SelectedCustomButtonId == null)
+            return;
+
+        CustomKeybindButtonSpec? spec = WorkingCopy.CustomButtons.Find(b => b.Id == SelectedCustomButtonId);
+        if (spec != null && float.IsFinite(scale))
+            spec.Scale = Math.Clamp(scale, 0.5f, 2.5f);
+    }
+
+    public void SetSelectedCustomOpacity(float opacity)
+    {
+        if (!IsOpen || SelectedCustomButtonId == null)
+            return;
+
+        CustomKeybindButtonSpec? spec = WorkingCopy.CustomButtons.Find(b => b.Id == SelectedCustomButtonId);
+        if (spec != null && float.IsFinite(opacity))
+            spec.Opacity = Math.Clamp(opacity, 0.1f, 1.0f);
+    }
+
+    public void NudgeSelectedCustomButton(float dx, float dy, RectF safeArea)
+    {
+        if (!IsOpen || SelectedCustomButtonId == null || safeArea.Width <= 0f || safeArea.Height <= 0f)
+            return;
+
+        if (!float.IsFinite(dx) || !float.IsFinite(dy))
+            return;
+
+        CustomKeybindButtonSpec? spec = WorkingCopy.CustomButtons.Find(b => b.Id == SelectedCustomButtonId);
+        if (spec == null)
+            return;
+
+        float xPx = (float.IsFinite(spec.NormalizedX) ? spec.NormalizedX : 0.5f) * safeArea.Width + dx;
+        float yPx = (float.IsFinite(spec.NormalizedY) ? spec.NormalizedY : 0.5f) * safeArea.Height + dy;
+        float snappedX = Snap(xPx, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
+        float snappedY = Snap(yPx, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
+        spec.NormalizedX = Math.Clamp(snappedX / safeArea.Width, 0f, 1f);
+        spec.NormalizedY = Math.Clamp(snappedY / safeArea.Height, 0f, 1f);
     }
 }

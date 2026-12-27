@@ -23,7 +23,8 @@ public static class ProfileLayoutApplier
         HudLayout baseLayout,
         LayoutProfile profile,
         RectF safeArea,
-        float scale)
+        float scale,
+        IReadOnlySet<string>? activeMods = null)
     {
         float s = float.IsFinite(scale) && scale > 0f ? scale : 1f;
         var opacities = new Dictionary<HudControlId, float>();
@@ -129,10 +130,13 @@ public static class ProfileLayoutApplier
         var cycleHit = new RectF(cycleCx - cycleHitW * 0.5f, cycleCy - cycleHitH * 0.5f, cycleHitW, cycleHitH);
         var cycleControl = new RectControl(HudControlId.CycleProfile, cycleVisual, cycleHit, profile.ShowCycleProfileButton);
 
-        var customButtons = new CustomButtonLayout[profile.CustomButtons.Count];
+        var customButtonList = new List<CustomButtonLayout>(profile.CustomButtons.Count);
         for (int i = 0; i < profile.CustomButtons.Count; i++)
         {
             CustomKeybindButtonSpec spec = profile.CustomButtons[i];
+            if (!ProfileMatcher.IsButtonModActive(spec.ModName, activeMods))
+                continue;
+
             float btnScale = Math.Clamp(FiniteOr(spec.Scale, 1f), 0.5f, 2.5f);
             float size = 46f * s * btnScale;
             float hitSize = MathF.Max(minTactile, size);
@@ -147,10 +151,10 @@ public static class ProfileLayoutApplier
             }
             var visualRect = new RectF(cx - size * 0.5f, cy - size * 0.5f, size, size);
             var hitRect = new RectF(cx - hitSize * 0.5f, cy - hitSize * 0.5f, hitSize, hitSize);
-            customButtons[i] = new CustomButtonLayout(spec, visualRect, hitRect);
+            customButtonList.Add(new CustomButtonLayout(spec, visualRect, hitRect));
         }
 
-        return new AppliedHudLayout(applied, cycleControl, customButtons, opacities);
+        return new AppliedHudLayout(applied, cycleControl, customButtonList.ToArray(), opacities);
     }
 
     public static IReadOnlyList<(HudControlId A, HudControlId B)> FindConflicts(AppliedHudLayout applied)

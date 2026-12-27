@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using tModMobile.Domain.Editor;
 using tModMobile.Domain.Hud;
 using Xunit;
@@ -216,5 +217,133 @@ public class EditorSessionStateTests
         LayoutProfile? restored = session.Cancel();
         Assert.NotNull(restored);
         Assert.Null(restored!.GetOverride(HudControlId.Jump));
+    }
+
+    [Fact]
+    public void RebindCustomButton_PreservesPositionVisualsAndTriggerMode()
+    {
+        var session = new EditorSessionState();
+        session.Open(new LayoutProfile { Name = "Combate" });
+
+        var spec = new CustomKeybindButtonSpec
+        {
+            Id = "btn1",
+            ModName = "CalamityMod",
+            KeybindName = "Rage",
+            Label = "RG",
+            ColorHex = "#F5C542",
+            VanillaIconId = 100,
+            IconKey = "item:CalamityMod/Muramasa",
+            Initials = "RG",
+            TriggerMode = KeybindTriggerMode.Hold,
+            NormalizedX = 0.77f,
+            NormalizedY = 0.42f,
+            Scale = 1.3f,
+            Opacity = 0.75f
+        };
+        session.AddCustomButton(spec);
+
+        Assert.True(session.RebindCustomButton("btn1", "TerrariaOverhaul", "Dodge"));
+        CustomKeybindButtonSpec updated = Assert.Single(session.WorkingCopy.CustomButtons);
+        Assert.Equal("TerrariaOverhaul", updated.ModName);
+        Assert.Equal("Dodge", updated.KeybindName);
+        Assert.Equal(0.77f, updated.NormalizedX);
+        Assert.Equal(0.42f, updated.NormalizedY);
+        Assert.Equal(1.3f, updated.Scale);
+        Assert.Equal(0.75f, updated.Opacity);
+        Assert.Equal("item:CalamityMod/Muramasa", updated.IconKey);
+        Assert.Equal(100, updated.VanillaIconId);
+        Assert.Equal("#F5C542", updated.ColorHex);
+        Assert.Equal("RG", updated.Initials);
+        Assert.Equal("RG", updated.Label);
+        Assert.Equal(KeybindTriggerMode.Hold, updated.TriggerMode);
+    }
+
+    [Fact]
+    public void GridPresetAndProfileCrud_AreTransactionalAndRevertOnCancel()
+    {
+        LayoutProfileCollection original = LayoutProfileStore.CreateDefaultCollection();
+        var session = new EditorSessionState();
+        session.Open(original);
+
+        Assert.True(session.WorkingCopy.ShowGrid);
+        Assert.False(session.ToggleShowGrid());
+        Assert.False(session.WorkingCopy.ShowGrid);
+
+        Assert.Equal(16, session.WorkingCopy.GridSizePx);
+        Assert.Equal(32, session.CycleGridSizePreset());
+        Assert.Equal(8, session.CycleGridSizePreset());
+        Assert.Equal(16, session.CycleGridSizePreset());
+
+        session.LinkActiveProfileToMods(new[] { "ZMod", "AMod", "ZMod" });
+        Assert.Equal(ProfileScope.Modpack, session.WorkingCopy.Scope);
+        Assert.Equal(new[] { "AMod", "ZMod" }, session.WorkingCopy.LinkedMods);
+
+        LayoutProfile? dup = session.DuplicateActiveProfile();
+        Assert.NotNull(dup);
+        Assert.Equal(5, session.WorkingProfiles.Profiles.Count);
+        Assert.Equal("Combate (Cópia)", dup!.Name);
+
+        Assert.True(session.DeleteActiveProfile());
+        Assert.Equal(4, session.WorkingProfiles.Profiles.Count);
+
+        session.UnlinkActiveProfileToGlobal();
+        Assert.Equal(ProfileScope.Global, session.WorkingCopy.Scope);
+        Assert.Empty(session.WorkingCopy.LinkedMods);
+
+        LayoutProfileCollection? restored = session.CancelCollection();
+        Assert.NotNull(restored);
+        Assert.Equal(4, restored!.Profiles.Count);
+        Assert.True(restored.Profiles[0].ShowGrid);
+        Assert.Equal(ProfileScope.Global, restored.Profiles[0].Scope);
+        Assert.Empty(restored.Profiles[0].LinkedMods);
+    }
+
+    [Fact]
+    public void CustomButtonVisualsAndNudge_ClampAndSnapSafely()
+    {
+        var session = new EditorSessionState();
+        session.Open(new LayoutProfile { Name = "Custom", SnapToGrid = true, GridSizePx = 16 });
+        var safe = new tModMobile.Domain.Input.RectF(0f, 0f, 1000f, 500f);
+
+        session.AddCustomButton(new CustomKeybindButtonSpec { Id = "c1", NormalizedX = 0.5f, NormalizedY = 0.5f });
+        session.SetSelectedCustomScale(5.0f);
+        session.SetSelectedCustomOpacity(0.01f);
+        session.NudgeSelectedCustomButton(10f, -1000f, safe);
+        Assert.True(session.UpdateCustomButtonVisuals("c1", "atlas:Jump", "#1E2B44", "", "JMP"));
+
+        CustomKeybindButtonSpec btn = Assert.Single(session.WorkingCopy.CustomButtons);
+        Assert.Equal(2.5f, btn.Scale);
+        Assert.Equal(0.1f, btn.Opacity);
+        Assert.Equal(512f / 1000f, btn.NormalizedX, 3);
+        Assert.Equal(0f, btn.NormalizedY);
+        Assert.Equal("atlas:Jump", btn.IconKey);
+        Assert.Equal("#1E2B44", btn.ColorHex);
+        Assert.Equal(string.Empty, btn.Initials);
+        Assert.Equal("JMP", btn.Label);
+    }
+
+    [Fact]
+    public void ProfileLayoutApplier_HidesInactiveModButtonsInGameplay_ButShowsAllInEditor()
+    {
+        var vp = new tModMobile.Domain.Input.ViewportSnapshot(1280f, 720f, 1f, 1f, 0f, 0f, 1f);
+        var safe = new tModMobile.Domain.Input.RectF(40f, 20f, 1200f, 680f);
+        HudLayout baseLayout = HudLayoutBuilder.Build(vp, safe, 1f, MovementStickMode.Dynamic, HotbarOrientation.Horizontal, true, 0, false, default);
+
+        var profile = new LayoutProfile { Name = "Pack" };
+        profile.CustomButtons.Add(new CustomKeybindButtonSpec { Id = "v", ModName = "Vanilla", KeybindName = "Jump" });
+        profile.CustomButtons.Add(new CustomKeybindButtonSpec { Id = "active", ModName = "CalamityMod", KeybindName = "Rage" });
+        profile.CustomButtons.Add(new CustomKeybindButtonSpec { Id = "inactive", ModName = "MissingMod", KeybindName = "Boost" });
+
+        AppliedHudLayout editorView = ProfileLayoutApplier.Apply(baseLayout, profile, safe, 1f, activeMods: null);
+        Assert.Equal(3, editorView.CustomButtons.Length);
+
+        var activeMods = new HashSet<string> { "CalamityMod" };
+        AppliedHudLayout gameplayView = ProfileLayoutApplier.Apply(baseLayout, profile, safe, 1f, activeMods);
+        Assert.Equal(2, gameplayView.CustomButtons.Length);
+        Assert.Contains(gameplayView.CustomButtons, b => b.Spec.Id == "v");
+        Assert.Contains(gameplayView.CustomButtons, b => b.Spec.Id == "active");
+        Assert.DoesNotContain(gameplayView.CustomButtons, b => b.Spec.Id == "inactive");
+        Assert.Equal(3, profile.CustomButtons.Count); // Preserved in profile/JSON
     }
 }
