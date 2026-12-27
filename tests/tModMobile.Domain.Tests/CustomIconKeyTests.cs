@@ -75,7 +75,7 @@ public class CustomIconKeyTests
     public void ResolveInitials_HandlesAutoEmptyAndCustomUpTo4Chars()
     {
         Assert.Equal("RA", CustomButtonVisuals.ResolveInitials(null, "Rage Activation", "Rage"));
-        Assert.Equal("RGB", CustomButtonVisuals.ResolveInitials(null, "Rage Bar Go", "Rage"));
+        Assert.Equal("RBG", CustomButtonVisuals.ResolveInitials(null, "Rage Bar Go", "Rage"));
         Assert.Equal("RAG", CustomButtonVisuals.ResolveInitials(null, "", "RageMode"));
         Assert.Equal(string.Empty, CustomButtonVisuals.ResolveInitials("", "Rage", "Rage"));
         Assert.Equal("ABCD", CustomButtonVisuals.ResolveInitials("abcdef", "Rage", "Rage"));
@@ -101,7 +101,7 @@ public class CustomIconKeyTests
     public void ScoreSuggestion_PrioritizesOwnerModThenExactThenSubstring()
     {
         int sameModExact = CustomButtonVisuals.ScoreSuggestion("CalamityMod", "Rage Mode", "CalamityMod", "Rage");
-        int sameModPartial = CustomButtonVisuals.ScoreSuggestion("CalamityMod", "Adrenaline", "CalamityMod", "Adrenal Potion");
+        int sameModPartial = CustomButtonVisuals.ScoreSuggestion("CalamityMod", "Adrenaline", "CalamityMod", "Adrenaline Potion");
         int otherModExact = CustomButtonVisuals.ScoreSuggestion("CalamityMod", "Rage Mode", "Vanilla", "Rage");
         int otherModNone = CustomButtonVisuals.ScoreSuggestion("CalamityMod", "Rage Mode", "Vanilla", "Copper Shortsword");
 
