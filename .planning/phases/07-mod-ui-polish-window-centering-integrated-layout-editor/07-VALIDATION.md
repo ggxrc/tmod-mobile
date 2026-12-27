@@ -3,7 +3,7 @@ phase: "07"
 slug: "mod-ui-polish-window-centering-integrated-layout-editor"
 status: draft
 nyquist_compliant: false
-wave_0_complete: false
+wave_0_complete: true
 created: "2026-12-27"
 ---
 
@@ -39,11 +39,11 @@ created: "2026-12-27"
 
 | Task ID | Plan | Wave | Requirement | Threat Ref | Secure Behavior | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|------------|-----------------|-----------|-------------------|-------------|--------|
-| 07-01-01 | 01 | 1 | D-03 (`BUG-20`) | — | Preserva painéis ancorados em cantos/laterais | unit | `ModUiDomainTests.cs` (CI) | ✅ | ⬜ pending |
-| 07-01-02 | 01 | 1 | D-01, D-04, D-05 | — | Sem `MagicPixel`/`ModPacket`; `side = Client` | CI build | `.github/workflows/build.yml` | ✅ | ⬜ pending |
-| 07-02-01 | 02 | 1 | D-10..D-13 | T-07-01 | Migração retrocompatível sem perda de perfis/botões | unit | `LayoutProfileStoreTests.cs` + `ProfileMatcherTests.cs` (CI) | ❌ W0 | ⬜ pending |
-| 07-02-02 | 02 | 1 | D-14..D-16 | T-07-02 | Chaves estáveis, lazy loading e fallback seguro | unit | `CustomIconKeyTests.cs` (CI) | ❌ W0 | ⬜ pending |
-| 07-03-01 | 03 | 2 | D-06..D-09, D-17 | — | Canvas com grade, gaveta retrátil, catálogo/rebind | unit + CI build | `EditorSessionStateTests.cs` + CI | ✅ | ⬜ pending |
+| 07-01-01 | 01 | 1 | D-03 (`BUG-20`) | T-07-01 | Preserva painéis ancorados em cantos/laterais | unit | `ModUiDomainTests.cs` (CI `52048644928`) | ✅ | ✅ green |
+| 07-01-02 | 01 | 1 | D-01, D-04, D-05 | T-07-02 | Sem `MagicPixel`/`ModPacket`; `side = Client` | CI build | `.github/workflows/build.yml` (CI `52048644928`) | ✅ | ✅ green |
+| 07-02-01 | 02 | 1 | D-10..D-13 | T-07-03, T-07-05 | Migração retrocompatível sem perda de perfis/botões | unit | `LayoutProfileStoreTests.cs` + `ProfileMatcherTests.cs` (CI `52048644928`) | ✅ | ✅ green |
+| 07-02-02 | 02 | 1 | D-14..D-16 | T-07-04 | Chaves estáveis, lazy loading e fallback seguro | unit | `CustomIconKeyTests.cs` (CI `52048644928`) | ✅ | ✅ green |
+| 07-03-01 | 03 | 2 | D-06..D-09, D-17 | T-07-06..T-07-08 | Canvas com grade, gaveta retrátil, catálogo/rebind | unit + CI build | `EditorSessionStateTests.cs` + CI `52048644928` | ✅ | ✅ green |
 
 *Status: ⬜ pending · ✅ green · ❌ red · ⚠️ flaky*
 
@@ -51,8 +51,8 @@ created: "2026-12-27"
 
 ## Wave 0 Requirements
 
-- [ ] `tests/tModMobile.Domain.Tests/ProfileMatcherTests.cs` — match exato, subconjunto máximo, empate, mod extra de QoL e fallback global (`D-10`, `D-11`).
-- [ ] `tests/tModMobile.Domain.Tests/CustomIconKeyTests.cs` — parse/format de `CustomIconKey`, fallback `VanillaIconId`, sigla opcional (só sem ícone) e contraste da paleta de 12 cores (`D-14`, `D-15`, `D-16`).
+- [x] `tests/tModMobile.Domain.Tests/ProfileMatcherTests.cs` — match exato, subconjunto máximo, empate, mod extra de QoL e fallback global (`D-10`, `D-11`).
+- [x] `tests/tModMobile.Domain.Tests/CustomIconKeyTests.cs` — parse/format de `CustomIconKey`, fallback `VanillaIconId`, sigla opcional (só sem ícone) e contraste da paleta de 12 cores (`D-14`, `D-15`, `D-16`).
 
 ---
 
