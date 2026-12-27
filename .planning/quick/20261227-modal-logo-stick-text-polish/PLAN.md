@@ -1,7 +1,7 @@
 ---
 slug: modal-logo-stick-text-polish
 date: 2026-12-27
-status: in-progress
+status: complete
 ---
 
 # Quick Task: Modal Centering/Size, Smaller Logo, Custom Stick AoE & Lock, Text Overlap Prevention
