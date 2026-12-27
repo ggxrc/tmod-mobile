@@ -15,6 +15,12 @@ public enum KeybindTriggerMode
     Hold = 1
 }
 
+public enum ProfileScope
+{
+    Global = 0,
+    Modpack = 1
+}
+
 public sealed class ControlLayoutOverride
 {
     public HudControlId ControlId { get; set; }
@@ -33,6 +39,10 @@ public sealed class CustomKeybindButtonSpec
     public string Label { get; set; } = string.Empty;
     public string ColorHex { get; set; } = "#D7E1F0";
     public int VanillaIconId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? IconKey { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Initials { get; set; }
     public KeybindTriggerMode TriggerMode { get; set; } = KeybindTriggerMode.Tap;
     public float NormalizedX { get; set; } = 0.72f;
     public float NormalizedY { get; set; } = 0.35f;
@@ -43,8 +53,11 @@ public sealed class CustomKeybindButtonSpec
 public sealed class LayoutProfile
 {
     public string Name { get; set; } = "Custom";
+    public bool ShowGrid { get; set; } = true;
     public bool SnapToGrid { get; set; } = true;
     public int GridSizePx { get; set; } = 16;
+    public ProfileScope Scope { get; set; } = ProfileScope.Global;
+    public List<string> LinkedMods { get; set; } = new();
     public bool MoveStickSwipeUpJump { get; set; } = true;
     public bool MoveStickSwipeDownDrop { get; set; } = true;
     public bool ShowCycleProfileButton { get; set; } = true;
@@ -155,6 +168,36 @@ public sealed class LayoutProfileCollection
             return false;
 
         Profiles[index].Name = newName.Trim();
+        return true;
+    }
+
+    public LayoutProfile DuplicateProfile(int index)
+    {
+        if (Profiles.Count == 0)
+            Profiles.AddRange(LayoutProfileStore.CreateDefaultProfiles());
+
+        int safeIndex = index < 0 || index >= Profiles.Count ? ActiveIndex : index;
+        if (safeIndex < 0 || safeIndex >= Profiles.Count)
+            safeIndex = 0;
+
+        LayoutProfile copy = Profiles[safeIndex].Clone();
+        copy.Name = $"{copy.Name} (Cópia)";
+        Profiles.Add(copy);
+        ActiveIndex = Profiles.Count - 1;
+        return copy;
+    }
+
+    public bool DeleteProfile(int index)
+    {
+        if (Profiles.Count <= 1 || index < 0 || index >= Profiles.Count)
+            return false;
+
+        Profiles.RemoveAt(index);
+        if (ActiveIndex >= Profiles.Count)
+            ActiveIndex = Profiles.Count - 1;
+        else if (index < ActiveIndex)
+            ActiveIndex--;
+
         return true;
     }
 }
@@ -341,6 +384,9 @@ public static class LayoutProfileStore
             profile.Name = string.IsNullOrWhiteSpace(profile.Name) ? "Profile" : profile.Name.Trim();
 
             profile.GridSizePx = Math.Clamp(profile.GridSizePx, 4, 64);
+            profile.LinkedMods = NormalizeLinkedMods(profile.LinkedMods);
+            if (profile.Scope == ProfileScope.Modpack && profile.LinkedMods.Count == 0)
+                profile.Scope = ProfileScope.Global;
             profile.CycleProfileX = Math.Clamp(FiniteOr(profile.CycleProfileX, 0.50f), 0f, 1f);
             profile.CycleProfileY = Math.Clamp(FiniteOr(profile.CycleProfileY, 0.08f), 0f, 1f);
             profile.Overrides ??= new List<ControlLayoutOverride>();
@@ -361,6 +407,27 @@ public static class LayoutProfileStore
         }
     }
 
+    public static List<string> NormalizeLinkedMods(IEnumerable<string>? mods)
+    {
+        var result = new List<string>();
+        if (mods == null)
+            return result;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string? mod in mods)
+        {
+            if (string.IsNullOrWhiteSpace(mod))
+                continue;
+
+            string trimmed = mod.Trim();
+            if (seen.Add(trimmed))
+                result.Add(trimmed);
+        }
+
+        result.Sort(StringComparer.Ordinal);
+        return result;
+    }
+
     public static void NormalizeCustomButton(CustomKeybindButtonSpec btn)
     {
         static float FiniteOr(float value, float fallback) => float.IsFinite(value) ? value : fallback;
@@ -373,6 +440,14 @@ public static class LayoutProfileStore
         btn.ModName ??= string.Empty;
         btn.KeybindName ??= string.Empty;
         btn.VanillaIconId = btn.VanillaIconId < 0 ? 0 : btn.VanillaIconId;
+        btn.IconKey = ParsedIconKey.NormalizeOrNull(btn.IconKey);
+        if (btn.Initials != null)
+        {
+            string trimmedInitials = btn.Initials.Trim();
+            btn.Initials = trimmedInitials.Length == 0
+                ? string.Empty
+                : (trimmedInitials.Length > 4 ? trimmedInitials.Substring(0, 4) : trimmedInitials);
+        }
         btn.ColorHex = TryParseHexColor(btn.ColorHex, out _, out _, out _)
             ? btn.ColorHex!.Trim()
             : "#D7E1F0";

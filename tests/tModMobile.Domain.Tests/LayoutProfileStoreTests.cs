@@ -297,4 +297,113 @@ public class LayoutProfileStoreTests
         Assert.Contains("a", customConflicts);
         Assert.Contains("b", customConflicts);
     }
+
+    [Fact]
+    public void LegacyJsonWithoutNewPhase7Fields_LoadsWithSafeDefaults()
+    {
+        const string legacyJson = """
+        {
+          "activeIndex": 0,
+          "profiles": [
+            {
+              "name": "Legado",
+              "snapToGrid": false,
+              "gridSizePx": 32,
+              "customButtons": [
+                {
+                  "id": "legacy1",
+                  "modName": "Vanilla",
+                  "keybindName": "Jump",
+                  "label": "JMP",
+                  "vanillaIconId": 100
+                }
+              ]
+            }
+          ]
+        }
+        """;
+
+        Assert.True(LayoutProfileStore.TryDeserialize(legacyJson, out LayoutProfileCollection col, out LayoutLoadStatus status));
+        Assert.Equal(LayoutLoadStatus.Loaded, status);
+        LayoutProfile p = col.ActiveProfile;
+        Assert.Equal("Legado", p.Name);
+        Assert.True(p.ShowGrid);
+        Assert.False(p.SnapToGrid);
+        Assert.Equal(32, p.GridSizePx);
+        Assert.Equal(ProfileScope.Global, p.Scope);
+        Assert.Empty(p.LinkedMods);
+
+        CustomKeybindButtonSpec btn = Assert.Single(p.CustomButtons);
+        Assert.Equal(100, btn.VanillaIconId);
+        Assert.Null(btn.IconKey);
+        Assert.Null(btn.Initials);
+    }
+
+    [Fact]
+    public void Validate_NormalizesScopeLinkedModsIconKeyAndInitials()
+    {
+        var col = new LayoutProfileCollection
+        {
+            ActiveIndex = 0,
+            Profiles =
+            {
+                new LayoutProfile
+                {
+                    Name = "EmptyPack",
+                    Scope = ProfileScope.Modpack,
+                    LinkedMods = { "   ", "" }
+                },
+                new LayoutProfile
+                {
+                    Name = "RealPack",
+                    Scope = ProfileScope.Modpack,
+                    LinkedMods = { "ZMod", "  AMod  ", "ZMod", "" },
+                    ShowGrid = false,
+                    CustomButtons =
+                    {
+                        new CustomKeybindButtonSpec { IconKey = "item:../bad", Initials = "abcdef" },
+                        new CustomKeybindButtonSpec { IconKey = "item:CalamityMod/Muramasa", Initials = "" }
+                    }
+                }
+            }
+        };
+
+        LayoutProfileStore.Validate(col);
+
+        Assert.Equal(ProfileScope.Global, col.Profiles[0].Scope);
+        Assert.Empty(col.Profiles[0].LinkedMods);
+
+        Assert.Equal(ProfileScope.Modpack, col.Profiles[1].Scope);
+        Assert.Equal(new[] { "AMod", "ZMod" }, col.Profiles[1].LinkedMods);
+        Assert.False(col.Profiles[1].ShowGrid);
+        Assert.Null(col.Profiles[1].CustomButtons[0].IconKey);
+        Assert.Equal("abcd", col.Profiles[1].CustomButtons[0].Initials);
+        Assert.Equal("item:CalamityMod/Muramasa", col.Profiles[1].CustomButtons[1].IconKey);
+        Assert.Equal(string.Empty, col.Profiles[1].CustomButtons[1].Initials);
+    }
+
+    [Fact]
+    public void DuplicateProfile_And_DeleteProfile_MaintainValidActiveIndex()
+    {
+        LayoutProfileCollection col = LayoutProfileStore.CreateDefaultCollection();
+        col.ActiveIndex = 1;
+        col.ActiveProfile.ShowGrid = false;
+
+        LayoutProfile dup = col.DuplicateProfile(1);
+        Assert.Equal("Construção (Cópia)", dup.Name);
+        Assert.False(dup.ShowGrid);
+        Assert.Equal(5, col.Profiles.Count);
+        Assert.Equal(4, col.ActiveIndex);
+
+        Assert.True(col.DeleteProfile(4));
+        Assert.Equal(4, col.Profiles.Count);
+        Assert.Equal(3, col.ActiveIndex);
+
+        Assert.True(col.DeleteProfile(0));
+        Assert.True(col.DeleteProfile(0));
+        Assert.True(col.DeleteProfile(0));
+        Assert.Single(col.Profiles);
+        Assert.False(col.DeleteProfile(0));
+        Assert.Single(col.Profiles);
+    }
 }
