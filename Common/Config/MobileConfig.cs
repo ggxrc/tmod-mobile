@@ -43,7 +43,7 @@ public class MobileConfig : ModConfig
     [DefaultValue(false)]
     public bool ShowDiagnosticOverlay { get; set; } = false;
 
-    [Header("Controles & Mira")]
+    [Header("Controles")]
     [DefaultValue(0.65f)]
     [Range(0.2f, 1.0f)]
     [Increment(0.05f)]
@@ -73,13 +73,13 @@ public class MobileConfig : ModConfig
     [DefaultValue(false)]
     public bool ShowZoomButtons { get; set; } = false;
 
-    [Header("Editor de Layout")]
+    [Header("Editor")]
     [Newtonsoft.Json.JsonIgnore]
     [ShowDespiteJsonIgnore]
     [CustomModConfigItem(typeof(Core.Editor.OpenLayoutEditorConfigElement))]
     public bool OpenLayoutEditor { get; set; } = false;
 
-    [Header("Gestos de UI & Margens")]
+    [Header("Gestos")]
     [DefaultValue(450)]
     [Range(200, 1000)]
     public int LongPressMs { get; set; } = 450;

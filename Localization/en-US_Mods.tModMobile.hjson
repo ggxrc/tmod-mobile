@@ -1,0 +1,10 @@
+Configs: {
+	MobileConfig: {
+		Headers: {
+			Geral: General
+			Controles: Controls & Aim
+			Editor: Layout Editor
+			Gestos: UI Gestures & Margins
+		}
+	}
+}

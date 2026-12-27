@@ -557,6 +557,8 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static (int Width, int Height) GetLogicalScreenSize()
     {
+        if (PlayerInput.RealScreenWidth > 0 && PlayerInput.RealScreenHeight > 0)
+            return (PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
         if (Main.graphics?.GraphicsDevice?.Viewport is { Width: > 0, Height: > 0 } vp)
             return (vp.Width, vp.Height);
         return (Main.screenWidth, Main.screenHeight);
