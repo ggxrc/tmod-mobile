@@ -70,6 +70,7 @@ public sealed class UniversalModUiSystem : ModSystem
     private static bool _injectRightClickPulse;
     private static bool _injectLeftClickPulse;
     private static bool _imeLastFailed;
+    private static bool _shortcutBarCollapsed;
 
     public static bool ConsumePendingUiScroll(out float deltaUiPx, out Vector2 posUi)
     {
@@ -172,6 +173,7 @@ public sealed class UniversalModUiSystem : ModSystem
             return;
 
         MobileHudSystem.ForceShowVirtualCursor = false;
+        _shortcutBarCollapsed = false;
         ResetContext();
         TrySetSdlTextInput(active: false);
     }
@@ -913,26 +915,25 @@ public sealed class UniversalModUiSystem : ModSystem
             spriteBatch.DrawString(font, chatDisplay.Length > 0 ? chatDisplay : "_", new Vector2(inputBox.X + 8, inputBox.Y + 6), Color.White, 0f, Vector2.Zero, 0.78f, SpriteEffects.None, 0f);
         }
 
-        // PC Shortcut Bar (KB, ESC, and Dir/Shift/Alt/Ctrl when inventory is open)
+        // PC Shortcut Bar (collapse toggle, KB, ESC, Ed, and Dir/Shift/Alt/Ctrl when inventory is open)
+        Color goldAccent = new(0xF5, 0xC5, 0x42);
+        float borderScale = Math.Clamp(s * 0.7f, 0.55f, 1.0f);
         foreach (var btn in GetUiShortcutButtons())
         {
             Vector2 labelSize = font.MeasureString(btn.Label) * textScale;
             var labelPos = new Vector2(
                 MathF.Round(btn.Rect.X + (btn.Rect.Width - labelSize.X) * 0.5f),
                 MathF.Round(btn.Rect.Y + (btn.Rect.Height - labelSize.Y) * 0.5f));
+            Color fillTint = btn.Active ? new Color(52, 46, 26, 245) : new Color(29, 37, 68, 240);
+            HudAtlas.DrawPanel(spriteBatch, btn.Rect, fillTint, borderScale: borderScale);
             if (btn.Active)
             {
-                AtlasRect gold = HudAtlasMap.BadgePillGold;
-                var goldSrc = new Rectangle(gold.X, gold.Y, gold.Width, gold.Height);
-                spriteBatch.Draw(atlas, btn.Rect, goldSrc, Color.White);
-                spriteBatch.Draw(atlas, btn.Rect, borderSrc, Color.Gold);
-                spriteBatch.DrawString(font, btn.Label, labelPos, Color.Gold, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
+                spriteBatch.Draw(atlas, btn.Rect, borderSrc, goldAccent);
+                HudAtlas.DrawLabel(spriteBatch, font, btn.Label, labelPos, goldAccent, textScale, outline: true);
             }
             else
             {
-                spriteBatch.Draw(atlas, btn.Rect, src, new Color(24, 34, 58, 235));
-                spriteBatch.Draw(atlas, btn.Rect, borderSrc, new Color(215, 225, 240, 210));
-                spriteBatch.DrawString(font, btn.Label, labelPos, Color.White, 0f, Vector2.Zero, textScale, SpriteEffects.None, 0f);
+                HudAtlas.DrawLabel(spriteBatch, font, btn.Label, labelPos, Color.White, textScale, outline: true);
             }
         }
 
@@ -967,13 +968,14 @@ public sealed class UniversalModUiSystem : ModSystem
 
     private static List<(string Id, string Label, Rectangle Rect, bool Active, Action OnClick)> GetUiShortcutButtons()
     {
-        var list = new List<(string, string, Rectangle, bool, Action)>(6);
+        var list = new List<(string, string, Rectangle, bool, Action)>(8);
         bool showKb = !TouchEngineSystem.HudBridge.IsGameplayHudVisible || _imeLastFailed;
         bool showEsc = !TouchEngineSystem.HudBridge.IsGameplayHudVisible &&
                        !(Main.gameMenu && Main.menuMode == 0 && Main.MenuUI?.CurrentState == null);
         bool showInvMods = !Main.gameMenu && Main.playerInventory;
+        bool showEd = !Main.gameMenu;
 
-        if (!showKb && !showEsc && !showInvMods)
+        if (!showKb && !showEsc && !showInvMods && !showEd)
             return list;
 
         RectF safe = TouchEngineSystem.CurrentSafeArea;
@@ -985,17 +987,23 @@ public sealed class UniversalModUiSystem : ModSystem
 
         void AddRight(string id, string label, int baseWidth, bool active, Action onClick)
         {
-            int w = Math.Max(44, (int)MathF.Round(baseWidth * s));
+            int w = Math.Max(36, (int)MathF.Round(baseWidth * s));
             RectF clamped = SafeAreaViewportAdapter.ClampActionBar(new RectF(right - w, y, w, h), safe);
             var rect = new Rectangle((int)clamped.X, (int)clamped.Y, (int)clamped.Width, (int)clamped.Height);
             list.Add((id, label, rect, active, onClick));
             right = rect.X - gap;
         }
 
+        AddRight("collapse", _shortcutBarCollapsed ? "«" : "»", 36, false, () => _shortcutBarCollapsed = !_shortcutBarCollapsed);
+        if (_shortcutBarCollapsed)
+            return list;
+
         if (showKb)
             AddRight("kb", "KB", 54, ImeDebouncer.IsTextInputActive, ToggleVirtualKeyboardManual);
         if (showEsc)
             AddRight("esc", "ESC", 58, false, ExecuteEscapeShortcut);
+        if (showEd)
+            AddRight("ed", "Ed", 48, false, OpenLayoutEditorFromShortcut);
         if (showInvMods)
         {
             AddRight("dir", "Dir", 54, _modRightClickActive, () => _modRightClickActive = !_modRightClickActive);
@@ -1007,6 +1015,19 @@ public sealed class UniversalModUiSystem : ModSystem
         }
 
         return list;
+    }
+
+    private static void OpenLayoutEditorFromShortcut()
+    {
+        if (!Main.gameMenu)
+        {
+            Main.playerInventory = false;
+            Main.ingameOptionsWindow = false;
+            if (Main.InGameUI?.CurrentState != null)
+                IngameFancyUI.Close();
+        }
+
+        Core.Editor.TouchControlsEditorSystem.OpenEditor();
     }
 
     private static void ExecuteEscapeShortcut()
