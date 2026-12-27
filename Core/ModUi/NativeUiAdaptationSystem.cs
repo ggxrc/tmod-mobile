@@ -59,10 +59,6 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         typeof(Main).GetMethod("HandleNews", BindingFlags.Static | BindingFlags.NonPublic);
     private static readonly FieldInfo? MainNewsTextField =
         typeof(Main).GetField("newsText", BindingFlags.Static | BindingFlags.NonPublic);
-    private static readonly MethodInfo? UiTextPanelStringDrawSelfMethod =
-        typeof(UITextPanel<string>).GetMethod("DrawSelf", BindingFlags.Instance | BindingFlags.NonPublic);
-    private static readonly MethodInfo? UiTextPanelLocalizedDrawSelfMethod =
-        typeof(UITextPanel<LocalizedText>).GetMethod("DrawSelf", BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo? UiTextPanelStringScaleField =
         typeof(UITextPanel<string>).GetField("_textScale", BindingFlags.Instance | BindingFlags.NonPublic);
     private static readonly FieldInfo? UiTextPanelStringSizeField =
@@ -138,10 +134,6 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             MonoModHooks.Modify(MainDrawVersionNumberMethod, OnDrawVersionNumberIl);
         if (MainHandleNewsMethod != null)
             MonoModHooks.Modify(MainHandleNewsMethod, OnHandleNewsIl);
-        if (UiTextPanelStringDrawSelfMethod != null)
-            MonoModHooks.Add(UiTextPanelStringDrawSelfMethod, (Action<Action<UITextPanel<string>, SpriteBatch>, UITextPanel<string>, SpriteBatch>)OnUiTextPanelStringDrawSelf);
-        if (UiTextPanelLocalizedDrawSelfMethod != null)
-            MonoModHooks.Add(UiTextPanelLocalizedDrawSelfMethod, (Action<Action<UITextPanel<LocalizedText>, SpriteBatch>, UITextPanel<LocalizedText>, SpriteBatch>)OnUiTextPanelLocalizedDrawSelf);
 
         On_Main.SetDisplayMode += OnSetDisplayMode;
         On_Main.PreDrawMenu += OnPreDrawMenu;
@@ -399,7 +391,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
     }
 
     private static float ScaleMainMenuLogo(float rawLogoScale) =>
-        NativeUiScaleMath.ScaleMainMenuLogo(rawLogoScale, !Main.dedServ && ModContent.GetInstance<MobileConfig>().Enabled);
+        NativeUiScaleMath.ScaleMainMenuLogo(rawLogoScale, !Main.dedServ && ModContent.GetInstance<MobileConfig>() is { Enabled: true });
 
     private static void OnDrawMenuIl(ILContext il)
     {
@@ -473,9 +465,10 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static MainMenuFooterLayout ComputeCurrentMainMenuFooterLayout(float themeRawW, float themeRawH)
     {
-        DynamicSpriteFont font = FontAssets.MouseText.Value;
         float sw = MathF.Max(1f, Main.screenWidth);
         float sh = MathF.Max(1f, Main.screenHeight);
+        if (FontAssets.MouseText?.Value is not { } font)
+            return MainMenuFooterLayoutMath.Compute(sw, sh, 0f, themeRawW, themeRawH, 260f, 24f, 260f, 24f);
 
         string supportMsg = Language.GetTextValue("tModLoader.PatreonSupport");
         float leftW = 10f + font.MeasureString(ModLoader.versionedName ?? string.Empty).X;
@@ -530,7 +523,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static Rectangle AdjustMenuSwapRect(Rectangle raw)
     {
-        if (Main.dedServ || !ModContent.GetInstance<MobileConfig>().Enabled || raw.Width <= 0 || raw.Height <= 0)
+        if (Main.dedServ || ModContent.GetInstance<MobileConfig>() is not { Enabled: true } || raw.Width <= 0 || raw.Height <= 0)
         {
             _lastMenuSwapScale = 1f;
             _lastMenuSwapMaxWidth = float.PositiveInfinity;
@@ -559,7 +552,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         float maxWidth,
         float spread)
     {
-        if (Main.dedServ || !ModContent.GetInstance<MobileConfig>().Enabled)
+        if (Main.dedServ || ModContent.GetInstance<MobileConfig>() is not { Enabled: true })
             return ChatManager.DrawColorCodedStringWithShadow(sb, font, text, position, baseColor, rotation, origin, baseScale, maxWidth, spread);
 
         Vector2 scaled = baseScale * _lastMenuSwapScale;
@@ -597,7 +590,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static float ComputeSwitchVersionScale()
     {
-        if (Main.dedServ || !ModContent.GetInstance<MobileConfig>().Enabled)
+        if (Main.dedServ || ModContent.GetInstance<MobileConfig>() is not { Enabled: true })
             return 1.2f;
 
         return ComputeCurrentMainMenuFooterLayout(260f, 24f).SwitchVersionScale;
@@ -622,7 +615,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static float ComputeNewsScale()
     {
-        if (Main.dedServ || !ModContent.GetInstance<MobileConfig>().Enabled)
+        if (Main.dedServ || ModContent.GetInstance<MobileConfig>() is not { Enabled: true })
             return 1.2f;
 
         return ComputeCurrentMainMenuFooterLayout(260f, 24f).NewsScale;
@@ -630,55 +623,47 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static float ComputeNewsBottomOffset()
     {
-        if (Main.dedServ || !ModContent.GetInstance<MobileConfig>().Enabled)
+        if (Main.dedServ || ModContent.GetInstance<MobileConfig>() is not { Enabled: true })
             return 38f;
 
         return ComputeCurrentMainMenuFooterLayout(260f, 24f).NewsBottomOffset;
     }
 
-    private static void OnUiTextPanelStringDrawSelf(Action<UITextPanel<string>, SpriteBatch> orig, UITextPanel<string> self, SpriteBatch spriteBatch) =>
-        DrawFittedTextPanel(orig, self, spriteBatch, UiTextPanelStringScaleField, UiTextPanelStringSizeField);
-
-    private static void OnUiTextPanelLocalizedDrawSelf(Action<UITextPanel<LocalizedText>, SpriteBatch> orig, UITextPanel<LocalizedText> self, SpriteBatch spriteBatch) =>
-        DrawFittedTextPanel(orig, self, spriteBatch, UiTextPanelLocalizedScaleField, UiTextPanelLocalizedSizeField);
-
-    private static void DrawFittedTextPanel<T>(
-        Action<UITextPanel<T>, SpriteBatch> orig,
-        UITextPanel<T> self,
-        SpriteBatch spriteBatch,
-        FieldInfo? scaleField,
-        FieldInfo? sizeField)
+    private static void FitOverflowingTextPanels(
+        UIElement root,
+        ref List<(UIElement Panel, FieldInfo ScaleField, FieldInfo SizeField, float OrigScale, Vector2 OrigSize)>? fitted)
     {
-        if (Main.dedServ ||
-            !ModContent.GetInstance<MobileConfig>().Enabled ||
-            scaleField == null ||
-            sizeField == null)
+        FieldInfo? scaleField = null;
+        FieldInfo? sizeField = null;
+        if (root is UITextPanel<string>)
         {
-            orig(self, spriteBatch);
-            return;
+            scaleField = UiTextPanelStringScaleField;
+            sizeField = UiTextPanelStringSizeField;
+        }
+        else if (root is UITextPanel<LocalizedText>)
+        {
+            scaleField = UiTextPanelLocalizedScaleField;
+            sizeField = UiTextPanelLocalizedSizeField;
         }
 
-        CalculatedStyle inner = self.GetInnerDimensions();
-        object? rawScale = scaleField.GetValue(self);
-        object? rawSize = sizeField.GetValue(self);
-        if (inner.Width <= 8f || rawScale is not float origScale || rawSize is not Vector2 origSize || origSize.X <= inner.Width)
+        if (scaleField != null && sizeField != null)
         {
-            orig(self, spriteBatch);
-            return;
+            CalculatedStyle inner = root.GetInnerDimensions();
+            if (inner.Width > 8f &&
+                scaleField.GetValue(root) is float origScale &&
+                sizeField.GetValue(root) is Vector2 origSize &&
+                origSize.X > inner.Width)
+            {
+                float ratio = MathF.Max(0.45f, (inner.Width - 2f) / origSize.X);
+                fitted ??= new List<(UIElement, FieldInfo, FieldInfo, float, Vector2)>();
+                fitted.Add((root, scaleField, sizeField, origScale, origSize));
+                scaleField.SetValue(root, origScale * ratio);
+                sizeField.SetValue(root, origSize * ratio);
+            }
         }
 
-        float ratio = MathF.Max(0.45f, (inner.Width - 2f) / origSize.X);
-        scaleField.SetValue(self, origScale * ratio);
-        sizeField.SetValue(self, origSize * ratio);
-        try
-        {
-            orig(self, spriteBatch);
-        }
-        finally
-        {
-            scaleField.SetValue(self, origScale);
-            sizeField.SetValue(self, origSize);
-        }
+        foreach (UIElement child in root.Children)
+            FitOverflowingTextPanels(child, ref fitted);
     }
 
     private static void OnConfigElementDrawSelfIl(ILContext il)
@@ -712,7 +697,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         float spread,
         object element)
     {
-        if (Main.dedServ || !ModContent.GetInstance<MobileConfig>().Enabled)
+        if (Main.dedServ || ModContent.GetInstance<MobileConfig>() is not { Enabled: true })
             return ChatManager.DrawColorCodedStringWithShadow(sb, font, text, pos, color, rotation, origin, baseScale, maxWidth, spread);
 
         float reserve = 0f;
@@ -900,10 +885,34 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static void OnUserInterfaceDraw(On_UserInterface.orig_Draw orig, UserInterface self, SpriteBatch spriteBatch, GameTime time)
     {
-        if (!Main.dedServ)
-            EnsureStateAdaptedAndSized(self);
+        if (Main.dedServ)
+        {
+            orig(self, spriteBatch, time);
+            return;
+        }
 
-        orig(self, spriteBatch, time);
+        EnsureStateAdaptedAndSized(self);
+
+        List<(UIElement Panel, FieldInfo ScaleField, FieldInfo SizeField, float OrigScale, Vector2 OrigSize)>? fitted = null;
+        if (self.CurrentState != null && ModContent.GetInstance<MobileConfig>() is { Enabled: true })
+            FitOverflowingTextPanels(self.CurrentState, ref fitted);
+
+        try
+        {
+            orig(self, spriteBatch, time);
+        }
+        finally
+        {
+            if (fitted != null)
+            {
+                for (int i = 0; i < fitted.Count; i++)
+                {
+                    var (panel, scaleField, sizeField, origScale, origSize) = fitted[i];
+                    scaleField.SetValue(panel, origScale);
+                    sizeField.SetValue(panel, origSize);
+                }
+            }
+        }
     }
 
     private static void ConsumeTouchClickEdgesAfterDraw()
