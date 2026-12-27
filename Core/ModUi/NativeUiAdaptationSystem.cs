@@ -47,6 +47,13 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         public StyleDimension OrigMaxWidth;
         public StyleDimension OrigTop;
         public StyleDimension OrigHeight;
+        public StyleDimension OrigLeft;
+        public float OrigHAlign;
+        public float OrigVAlign;
+        public float OrigMarginLeft;
+        public float OrigMarginRight;
+        public float OrigMarginTop;
+        public float OrigMarginBottom;
         public readonly List<(UIScrollbar Bar, StyleDimension OrigWidth)> Scrollbars = new();
         public readonly List<(UIElement Button, StyleDimension OrigTop, StyleDimension OrigHeight)> BottomButtons = new();
     }
@@ -367,6 +374,13 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             backup.OrigMaxWidth = rootContainer.MaxWidth;
             backup.OrigTop = rootContainer.Top;
             backup.OrigHeight = rootContainer.Height;
+            backup.OrigLeft = rootContainer.Left;
+            backup.OrigHAlign = rootContainer.HAlign;
+            backup.OrigVAlign = rootContainer.VAlign;
+            backup.OrigMarginLeft = rootContainer.MarginLeft;
+            backup.OrigMarginRight = rootContainer.MarginRight;
+            backup.OrigMarginTop = rootContainer.MarginTop;
+            backup.OrigMarginBottom = rootContainer.MarginBottom;
         }
 
         foreach (UIScrollbar bar in scrollbars)
@@ -388,12 +402,33 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         NativePanelLayoutSpec spec = NativeUiPanelLayoutPolicy.ResolveForState(state.GetType().Name);
         if (backup.RootContainer is { } container)
         {
+            var (origW, origH) = GetLogicalScreenSize();
+            float uiScale = Main.UIScale > 0.01f ? Main.UIScale : 1f;
+            RectF safe = TouchEngineSystem.CurrentSafeArea;
+            float safeLeftUi = MathF.Max(0f, safe.X / uiScale);
+            float safeRightUi = MathF.Max(0f, (origW - safe.Right) / uiScale);
+            float safeTopUi = MathF.Max(0f, safe.Y / uiScale);
+            float safeBottomUi = MathF.Max(0f, (origH - safe.Bottom) / uiScale);
+            float safeWidthUi = MathF.Max(100f, safe.Width / uiScale);
+
+            float maxUsableWidth = MathF.Max(100f, MathF.Min(spec.MaxWidthPx, safeWidthUi - MathF.Max(safeLeftUi, safeRightUi) * 0.25f));
+            var (topInset, totalVertInset) = NativeUiPanelLayoutPolicy.ComputeCenteredVerticalInsets(spec.MaxTopPx, safeTopUi, safeBottomUi);
+
+            container.HAlign = 0.5f;
+            container.VAlign = 0.5f;
+            container.Left.Set(0f, 0f);
+            container.Top.Set(0f, 0f);
+            container.MarginLeft = 0f;
+            container.MarginRight = 0f;
+            container.MarginTop = 0f;
+            container.MarginBottom = 0f;
             container.Width.Set(0f, spec.WidthPercent);
-            container.MaxWidth.Set(spec.MaxWidthPx, 0f);
-            if (container.Top.Pixels > spec.MaxTopPx)
-                container.Top.Set(spec.MaxTopPx, container.Top.Percent);
-            if (container.Height.Percent >= 0.95f && container.Height.Pixels < -spec.MaxHeightInsetPx)
-                container.Height.Set(-spec.MaxHeightInsetPx, container.Height.Percent);
+            container.MaxWidth.Set(maxUsableWidth, 0f);
+
+            if (container.Height.Percent >= 0.90f)
+                container.Height.Set(-totalVertInset, 1f);
+            else if (container.MaxHeight.Pixels > 0f)
+                container.MaxHeight.Set(MathF.Min(container.MaxHeight.Pixels, MathF.Max(120f, (origH / uiScale) - topInset * 2f)), 0f);
         }
 
         for (int i = 0; i < backup.Scrollbars.Count; i++)
@@ -418,6 +453,13 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             container.MaxWidth = backup.OrigMaxWidth;
             container.Top = backup.OrigTop;
             container.Height = backup.OrigHeight;
+            container.Left = backup.OrigLeft;
+            container.HAlign = backup.OrigHAlign;
+            container.VAlign = backup.OrigVAlign;
+            container.MarginLeft = backup.OrigMarginLeft;
+            container.MarginRight = backup.OrigMarginRight;
+            container.MarginTop = backup.OrigMarginTop;
+            container.MarginBottom = backup.OrigMarginBottom;
         }
 
         for (int i = 0; i < backup.Scrollbars.Count; i++)
@@ -435,8 +477,14 @@ public sealed class NativeUiAdaptationSystem : ModSystem
     {
         foreach (UIElement child in state.Children)
         {
-            if (MathF.Abs(child.HAlign - 0.5f) < 0.05f &&
-                (isKnownState || (child.MaxWidth.Pixels >= 400f && child.MaxWidth.Pixels <= 1000f)))
+            if (NativeUiPanelLayoutPolicy.IsCenteredModalCandidate(
+                    isKnownState,
+                    child.HAlign,
+                    child.VAlign,
+                    child.MaxWidth.Pixels,
+                    child.Width.Pixels,
+                    child.Width.Percent,
+                    child.Height.Percent))
             {
                 return child;
             }

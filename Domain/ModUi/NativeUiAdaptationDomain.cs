@@ -137,11 +137,53 @@ public static class NativeUiPanelLayoutPolicy
 {
     public static NativePanelLayoutSpec ResolveForState(string stateTypeName) => stateTypeName switch
     {
-        "UICharacterSelect" or "UIWorldSelect" => new(0.96f, 2200f, 64f, 74f, true, false),
-        "UIModConfig" or "UIModConfigList" => new(0.94f, 2000f, 78f, 90f, true, true),
-        "UICharacterCreation" or "UIWorldCreation" => new(0.92f, 1100f, 72f, 84f, true, false),
-        _ => new(0.92f, 1900f, 84f, 96f, true, false)
+        "UICharacterSelect" or "UIWorldSelect" => new(0.96f, 2200f, 36f, 72f, true, false),
+        "UIModConfig" or "UIModConfigList" => new(0.94f, 2000f, 44f, 88f, true, true),
+        "UICharacterCreation" or "UIWorldCreation" => new(0.92f, 1100f, 40f, 80f, true, false),
+        _ => new(0.92f, 1900f, 48f, 96f, true, false)
     };
+
+    public static (float TopInsetPx, float TotalHeightInsetPx) ComputeCenteredVerticalInsets(
+        float minMarginPx,
+        float safeTopPx,
+        float safeBottomPx)
+    {
+        float min = float.IsFinite(minMarginPx) && minMarginPx > 0f ? minMarginPx : 0f;
+        float top = float.IsFinite(safeTopPx) && safeTopPx > 0f ? safeTopPx : 0f;
+        float bottom = float.IsFinite(safeBottomPx) && safeBottomPx > 0f ? safeBottomPx : 0f;
+        float margin = MathF.Max(min, MathF.Max(top, bottom));
+        return (margin, margin * 2f);
+    }
+
+    public static bool IsCenteredModalCandidate(
+        bool isKnownState,
+        float hAlign,
+        float vAlign,
+        float maxWidthPx,
+        float widthPx,
+        float widthPercent,
+        float heightPercent)
+    {
+        if (!float.IsFinite(hAlign) || !float.IsFinite(vAlign))
+            return false;
+
+        if (hAlign <= 0.15f || hAlign >= 0.85f)
+            return false;
+
+        if ((vAlign <= 0.15f || vAlign >= 0.85f) && heightPercent < 0.5f)
+            return false;
+
+        if (MathF.Abs(hAlign - 0.5f) >= 0.05f)
+            return false;
+
+        if (isKnownState)
+            return true;
+
+        float maxW = float.IsFinite(maxWidthPx) ? maxWidthPx : 0f;
+        float wPx = float.IsFinite(widthPx) ? widthPx : 0f;
+        float wPct = float.IsFinite(widthPercent) ? widthPercent : 0f;
+        return maxW >= 400f || wPx >= 360f || wPct >= 0.5f;
+    }
 }
 
 public sealed class InventoryScrollAccumulator

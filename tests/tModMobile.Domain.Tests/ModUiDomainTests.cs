@@ -435,6 +435,47 @@ public class ModUiDomainTests
         Assert.True(charSel.WidthPercent >= 0.95f && charSel.MaxWidthPx >= 2000f);
         Assert.True(modCfg.EnlargeBottomButtons && modCfg.WidenScrollbars);
         Assert.True(generic.WidthPercent >= 0.90f && generic.WidenScrollbars);
+
+        // BUG-20: vertical insets must be symmetric (top margin == bottom margin)
+        Assert.Equal(charSel.MaxTopPx * 2f, charSel.MaxHeightInsetPx);
+        Assert.Equal(modCfg.MaxTopPx * 2f, modCfg.MaxHeightInsetPx);
+        Assert.Equal(generic.MaxTopPx * 2f, generic.MaxHeightInsetPx);
+    }
+
+    [Fact]
+    public void NativeUiPanelLayoutPolicy_ComputeCenteredVerticalInsets_IsSymmetricAndGuardsNaN()
+    {
+        var (top1, total1) = NativeUiPanelLayoutPolicy.ComputeCenteredVerticalInsets(40f, 18f, 62f);
+        Assert.Equal(62f, top1);
+        Assert.Equal(124f, total1);
+
+        var (top2, total2) = NativeUiPanelLayoutPolicy.ComputeCenteredVerticalInsets(40f, 10f, 12f);
+        Assert.Equal(40f, top2);
+        Assert.Equal(80f, total2);
+
+        var (topNan, totalNan) = NativeUiPanelLayoutPolicy.ComputeCenteredVerticalInsets(float.NaN, -10f, float.PositiveInfinity);
+        Assert.Equal(0f, topNan);
+        Assert.Equal(0f, totalNan);
+    }
+
+    [Fact]
+    public void NativeUiPanelLayoutPolicy_IsCenteredModalCandidate_AcceptsCenteredModalsAndRejectsCorners()
+    {
+        // Known state centered container accepted
+        Assert.True(NativeUiPanelLayoutPolicy.IsCenteredModalCandidate(
+            isKnownState: true, hAlign: 0.5f, vAlign: 0.5f, maxWidthPx: 0f, widthPx: 0f, widthPercent: 0.8f, heightPercent: 0.8f));
+
+        // Mod ConfigurationState-style modal with widthPercent = 0.7f and no explicit MaxWidth accepted
+        Assert.True(NativeUiPanelLayoutPolicy.IsCenteredModalCandidate(
+            isKnownState: false, hAlign: 0.5f, vAlign: 0.5f, maxWidthPx: 0f, widthPx: 0f, widthPercent: 0.7f, heightPercent: 0.7f));
+
+        // Corner/side-anchored panels explicitly rejected
+        Assert.False(NativeUiPanelLayoutPolicy.IsCenteredModalCandidate(
+            isKnownState: false, hAlign: 0f, vAlign: 0.5f, maxWidthPx: 600f, widthPx: 400f, widthPercent: 0.5f, heightPercent: 0.6f));
+        Assert.False(NativeUiPanelLayoutPolicy.IsCenteredModalCandidate(
+            isKnownState: false, hAlign: 1f, vAlign: 0.5f, maxWidthPx: 600f, widthPx: 400f, widthPercent: 0.5f, heightPercent: 0.6f));
+        Assert.False(NativeUiPanelLayoutPolicy.IsCenteredModalCandidate(
+            isKnownState: false, hAlign: 0.5f, vAlign: 0f, maxWidthPx: 600f, widthPx: 400f, widthPercent: 0.6f, heightPercent: 0.2f));
     }
 
     [Fact]
