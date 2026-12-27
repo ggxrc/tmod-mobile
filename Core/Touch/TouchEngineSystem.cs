@@ -183,6 +183,13 @@ public sealed class TouchEngineSystem : ModSystem
 
             PointF screenPos = CoordinateMapper.NormToScreen(touchEvent.NormX, touchEvent.NormY, w, h);
 
+            if (Main.hideUI && !Main.gameMenu && !TouchControlsEditorSystem.IsEditorOpen)
+            {
+                if (touchEvent.Phase == TouchPhase.Up)
+                    Main.hideUI = false;
+                continue;
+            }
+
             if (!Router.TryRoute(touchEvent, screenPos, ResolveTouchTarget, out ActiveFinger routed))
                 continue;
 

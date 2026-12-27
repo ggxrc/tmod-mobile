@@ -1008,6 +1008,8 @@ public sealed class UniversalModUiSystem : ModSystem
             AddRight("esc", "ESC", 58, false, ExecuteEscapeShortcut);
         if (showEd)
             AddRight("ed", "Ed", 48, false, OpenLayoutEditorFromShortcut);
+        if (!Main.gameMenu)
+            AddRight("hud", "HUD", 58, Main.hideUI, () => Main.hideUI = !Main.hideUI);
         if (showInvMods)
         {
             AddRight("dir", "Dir", 54, _modRightClickActive, () => _modRightClickActive = !_modRightClickActive);
