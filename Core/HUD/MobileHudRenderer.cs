@@ -8,6 +8,7 @@ using ReLogic.Graphics;
 using Terraria;
 using Terraria.GameContent;
 using Terraria.ID;
+using Terraria.ModLoader;
 using tModMobile.Common.Config;
 using tModMobile.Core.Assets;
 using tModMobile.Core.Editor;
@@ -194,44 +195,134 @@ public static class MobileHudRenderer
         CustomButtonLayout btn,
         float labelScale,
         bool isSelected,
-        bool isConflicting)
+        bool isConflicting,
+        bool isInactiveMod = false)
     {
         CustomKeybindButtonSpec spec = btn.Spec;
         Rectangle rect = ToRect(btn.VisualRect);
-        bool available = ModKeybindBridge.IsKeybindAvailable(spec.ModName, spec.KeybindName);
+        bool available = !isInactiveMod && ModKeybindBridge.IsKeybindAvailable(spec.ModName, spec.KeybindName);
         float baseAlpha = Math.Clamp(float.IsFinite(spec.Opacity) ? spec.Opacity : 0.85f, 0.1f, 1.0f);
         float alpha = available ? baseAlpha : baseAlpha * GhostAlphaRatio;
 
-        Color border = BorderColor;
+        Color accentColor = BorderColor;
         if (LayoutProfileStore.TryParseHexColor(spec.ColorHex, out byte r, out byte g, out byte b))
-            border = new Color(r, g, b);
+            accentColor = new Color(r, g, b);
 
-        if (isConflicting)
-            border = CooldownRed;
-        else if (isSelected)
-            border = GoldAccent;
+        Color border = (isConflicting || isInactiveMod)
+            ? CooldownRed
+            : (isSelected ? GoldAccent : accentColor);
 
-        float borderAlpha = (isSelected || isConflicting) ? 1.0f : MathF.Min(1f, alpha + 0.2f);
+        float borderAlpha = (isSelected || isConflicting || isInactiveMod) ? 1.0f : MathF.Min(1f, alpha + 0.2f);
         DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBase, rect, Color.White * alpha);
+
+        ParsedIconKey parsed = ParsedIconKey.ResolveEffective(spec.IconKey, spec.VanillaIconId);
+        Texture2D? iconTex = ResolveCustomIconTexture(parsed, out Rectangle iconSrc);
+
+        if (iconTex != null && iconSrc.Width > 0 && iconSrc.Height > 0)
+        {
+            // D-16: valid icon renders cleanly with NO overlaid text/initials.
+            float maxSide = MathF.Max(8f, MathF.Min(rect.Width, rect.Height) - 10f);
+            float fit = MathF.Min(maxSide / iconSrc.Width, maxSide / iconSrc.Height);
+            Vector2 origin = new(iconSrc.Width * 0.5f, iconSrc.Height * 0.5f);
+            spriteBatch.Draw(iconTex, new Vector2(rect.Center.X, rect.Center.Y), iconSrc, Color.White * alpha, 0f, origin, fit, SpriteEffects.None, 0f);
+        }
+        else
+        {
+            // Fallback: chosen background color + optional initials with automatic contrast.
+            int inset = Math.Max(3, Math.Min(rect.Width, rect.Height) / 8);
+            var coreRect = new Rectangle(rect.X + inset, rect.Y + inset, Math.Max(1, rect.Width - inset * 2), Math.Max(1, rect.Height - inset * 2));
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.WhitePixel, coreRect, accentColor * (alpha * 0.90f));
+
+            string initials = CustomButtonVisuals.ResolveInitials(spec.Initials, spec.Label, spec.KeybindName);
+            if (!string.IsNullOrEmpty(initials))
+            {
+                string fgHex = CustomButtonVisuals.PickContrastForegroundHex(spec.ColorHex);
+                Color fg = GlyphLight;
+                if (LayoutProfileStore.TryParseHexColor(fgHex, out byte fr, out byte fgg, out byte fb))
+                    fg = new Color(fr, fgg, fb);
+
+                float initScale = labelScale * 0.80f;
+                Vector2 measured = font.MeasureString(initials) * initScale;
+                float tx = rect.X + (rect.Width - measured.X) * 0.5f;
+                float ty = rect.Y + (rect.Height - measured.Y) * 0.5f;
+                HudAtlas.DrawLabel(spriteBatch, font, initials, new Vector2(tx, ty), fg * alpha, initScale, outline: false);
+            }
+        }
+
         DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBorder, rect, border * borderAlpha);
         if (isSelected)
             DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnGoldRing, rect, Color.White);
 
-        int itemCount = TextureAssets.Item?.Length ?? 0;
-        Texture2D? itemTex = LayoutProfileStore.IsValidVanillaIconId(spec.VanillaIconId, itemCount)
-            ? HudAtlas.GetItemTexture(spec.VanillaIconId)
-            : null;
-        if (itemTex != null)
+        if (isInactiveMod)
         {
-            DrawItemCentered(spriteBatch, itemTex, spec.VanillaIconId, rect, Math.Max(0.75f, labelScale), 1.0f, alpha);
-            return;
+            float badgeScale = Math.Max(0.45f, labelScale * 0.62f);
+            const string tag = "Inativo";
+            Vector2 tagSize = font.MeasureString(tag) * badgeScale;
+            var tagRect = CenteredRect(rect.Center.X, rect.Bottom + tagSize.Y * 0.5f + 2f, tagSize.X + 8f, tagSize.Y + 2f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePill, tagRect, CooldownRed * 0.88f);
+            HudAtlas.DrawLabel(spriteBatch, font, tag, new Vector2(tagRect.X + 4f, tagRect.Y + 1f), GlyphLight, badgeScale, outline: true);
+        }
+    }
+
+    private static Texture2D? ResolveCustomIconTexture(ParsedIconKey parsed, out Rectangle srcRect)
+    {
+        srcRect = default;
+        if (parsed.IsNone)
+            return null;
+
+        if (parsed.Kind == CustomIconKind.AtlasGlyph)
+        {
+            if (TouchControlsEditorSystem.TryGetAtlasGlyph(parsed.Name, out AtlasRect glyph))
+            {
+                srcRect = ToSourceRect(glyph);
+                return HudAtlas.Texture;
+            }
+            return null;
         }
 
-        string label = string.IsNullOrEmpty(spec.Label) ? spec.KeybindName : spec.Label;
-        Vector2 measured = font.MeasureString(label) * (labelScale * 0.72f);
-        float tx = rect.X + (rect.Width - measured.X) * 0.5f;
-        float ty = rect.Y + (rect.Height - measured.Y) * 0.5f;
-        HudAtlas.DrawLabel(spriteBatch, font, label, new Vector2(tx, ty), GlyphLight * alpha, labelScale * 0.72f, outline: true);
+        Texture2D? tex = null;
+        if (parsed.Kind == CustomIconKind.VanillaItem)
+        {
+            tex = HudAtlas.GetItemTexture(parsed.VanillaId);
+        }
+        else if (parsed.Kind == CustomIconKind.VanillaBuff)
+        {
+            if (TextureAssets.Buff != null && parsed.VanillaId > 0 && parsed.VanillaId < TextureAssets.Buff.Length)
+            {
+                Asset<Texture2D>? asset = TextureAssets.Buff[parsed.VanillaId];
+                if (asset != null && !asset.IsLoaded)
+                    Main.instance.LoadBuff(parsed.VanillaId);
+                asset = TextureAssets.Buff[parsed.VanillaId];
+                tex = TryGetLoadedAsset(asset);
+            }
+        }
+        else if (parsed.Kind == CustomIconKind.ModItem)
+        {
+            if (ModContent.TryFind<ModItem>($"{parsed.OwnerMod}/{parsed.Name}", out ModItem mi) &&
+                TextureAssets.Item != null && mi.Type > 0 && mi.Type < TextureAssets.Item.Length)
+            {
+                tex = HudAtlas.GetItemTexture(mi.Type);
+            }
+        }
+        else if (parsed.Kind == CustomIconKind.ModBuff)
+        {
+            if (ModContent.TryFind<ModBuff>($"{parsed.OwnerMod}/{parsed.Name}", out ModBuff mb) &&
+                TextureAssets.Buff != null && mb.Type > 0 && mb.Type < TextureAssets.Buff.Length)
+            {
+                Asset<Texture2D>? asset = TextureAssets.Buff[mb.Type];
+                if (asset != null && !asset.IsLoaded)
+                    Main.instance.LoadBuff(mb.Type);
+                asset = TextureAssets.Buff[mb.Type];
+                tex = TryGetLoadedAsset(asset);
+            }
+        }
+
+        if (tex == null || !(tex.Width <= 128 && tex.Height <= 128))
+            return null;
+
+        int side = Math.Min(tex.Width, tex.Height);
+        srcRect = new Rectangle(0, 0, side, side);
+        return tex;
     }
 
     public static void DrawPreview(
@@ -385,12 +476,14 @@ public static class MobileHudRenderer
                 HudAtlas.DrawLabel(spriteBatch, font, TouchControlsEditorSystem.ActiveProfileForHud.Name, new Vector2(cr.X + 8, cr.Y + 6), GlyphLight, labelScale * 0.85f, outline: true);
             }
 
+            HashSet<string> activeMods = TouchControlsEditorSystem.GetActiveModNames();
             for (int i = 0; i < applied.CustomButtons.Length; i++)
             {
                 CustomButtonLayout cb = applied.CustomButtons[i];
                 bool sel = string.Equals(selectedCustomId, cb.Spec.Id, StringComparison.Ordinal);
                 bool conf = customConflicts != null && customConflicts.Contains(cb.Spec.Id);
-                DrawCustomButton(spriteBatch, atlas, font, cb, labelScale, sel, conf);
+                bool inactiveMod = !ProfileMatcher.IsButtonModActive(cb.Spec.ModName, activeMods);
+                DrawCustomButton(spriteBatch, atlas, font, cb, labelScale, sel, conf, inactiveMod);
             }
         }
     }

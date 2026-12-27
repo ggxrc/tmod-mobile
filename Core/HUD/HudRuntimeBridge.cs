@@ -234,7 +234,12 @@ public sealed class HudRuntimeBridge
             config.ShowZoomButtons,
             _minimapRect);
 
-        AppliedHudLayout applied = ProfileLayoutApplier.Apply(baseLayout, TouchControlsEditorSystem.ActiveProfileForHud, safeArea, scale);
+        AppliedHudLayout applied = ProfileLayoutApplier.Apply(
+            baseLayout,
+            TouchControlsEditorSystem.ActiveProfileForHud,
+            safeArea,
+            scale,
+            activeMods: TouchControlsEditorSystem.GetActiveModNames());
         CurrentLayout = applied.Layout;
         CurrentCycleProfile = applied.CycleProfile;
         CurrentCustomButtons = applied.CustomButtons;
