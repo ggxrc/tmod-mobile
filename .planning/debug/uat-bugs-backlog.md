@@ -94,30 +94,25 @@
 
 ## Leva 4 — UAT Manual (pós-CI `51944483563`, 2026-12-26)
 
-> Status: **BUG-14..BUG-19 + regressões pós-51957493193 corrigidos na branch `master` (CI `51960482614`) — aguardando reteste manual no RAL. `BUG-13` (chat) mantido adiado para trabalhar com calma depois.**
+> Status: **UAT manual pós-CI `51960482614` concluído em 2026-12-27.** Resolução (`BUG-17`) trocando corretamente, escala (`BUG-14`/`BUG-19`) aceitável, toque/scroll (`BUG-16`/`BUG-18`) muito mais consistentes. Pendentes documentados: `BUG-15` (sprites destacados na mira ainda flickam) e `BUG-13` (chat, adiado).
 
 - **[BUG-13] Chat completamente quebrado *(adiado — trabalhar com calma depois)***
   - Abrir o chat levanta a tela para cima, abre o teclado e fecha antes de conseguir digitar.
   - Mesmo que desse para digitar, não é possível visualizar o que está sendo escrito.
 
-- **[BUG-14] Escala da interface (`UIScale`) não muda nada**
-  - Ajustar a escala da interface entre 100% e 200% mantém o mesmo tamanho visual na tela.
-  - Requisito: a escala da interface deve afetar igualmente a UI do **mod** e a do **Terraria**.
+- ~~**[BUG-14] Escala da interface (`UIScale`) não muda nada**~~ — *validado em UAT (2026-12-27): escala aceitável.*
 
-- **[BUG-15] Cursor `+` e ícone da picareta ficam flickando (piscando)**
+- **[BUG-15] Cursor `+` e ícone da picareta / sprites destacados na mira ficam flickando (piscando)** *(parcial — documentado para corrigir depois)*
   - Ao equipar/segurar uma picareta, o símbolo `+` da mira e o ícone ficam flickando em vez de permanecerem fixos.
+  - **Reteste pós-CI `51960482614` (2026-12-27):** ocorre com qualquer item destacado na mira (blocos ou ferramentas); mantido apenas documentado por enquanto.
 
-- **[BUG-16] Toque inconsistente no inventário e proposta de gestos configuráveis**
-  - Segurar o dedo sobre um item no inventário pega e devolve ao lugar (às vezes trocando de posição com outro item).
-  - Pegar um item no inventário e tocar fora não permite usar/jogar o item; soltar o item está confuso/imprevisível.
-  - Sugestão: oferecer uma lista de gestos configuráveis para o jogador escolher a função de cada gesto (melhorar a previsibilidade geral do toque).
+- ~~**[BUG-16] Toque inconsistente no inventário e proposta de gestos configuráveis**~~ — *validado em UAT (2026-12-27): toque muito mais consistente; botão `Jogar` funcionando e segurar o dedo também solta o item no chão.*
 
-- **[BUG-17] Não é possível trocar a resolução (só aparece uma opção)**
-  - Requisito recorrente do usuário: precisa permitir alterar a resolução (não ficar preso a apenas uma opção).
+- ~~**[BUG-17] Não é possível trocar a resolução (só aparece uma opção)**~~ — *validado em UAT (2026-12-27): resolução pode ser trocada.*
 
-- **[BUG-18] Não dá para rolar (scroll) a interface do Terraria arrastando o dedo**
-  - Deslizar o dedo verticalmente sobre listas/menus não rola o conteúdo; atualmente só funciona arrastando a barra de rolagem lateral.
+- ~~**[BUG-18] Não dá para rolar (scroll) a interface do Terraria arrastando o dedo**~~ — *validado em UAT (2026-12-27): rolagem funcionando corretamente.*
 
-- **[BUG-19] Interfaces pequenas demais (aproveitar melhor a tela no mobile)**
-  - Interfaces em geral devem ser maiores; listas/cards de personagem e mundo devem ser ainda maiores, aproveitando toda a área disponível da tela.
-  - Inclui a tela de `ModConfig` e os botões de atalho no topo (também pequenos).
+- ~~**[BUG-19] Interfaces pequenas demais (aproveitar melhor a tela no mobile)**~~ — *validado em UAT (2026-12-27): escala/tamanho aceitáveis.*
+
+- **[BUG-20] Janelas nativas/modded ainda levemente fora do centro** *(aberto — para próxima rodada)*
+  - Em `UIWorldSelect`, `UICharacterSelect`, `UIModConfig` e `ConfigurationState` (Terraria Overhaul), as janelas ficaram mais próximas do centro após o CI `51960482614`, mas ainda não estão totalmente centralizadas.
