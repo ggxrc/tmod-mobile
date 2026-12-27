@@ -872,6 +872,8 @@ public sealed class UniversalModUiSystem : ModSystem
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
         if (!config.Enabled || TouchEngineSystem.CurrentMode != InputMode.Touch)
             return;
+        if (Core.Editor.TouchControlsEditorSystem.IsEditorOpen)
+            return;
 
         Texture2D? atlas = HudAtlas.Texture;
         DynamicSpriteFont? font = FontAssets.MouseText?.Value;
@@ -969,6 +971,8 @@ public sealed class UniversalModUiSystem : ModSystem
     private static List<(string Id, string Label, Rectangle Rect, bool Active, Action OnClick)> GetUiShortcutButtons()
     {
         var list = new List<(string, string, Rectangle, bool, Action)>(8);
+        if (Core.Editor.TouchControlsEditorSystem.IsEditorOpen)
+            return list;
         bool showKb = !TouchEngineSystem.HudBridge.IsGameplayHudVisible || _imeLastFailed;
         bool showEsc = !TouchEngineSystem.HudBridge.IsGameplayHudVisible &&
                        !(Main.gameMenu && Main.menuMode == 0 && Main.MenuUI?.CurrentState == null);

@@ -180,7 +180,12 @@ public static class MobileHudRenderer
             DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePill, rect, Color.White * idleAlpha);
             DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePillBorder, rect, BorderColor * MathF.Min(1f, idleAlpha + 0.2f));
             string name = TouchControlsEditorSystem.ActiveProfileForHud.Name;
-            HudAtlas.DrawLabel(spriteBatch, font, name, new Vector2(rect.X + 8, rect.Y + 6), GlyphLight, labelScale * 0.85f, outline: true);
+            float nameScale = labelScale * 0.85f;
+            Vector2 nameSize = font.MeasureString(name) * nameScale;
+            var namePos = new Vector2(
+                rect.X + (rect.Width - nameSize.X) * 0.5f,
+                rect.Y + (rect.Height - nameSize.Y) * 0.5f);
+            HudAtlas.DrawLabel(spriteBatch, font, name, namePos, GlyphLight, nameScale, outline: true);
         }
 
         CustomButtonLayout[] custom = bridge.CurrentCustomButtons;
@@ -471,7 +476,13 @@ public static class MobileHudRenderer
                 DrawSpriteRect(spriteBatch, atlas, sel ? HudAtlasMap.BadgePillGold : HudAtlasMap.BadgePill, cr, Color.White * globalIdle);
                 Color bCol = conf ? CooldownRed : (sel ? GoldAccent : BorderColor);
                 DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePillBorder, cr, bCol * ((sel || conf) ? 1f : MathF.Min(1f, globalIdle + 0.2f)));
-                HudAtlas.DrawLabel(spriteBatch, font, TouchControlsEditorSystem.ActiveProfileForHud.Name, new Vector2(cr.X + 8, cr.Y + 6), GlyphLight, labelScale * 0.85f, outline: true);
+                string cycleName = TouchControlsEditorSystem.ActiveProfileForHud.Name;
+                float cycleScale = labelScale * 0.85f;
+                Vector2 cycleSize = font.MeasureString(cycleName) * cycleScale;
+                var cyclePos = new Vector2(
+                    cr.X + (cr.Width - cycleSize.X) * 0.5f,
+                    cr.Y + (cr.Height - cycleSize.Y) * 0.5f);
+                HudAtlas.DrawLabel(spriteBatch, font, cycleName, cyclePos, GlyphLight, cycleScale, outline: true);
             }
 
             HashSet<string> activeMods = TouchControlsEditorSystem.GetActiveModNames();
