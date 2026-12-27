@@ -63,5 +63,7 @@ public enum HudControlId
     Backpack,
     Pause,
     Chat,
-    UseItem
+    UseItem,
+    VanillaMinimap,
+    VanillaInfoAccs
 }

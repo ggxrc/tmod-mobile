@@ -377,7 +377,7 @@ public class ModUiDomainTests
     }
 
     [Fact]
-    public void NativeUiScaleMath_UnlocksFull200PercentAt1080p_AndScalesModAndHudEqually()
+    public void NativeUiScaleMath_UnlocksFull200PercentAt1080p_AndKeepsHudScaleIndependentOfUiScale()
     {
         Assert.Equal(1.0f, NativeUiScaleMath.ComputeAllowedUiScale(1.0f, 2400, 1080));
         Assert.Equal(2.0f, NativeUiScaleMath.ComputeAllowedUiScale(2.0f, 2400, 1080));
@@ -388,19 +388,36 @@ public class ModUiDomainTests
         Assert.True(mod200 > mod100 * 1.8f);
         Assert.True(mod200 <= 1.55f);
 
-        float hud100 = NativeUiScaleMath.ComputeUnifiedHudScale(1.0f, 1.0f, 1.0f);
-        float hud150 = NativeUiScaleMath.ComputeUnifiedHudScale(1.0f, 1.5f, 1.0f);
+        // HUD scale must be strictly proportional to responsiveScale * controlsScale, independent of mainUiScale.
+        float hud100 = NativeUiScaleMath.ComputeUnifiedHudScale(1.0f, 1.0f, 1.3f);
+        float hud150 = NativeUiScaleMath.ComputeUnifiedHudScale(1.0f, 1.5f, 1.3f);
         float hud200 = NativeUiScaleMath.ComputeUnifiedHudScale(1.0f, 2.0f, 1.3f);
-        Assert.True(hud150 > hud100);
-        Assert.True(hud200 <= 1.55f);
+        Assert.Equal(1.3f, hud100, 4);
+        Assert.Equal(hud100, hud150, 4);
+        Assert.Equal(hud100, hud200, 4);
+
+        // 720p vs 1080p vs 1440p maintain exact scale/height ratio even at min/max ControlsScale.
+        float[] heights = { 720f, 1080f, 1440f };
+        float[] controls = { 0.75f, 1.30f, 1.75f };
+        foreach (float c in controls)
+        {
+            float expectedRatio = c / 1080f;
+            foreach (float h in heights)
+            {
+                float r = CoordinateMapper.ComputeResponsiveScale(h);
+                float hud = NativeUiScaleMath.ComputeUnifiedHudScale(r, 1.52f, c);
+                Assert.Equal(expectedRatio, hud / h, 4);
+            }
+        }
     }
 
     [Fact]
-    public void NativeUiScaleMath_ResolveTargetUiScale_MatchesPreDrawMenuInMainMenuAndHonorsWantedInGame()
+    public void NativeUiScaleMath_ResolveTargetUiScale_EnlargesMenuSafelyAndHonorsWantedInGame()
     {
-        Assert.Equal(1.2f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: true, dontScaleMainMenuUp: false, wantedScale: 1.52f, screenW: 2400, screenH: 1080), 4);
+        Assert.Equal(1.6875f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: true, dontScaleMainMenuUp: false, wantedScale: 1.52f, screenW: 2400, screenH: 1080), 4);
+        Assert.Equal(1.90f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: true, dontScaleMainMenuUp: false, wantedScale: 1.90f, screenW: 2400, screenH: 1080), 4);
         Assert.Equal(1.0f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: true, dontScaleMainMenuUp: true, wantedScale: 1.52f, screenW: 2400, screenH: 1080), 4);
-        Assert.Equal(1.0f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: true, dontScaleMainMenuUp: false, wantedScale: 1.52f, screenW: 1280, screenH: 720), 4);
+        Assert.Equal(1.3333f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: true, dontScaleMainMenuUp: false, wantedScale: 1.52f, screenW: 1280, screenH: 720), 3);
         Assert.Equal(1.52f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: false, dontScaleMainMenuUp: false, wantedScale: 1.52f, screenW: 2400, screenH: 1080), 4);
         Assert.Equal(1.6f, NativeUiScaleMath.ResolveTargetUiScale(isGameMenu: false, dontScaleMainMenuUp: false, wantedScale: 2.0f, screenW: 1280, screenH: 720), 3);
     }

@@ -346,4 +346,45 @@ public class EditorSessionStateTests
         Assert.DoesNotContain(gameplayView.CustomButtons, b => b.Spec.Id == "inactive");
         Assert.Equal(3, profile.CustomButtons.Count); // Preserved in profile/JSON
     }
+
+    [Fact]
+    public void VanillaMinimapAndInfoAccs_SupportDragNudgeScaleToggleResetAndCancel()
+    {
+        LayoutProfileCollection original = LayoutProfileStore.CreateDefaultCollection();
+        var session = new EditorSessionState();
+        session.Open(original);
+        var safe = new tModMobile.Domain.Input.RectF(0f, 0f, 1000f, 500f);
+
+        // Minimap drag, scale clamping, toggle, and reset
+        session.SelectedControl = HudControlId.VanillaMinimap;
+        session.BeginDrag(1L, new tModMobile.Domain.Input.PointF(500f, 250f));
+        session.UpdateDrag(1L, new tModMobile.Domain.Input.PointF(300f, 150f), safe);
+        session.EndDrag(1L);
+        Assert.True(session.WorkingCopy.Minimap.UseCustomPosition);
+        session.SetSelectedScale(0.10f);
+        Assert.Equal(VanillaUiLayoutMath.MinVanillaScale, session.WorkingCopy.Minimap.Scale, 3);
+        session.SetSelectedScale(3.0f);
+        Assert.Equal(VanillaUiLayoutMath.MaxVanillaScale, session.WorkingCopy.Minimap.Scale, 3);
+        session.ToggleControlEnabled(HudControlId.VanillaMinimap);
+        Assert.False(session.WorkingCopy.Minimap.Enabled);
+
+        session.ResetSelectedVanillaPosition();
+        Assert.True(session.WorkingCopy.Minimap.Enabled);
+        Assert.False(session.WorkingCopy.Minimap.UseCustomPosition);
+        Assert.Equal(0.72f, session.WorkingCopy.Minimap.Scale, 3);
+
+        // InfoAccs nudge
+        session.SelectedControl = HudControlId.VanillaInfoAccs;
+        var curInfoRect = new tModMobile.Domain.Input.RectF(700f, 200f, 200f, 160f);
+        session.NudgeSelectedVanillaControl(-100f, 50f, curInfoRect, safe);
+        Assert.True(session.WorkingCopy.InfoAccs.UseCustomPosition);
+        Assert.Equal(0.704f, session.WorkingCopy.InfoAccs.NormalizedX, 3);
+        Assert.Equal(0.672f, session.WorkingCopy.InfoAccs.NormalizedY, 3);
+
+        // Cancel restores original profile
+        LayoutProfileCollection? restored = session.CancelCollection();
+        Assert.NotNull(restored);
+        Assert.False(restored!.ActiveProfile.InfoAccs.UseCustomPosition);
+        Assert.True(restored.ActiveProfile.Minimap.Enabled);
+    }
 }

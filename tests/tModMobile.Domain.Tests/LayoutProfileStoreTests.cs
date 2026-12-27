@@ -406,4 +406,78 @@ public class LayoutProfileStoreTests
         Assert.False(col.DeleteProfile(0));
         Assert.Single(col.Profiles);
     }
+
+    [Fact]
+    public void VanillaUiOverrides_RoundTripDefaultSafelyAndClampBounds()
+    {
+        // Legacy JSON missing Minimap/InfoAccs loads with mobile-friendly defaults.
+        LayoutProfileCollection legacy = LayoutProfileStore.DeserializeOrDefault("{\"activeIndex\":0,\"profiles\":[{\"name\":\"Old\"}]}");
+        Assert.True(legacy.ActiveProfile.Minimap.Enabled);
+        Assert.False(legacy.ActiveProfile.Minimap.UseCustomPosition);
+        Assert.Equal(0.72f, legacy.ActiveProfile.Minimap.Scale, 3);
+        Assert.True(legacy.ActiveProfile.InfoAccs.Enabled);
+        Assert.False(legacy.ActiveProfile.InfoAccs.UseCustomPosition);
+        Assert.Equal(0.90f, legacy.ActiveProfile.InfoAccs.Scale, 3);
+
+        // Out-of-bounds and NaN values clamp cleanly on Validate.
+        legacy.ActiveProfile.Minimap.NormalizedX = float.NaN;
+        legacy.ActiveProfile.Minimap.NormalizedY = 2.0f;
+        legacy.ActiveProfile.Minimap.Scale = 0.05f;
+        legacy.ActiveProfile.InfoAccs.Scale = 9.0f;
+        string json = LayoutProfileStore.Serialize(legacy);
+        LayoutProfileCollection reloaded = LayoutProfileStore.DeserializeOrDefault(json);
+
+        Assert.Equal(0.88f, reloaded.ActiveProfile.Minimap.NormalizedX, 3);
+        Assert.Equal(1.0f, reloaded.ActiveProfile.Minimap.NormalizedY, 3);
+        Assert.Equal(VanillaUiLayoutMath.MinVanillaScale, reloaded.ActiveProfile.Minimap.Scale, 3);
+        Assert.Equal(VanillaUiLayoutMath.MaxVanillaScale, reloaded.ActiveProfile.InfoAccs.Scale, 3);
+
+        var safe = new tModMobile.Domain.Input.RectF(96f, 32f, 2208f, 1016f);
+        tModMobile.Domain.Input.RectF mmDefault = VanillaUiLayoutMath.ComputeMinimapRect(
+            LayoutProfile.CreateDefaultMinimapOverride(), safe, 1.5f, 2400f, 1080f);
+        Assert.True(mmDefault.X >= 0f && mmDefault.X + mmDefault.Width <= 2400f);
+        Assert.True(mmDefault.Y >= 0f && mmDefault.Y + mmDefault.Height <= 1080f);
+
+        var customInfo = new VanillaUiElementOverride { Enabled = true, UseCustomPosition = true, NormalizedX = 0.1f, NormalizedY = 0.2f, Scale = 0.8f };
+        tModMobile.Domain.Input.RectF infoCustom = VanillaUiLayoutMath.ComputeInfoAccsRect(customInfo, safe, 1.5f, 2400f, 1080f, true);
+        Assert.True(infoCustom.X >= 0f && infoCustom.X + infoCustom.Width <= 2400f);
+        Assert.True(infoCustom.Y >= 0f && infoCustom.Y + infoCustom.Height <= 1080f);
+        Assert.True(infoCustom.X < 600f);
+    }
+
+    [Fact]
+    public void KeybindTriggerTracker_EmitsExactJustPressedAndJustReleasedTransitions()
+    {
+        var tracker = new KeybindTriggerTracker();
+        const string key = "TerrariaOverhaul/Dodgeroll";
+
+        // Tap: Tick 1 fire -> JustPressed=true, Current=true, Old=false; Tick 2 release.
+        tracker.BeginTick();
+        KeybindTriggerState tapDown = tracker.Fire(key);
+        Assert.True(tapDown.Current);
+        Assert.False(tapDown.Old);
+        Assert.True(tapDown.JustPressed);
+        Assert.False(tapDown.JustReleased);
+        Assert.Empty(tracker.CollectReleased());
+
+        tracker.BeginTick();
+        Assert.Equal(new[] { key }, tracker.CollectReleased());
+        Assert.Empty(tracker.OwnedKeys);
+
+        // Hold: Tick 1 JustPressed=true; Tick 2 held (Current=true, Old=true, JustPressed=false); Tick 3 release.
+        tracker.BeginTick();
+        Assert.True(tracker.Fire(key).JustPressed);
+        Assert.Empty(tracker.CollectReleased());
+
+        tracker.BeginTick();
+        KeybindTriggerState held = tracker.Fire(key);
+        Assert.True(held.Current);
+        Assert.True(held.Old);
+        Assert.False(held.JustPressed);
+        Assert.False(held.JustReleased);
+        Assert.Empty(tracker.CollectReleased());
+
+        Assert.Equal(new[] { key }, tracker.ReleaseAll());
+        Assert.Empty(tracker.OwnedKeys);
+    }
 }

@@ -27,8 +27,7 @@ namespace tModMobile.Core.Editor;
 
 public static class ModKeybindBridge
 {
-    private static readonly HashSet<string> OwnedPressedKeys = new(StringComparer.Ordinal);
-    private static readonly HashSet<string> FiredThisTick = new(StringComparer.Ordinal);
+    private static readonly KeybindTriggerTracker Tracker = new();
 
     public static IReadOnlyDictionary<string, List<string>> GetGroupedKeybinds()
     {
@@ -59,21 +58,18 @@ public static class ModKeybindBridge
         if (string.IsNullOrEmpty(keybindName))
             return false;
 
-        var mode = PlayerInput.CurrentProfile?.InputModes[Terraria.GameInput.InputMode.Keyboard];
-        if (mode == null)
-            return false;
-
         string fullKey = LayoutProfileStore.BuildLogicalKeybindName(modName, keybindName);
-        foreach (string key in mode.KeyStatus.Keys)
+        if (PlayerInput.Triggers?.Current?.KeyStatus != null &&
+            PlayerInput.Triggers.Current.KeyStatus.ContainsKey(fullKey))
         {
-            if (string.Equals(key, fullKey, StringComparison.Ordinal))
-                return true;
+            return true;
         }
 
-        return false;
+        var mode = PlayerInput.CurrentProfile?.InputModes[Terraria.GameInput.InputMode.Keyboard];
+        return mode?.KeyStatus != null && mode.KeyStatus.ContainsKey(fullKey);
     }
 
-    public static void BeginTick() => FiredThisTick.Clear();
+    public static void BeginTick() => Tracker.BeginTick();
 
     public static void FireKeybind(string modName, string keybindName)
     {
@@ -81,44 +77,31 @@ public static class ModKeybindBridge
             return;
 
         string fullKey = LayoutProfileStore.BuildLogicalKeybindName(modName, keybindName);
-        PlayerInput.Triggers.Current.KeyStatus[fullKey] = true;
-        OwnedPressedKeys.Add(fullKey);
-        FiredThisTick.Add(fullKey);
+        KeybindTriggerState state = Tracker.Fire(fullKey);
+        WriteTriggerKey(PlayerInput.Triggers.Current, fullKey, state.Current);
+        WriteTriggerKey(PlayerInput.Triggers.Old, fullKey, state.Old);
+        WriteTriggerKey(PlayerInput.Triggers.JustPressed, fullKey, state.JustPressed);
+        WriteTriggerKey(PlayerInput.Triggers.JustReleased, fullKey, state.JustReleased);
     }
 
     public static void EndTick()
     {
-        if (OwnedPressedKeys.Count == 0)
-            return;
-
-        var toRelease = new List<string>();
-        foreach (string key in OwnedPressedKeys)
-        {
-            if (!FiredThisTick.Contains(key))
-                toRelease.Add(key);
-        }
-
+        List<string> toRelease = Tracker.CollectReleased();
         for (int i = 0; i < toRelease.Count; i++)
-        {
-            string key = toRelease[i];
-            ReleaseKeyIfNotPhysicallyHeld(key);
-            OwnedPressedKeys.Remove(key);
-        }
+            ReleaseKeyIfNotPhysicallyHeld(toRelease[i]);
     }
 
     public static void ReleaseOwnedKeys()
     {
-        if (OwnedPressedKeys.Count == 0)
-        {
-            FiredThisTick.Clear();
-            return;
-        }
+        List<string> toRelease = Tracker.ReleaseAll();
+        for (int i = 0; i < toRelease.Count; i++)
+            ReleaseKeyIfNotPhysicallyHeld(toRelease[i]);
+    }
 
-        foreach (string key in OwnedPressedKeys)
-            ReleaseKeyIfNotPhysicallyHeld(key);
-
-        OwnedPressedKeys.Clear();
-        FiredThisTick.Clear();
+    private static void WriteTriggerKey(TriggersSet set, string fullKey, bool value)
+    {
+        if (set?.KeyStatus != null)
+            set.KeyStatus[fullKey] = value;
     }
 
     private static void ReleaseKeyIfNotPhysicallyHeld(string fullKey)
@@ -136,7 +119,10 @@ public static class ModKeybindBridge
             }
         }
 
-        PlayerInput.Triggers.Current.KeyStatus[fullKey] = false;
+        WriteTriggerKey(PlayerInput.Triggers.Current, fullKey, false);
+        WriteTriggerKey(PlayerInput.Triggers.Old, fullKey, true);
+        WriteTriggerKey(PlayerInput.Triggers.JustPressed, fullKey, false);
+        WriteTriggerKey(PlayerInput.Triggers.JustReleased, fullKey, true);
     }
 }
 
@@ -218,7 +204,9 @@ public sealed class TouchControlsEditorSystem : ModSystem
         HudControlId.Backpack,
         HudControlId.Pause,
         HudControlId.Chat,
-        HudControlId.CycleProfile
+        HudControlId.CycleProfile,
+        HudControlId.VanillaMinimap,
+        HudControlId.VanillaInfoAccs
     };
 
     private enum EditorModal
@@ -326,13 +314,13 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
     private static EditorMetrics GetMetrics()
     {
-        float s = Math.Max(0.5f, TouchEngineSystem.CurrentResponsiveScale);
-        float titleScale = Math.Clamp(1.56f * s, 1.05f, 2.3f);
-        float btnScale = Math.Clamp(1.30f * s, 0.90f, 2.0f);
-        float subScale = Math.Clamp(1.12f * s, 0.80f, 1.75f);
-        int btnH = (int)MathF.Round(Math.Clamp(72f * s, 54f, 92f));
-        int gap = Math.Max(10, (int)MathF.Round(12f * s));
-        int pad = Math.Max(12, (int)MathF.Round(16f * s));
+        float s = Math.Max(0.4f, TouchEngineSystem.CurrentResponsiveScale);
+        float titleScale = Math.Clamp(1.56f * s, 0.75f, 3.0f);
+        float btnScale = Math.Clamp(1.30f * s, 0.60f, 2.6f);
+        float subScale = Math.Clamp(1.12f * s, 0.55f, 2.2f);
+        int btnH = Math.Max(34, (int)MathF.Round(72f * s));
+        int gap = Math.Max(6, (int)MathF.Round(12f * s));
+        int pad = Math.Max(8, (int)MathF.Round(16f * s));
         return new EditorMetrics(s, titleScale, btnScale, subScale, btnH, gap, pad);
     }
 
@@ -780,16 +768,42 @@ public sealed class TouchControlsEditorSystem : ModSystem
     private static bool HasSelection() =>
         GetSelectedCustomSpec() != null || Session.SelectedControl != HudControlId.None;
 
+    private static bool IsVanillaControl(HudControlId id) =>
+        id is HudControlId.VanillaMinimap or HudControlId.VanillaInfoAccs;
+
+    private static VanillaUiElementOverride? GetVanillaOverride(HudControlId id) => id switch
+    {
+        HudControlId.VanillaMinimap => Session.WorkingCopy.Minimap,
+        HudControlId.VanillaInfoAccs => Session.WorkingCopy.InfoAccs,
+        _ => null
+    };
+
+    private static float GetPreviewUiScale()
+    {
+        ViewportSnapshot vp = TouchEngineSystem.CurrentViewport;
+        return Main.gameMenu
+            ? NativeUiScaleMath.ComputeAllowedUiScale(Main.UIScaleWanted, (int)vp.ScreenWidth, (int)vp.ScreenHeight)
+            : MathF.Max(0.5f, Main.UIScale);
+    }
+
+    private static void ComputeEditorVanillaRects(out RectF minimapRect, out RectF infoRect)
+    {
+        ViewportSnapshot vp = TouchEngineSystem.CurrentViewport;
+        RectF safe = TouchEngineSystem.CurrentSafeArea;
+        float uiScale = GetPreviewUiScale();
+        LayoutProfile profile = Session.WorkingCopy;
+        minimapRect = VanillaUiLayoutMath.ComputeMinimapRect(profile.Minimap, safe, uiScale, vp.ScreenWidth, vp.ScreenHeight);
+        infoRect = VanillaUiLayoutMath.ComputeInfoAccsRect(profile.InfoAccs, safe, uiScale, vp.ScreenWidth, vp.ScreenHeight, profile.Minimap.Enabled);
+    }
+
     private static AppliedHudLayout ComputePreviewLayout(MobileConfig config)
     {
         ViewportSnapshot vp = TouchEngineSystem.CurrentViewport;
         RectF safe = TouchEngineSystem.CurrentSafeArea;
         float baseScale = TouchEngineSystem.CurrentResponsiveScale;
-        float previewUiScale = Main.gameMenu
-            ? NativeUiScaleMath.ComputeAllowedUiScale(Main.UIScaleWanted, (int)vp.ScreenWidth, (int)vp.ScreenHeight)
-            : Main.UIScale;
-        float hudScale = NativeUiScaleMath.ComputeUnifiedHudScale(baseScale, previewUiScale, config.ControlsScale);
+        float hudScale = NativeUiScaleMath.ComputeUnifiedHudScale(baseScale, 1f, config.ControlsScale);
         HotbarOrientation orientation = config.ResolveEffectiveOrientation(Session.WorkingCopy.BaseOrientation);
+        RectF defaultMinimapAnchor = HudLayoutBuilder.ComputeDefaultMinimapAnchor(safe, baseScale);
 
         HudLayout baseLayout = HudLayoutBuilder.Build(
             vp,
@@ -800,7 +814,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
             true,
             0,
             config.ShowZoomButtons,
-            default);
+            defaultMinimapAnchor);
 
         return ProfileLayoutApplier.Apply(baseLayout, Session.WorkingCopy, safe, hudScale);
     }
@@ -946,6 +960,36 @@ public sealed class TouchControlsEditorSystem : ModSystem
                 return;
             }
 
+            // Vanilla HUD elements sit behind touch buttons, so check them after built-in/custom controls.
+            ComputeEditorVanillaRects(out RectF minimapRect, out RectF infoRect);
+            if (Session.WorkingCopy.InfoAccs.Enabled && infoRect.Contains(pos.X, pos.Y))
+            {
+                VanillaUiElementOverride vov = Session.WorkingCopy.InfoAccs;
+                if (!vov.UseCustomPosition)
+                    (vov.NormalizedX, vov.NormalizedY) = VanillaUiLayoutMath.ToNormalizedCenter(infoRect, TouchEngineSystem.CurrentSafeArea);
+                Session.SelectedControl = HudControlId.VanillaInfoAccs;
+                Session.SelectedCustomButtonId = null;
+                _rebindMode = false;
+                _dragDownScreenPos = pos;
+                _dragMovedBeyondSlop = false;
+                Session.BeginDrag(evt.FingerId, pos);
+                return;
+            }
+
+            if (Session.WorkingCopy.Minimap.Enabled && minimapRect.Contains(pos.X, pos.Y))
+            {
+                VanillaUiElementOverride vov = Session.WorkingCopy.Minimap;
+                if (!vov.UseCustomPosition)
+                    (vov.NormalizedX, vov.NormalizedY) = VanillaUiLayoutMath.ToNormalizedCenter(minimapRect, TouchEngineSystem.CurrentSafeArea);
+                Session.SelectedControl = HudControlId.VanillaMinimap;
+                Session.SelectedCustomButtonId = null;
+                _rebindMode = false;
+                _dragDownScreenPos = pos;
+                _dragMovedBeyondSlop = false;
+                Session.BeginDrag(evt.FingerId, pos);
+                return;
+            }
+
             // Empty canvas tap deselects the current control.
             Session.SelectedControl = HudControlId.None;
             Session.SelectedCustomButtonId = null;
@@ -1011,9 +1055,16 @@ public sealed class TouchControlsEditorSystem : ModSystem
         else if (Session.SelectedControl != HudControlId.None)
         {
             if (kind == SliderKind.Scale)
-                Session.SetSelectedScale(Math.Clamp(val, 0.5f, 2.5f));
-            else
+            {
+                if (IsVanillaControl(Session.SelectedControl))
+                    Session.SetSelectedScale(Math.Clamp(val, VanillaUiLayoutMath.MinVanillaScale, VanillaUiLayoutMath.MaxVanillaScale));
+                else
+                    Session.SetSelectedScale(Math.Clamp(val, 0.5f, 2.5f));
+            }
+            else if (!IsVanillaControl(Session.SelectedControl))
+            {
                 Session.SetSelectedOpacity(Math.Clamp(val, 0.1f, 1.0f));
+            }
         }
     }
 
@@ -1235,9 +1286,10 @@ public sealed class TouchControlsEditorSystem : ModSystem
         {
             HudControlId id = Session.SelectedControl;
             bool isCycle = id == HudControlId.CycleProfile;
+            VanillaUiElementOverride? vov = GetVanillaOverride(id);
             bool isEnabled = isCycle
                 ? Session.WorkingCopy.ShowCycleProfileButton
-                : (Session.WorkingCopy.GetOverride(id)?.Enabled ?? true);
+                : (vov?.Enabled ?? (Session.WorkingCopy.GetOverride(id)?.Enabled ?? true));
 
             bx -= actW;
             list.Add(new EditorButton(isEnabled ? "Ocultar" : "Mostrar", new Rectangle(bx, by, actW, m.BtnH), () =>
@@ -1258,18 +1310,21 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
             if (!isCycle)
             {
-                float curScale = Session.WorkingCopy.GetOverride(id)?.Scale ?? 1.0f;
+                float curScale = vov?.Scale ?? (Session.WorkingCopy.GetOverride(id)?.Scale ?? 1.0f);
+                float minS = vov != null ? VanillaUiLayoutMath.MinVanillaScale : 0.5f;
+                float maxS = vov != null ? VanillaUiLayoutMath.MaxVanillaScale : 2.5f;
+                float stepS = vov != null ? 0.05f : 0.10f;
                 bx -= sqW;
                 list.Add(new EditorButton("+", new Rectangle(bx, by, sqW, m.BtnH), () =>
                 {
-                    Session.SetSelectedScale(Math.Clamp(curScale + 0.10f, 0.5f, 2.5f));
+                    Session.SetSelectedScale(Math.Clamp(curScale + stepS, minS, maxS));
                 }));
                 bx -= m.Gap;
 
                 bx -= sqW;
                 list.Add(new EditorButton("-", new Rectangle(bx, by, sqW, m.BtnH), () =>
                 {
-                    Session.SetSelectedScale(Math.Clamp(curScale - 0.10f, 0.5f, 2.5f));
+                    Session.SetSelectedScale(Math.Clamp(curScale - stepS, minS, maxS));
                 }));
                 bx -= m.Gap;
             }
@@ -1377,7 +1432,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
                 HudControlId cid = items[i];
                 bool enabled = cid == HudControlId.CycleProfile
                     ? Session.WorkingCopy.ShowCycleProfileButton
-                    : (Session.WorkingCopy.GetOverride(cid)?.Enabled ?? true);
+                    : (GetVanillaOverride(cid)?.Enabled ?? (Session.WorkingCopy.GetOverride(cid)?.Enabled ?? true));
                 var cell = new Rectangle(x + col * (colW + m.Gap), y + row * (m.BtnH + m.Gap), col == 1 ? innerW - colW - m.Gap : colW, m.BtnH);
                 list.Add(new EditorButton(
                     (enabled ? "ON • " : "OFF • ") + GetLocalizedControlName(cid),
@@ -1524,15 +1579,21 @@ public sealed class TouchControlsEditorSystem : ModSystem
         int y = modal.Y + m.Pad + m.BtnH + m.Gap;
         int labelSpace = Math.Max(24, (int)MathF.Round(30f * m.Scale));
 
-        float scaleVal = spec != null ? spec.Scale : (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Scale ?? 1f);
-        float opacVal = spec != null ? spec.Opacity : (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Opacity ?? 1f);
-
+        float scaleVal = spec != null
+            ? spec.Scale
+            : (GetVanillaOverride(Session.SelectedControl)?.Scale ?? (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Scale ?? 1f));
+        float minScale = IsVanillaControl(Session.SelectedControl) ? VanillaUiLayoutMath.MinVanillaScale : 0.5f;
+        float maxScale = IsVanillaControl(Session.SelectedControl) ? VanillaUiLayoutMath.MaxVanillaScale : 2.5f;
         int scaleTrackY = y + labelSpace + Math.Max(0, (m.BtnH - trackH) / 2);
-        int opacRowY = y + labelSpace + m.BtnH + m.Gap;
-        int opacTrackY = opacRowY + labelSpace + Math.Max(0, (m.BtnH - trackH) / 2);
+        list.Add(new SliderRect(SliderKind.Scale, $"Escala: {scaleVal:0.00}x", new Rectangle(trackX, scaleTrackY, trackW, trackH), scaleVal, minScale, maxScale));
 
-        list.Add(new SliderRect(SliderKind.Scale, $"Escala: {scaleVal:0.00}x", new Rectangle(trackX, scaleTrackY, trackW, trackH), scaleVal, 0.5f, 2.5f));
-        list.Add(new SliderRect(SliderKind.Opacity, $"Opacidade: {(int)MathF.Round(opacVal * 100f)}%", new Rectangle(trackX, opacTrackY, trackW, trackH), opacVal, 0.1f, 1.0f));
+        if (!IsVanillaControl(Session.SelectedControl))
+        {
+            float opacVal = spec != null ? spec.Opacity : (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Opacity ?? 1f);
+            int opacRowY = y + labelSpace + m.BtnH + m.Gap;
+            int opacTrackY = opacRowY + labelSpace + Math.Max(0, (m.BtnH - trackH) / 2);
+            list.Add(new SliderRect(SliderKind.Opacity, $"Opacidade: {(int)MathF.Round(opacVal * 100f)}%", new Rectangle(trackX, opacTrackY, trackW, trackH), opacVal, 0.1f, 1.0f));
+        }
         return list;
     }
 
@@ -1574,7 +1635,8 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
         int stepW = Math.Max(78, (int)MathF.Round(116f * m.Scale));
         int labelSpace = Math.Max(24, (int)MathF.Round(30f * m.Scale));
-        float curScale = spec != null ? spec.Scale : (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Scale ?? 1f);
+        VanillaUiElementOverride? vov = spec == null ? GetVanillaOverride(Session.SelectedControl) : null;
+        float curScale = spec != null ? spec.Scale : (vov?.Scale ?? (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Scale ?? 1f));
         float curOpac = spec != null ? spec.Opacity : (Session.WorkingCopy.GetOverride(Session.SelectedControl)?.Opacity ?? 1f);
 
         y += m.BtnH + m.Gap;
@@ -1585,11 +1647,14 @@ public sealed class TouchControlsEditorSystem : ModSystem
         list.Add(new EditorButton("+0.05", new Rectangle(modal.Right - m.Pad - stepW, scaleBtnY, stepW, m.BtnH), () => ApplyInspectorNumericValue(SliderKind.Scale, curScale + 0.05f)));
         y = scaleBtnY + m.BtnH + m.Gap;
 
-        // Opacity row ±0.05 buttons
-        int opacBtnY = y + labelSpace;
-        list.Add(new EditorButton("-5%", new Rectangle(x, opacBtnY, stepW, m.BtnH), () => ApplyInspectorNumericValue(SliderKind.Opacity, curOpac - 0.05f)));
-        list.Add(new EditorButton("+5%", new Rectangle(modal.Right - m.Pad - stepW, opacBtnY, stepW, m.BtnH), () => ApplyInspectorNumericValue(SliderKind.Opacity, curOpac + 0.05f)));
-        y = opacBtnY + m.BtnH + m.Gap;
+        if (vov == null)
+        {
+            // Opacity row ±0.05 buttons
+            int opacBtnY = y + labelSpace;
+            list.Add(new EditorButton("-5%", new Rectangle(x, opacBtnY, stepW, m.BtnH), () => ApplyInspectorNumericValue(SliderKind.Opacity, curOpac - 0.05f)));
+            list.Add(new EditorButton("+5%", new Rectangle(modal.Right - m.Pad - stepW, opacBtnY, stepW, m.BtnH), () => ApplyInspectorNumericValue(SliderKind.Opacity, curOpac + 0.05f)));
+            y = opacBtnY + m.BtnH + m.Gap;
+        }
 
         // Nudge row
         float nudgeStep = Session.WorkingCopy.SnapToGrid ? Math.Max(2f, Session.WorkingCopy.GridSizePx) : 2f;
@@ -1601,6 +1666,16 @@ public sealed class TouchControlsEditorSystem : ModSystem
             list.Add(new EditorButton("→", new Rectangle(x + qW + m.Gap, y, qW, m.BtnH), () => Session.NudgeSelectedCustomButton(nudgeStep, 0f, TouchEngineSystem.CurrentSafeArea)));
             list.Add(new EditorButton("↑", new Rectangle(x + (qW + m.Gap) * 2, y, qW, m.BtnH), () => Session.NudgeSelectedCustomButton(0f, -nudgeStep, TouchEngineSystem.CurrentSafeArea)));
             list.Add(new EditorButton("↓", new Rectangle(x + (qW + m.Gap) * 3, y, qLastW, m.BtnH), () => Session.NudgeSelectedCustomButton(0f, nudgeStep, TouchEngineSystem.CurrentSafeArea)));
+        }
+        else if (vov != null)
+        {
+            ComputeEditorVanillaRects(out RectF mmRect, out RectF infoRect);
+            RectF curRect = Session.SelectedControl == HudControlId.VanillaMinimap ? mmRect : infoRect;
+            RectF safe = TouchEngineSystem.CurrentSafeArea;
+            list.Add(new EditorButton("←", new Rectangle(x, y, qW, m.BtnH), () => Session.NudgeSelectedVanillaControl(-nudgeStep, 0f, curRect, safe)));
+            list.Add(new EditorButton("→", new Rectangle(x + qW + m.Gap, y, qW, m.BtnH), () => Session.NudgeSelectedVanillaControl(nudgeStep, 0f, curRect, safe)));
+            list.Add(new EditorButton("↑", new Rectangle(x + (qW + m.Gap) * 2, y, qW, m.BtnH), () => Session.NudgeSelectedVanillaControl(0f, -nudgeStep, curRect, safe)));
+            list.Add(new EditorButton("↓", new Rectangle(x + (qW + m.Gap) * 3, y, qLastW, m.BtnH), () => Session.NudgeSelectedVanillaControl(0f, nudgeStep, curRect, safe)));
         }
         else
         {
@@ -1652,6 +1727,17 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
         HudControlId id = Session.SelectedControl;
         title = GetLocalizedControlName(id);
+        if (vov != null)
+        {
+            list.Add(new EditorButton(vov.Enabled ? "Visível: SIM" : "Visível: NÃO", new Rectangle(x, y, innerW, m.BtnH),
+                () => Session.ToggleControlEnabled(id),
+                Tone: vov.Enabled ? ButtonTone.Confirm : ButtonTone.Default));
+            y += m.BtnH + m.Gap;
+            list.Add(new EditorButton("Posição/Tamanho Padrão", new Rectangle(x, y, innerW, m.BtnH),
+                Session.ResetSelectedVanillaPosition));
+            return list;
+        }
+
         ControlLayoutOverride ov = Session.WorkingCopy.GetOrCreateOverride(id);
         list.Add(new EditorButton(ov.Enabled ? "Visível: SIM" : "Visível: NÃO", new Rectangle(x, y, innerW, m.BtnH),
             () => Session.ToggleControlEnabled(id),
@@ -1907,6 +1993,9 @@ public sealed class TouchControlsEditorSystem : ModSystem
         AppliedHudLayout preview = ComputePreviewLayout(config);
         DrawGridAndGuides(spriteBatch, atlas, whiteSrc, preview);
 
+        // 2.5. Vanilla HUD elements preview (drawn behind touch buttons to match in-game layering).
+        DrawVanillaUiPreviews(spriteBatch, atlas, font, whiteSrc, m);
+
         // 3. HUD controls preview.
         bool hasConflict = ProfileLayoutApplier.HasAnyConflict(preview, out var builtInConflicts, out var customConflicts);
         MobileHudRenderer.DrawPreview(
@@ -2018,8 +2107,63 @@ public sealed class TouchControlsEditorSystem : ModSystem
         if (id == HudControlId.CycleProfile)
             return GetLocalizedControlName(id);
 
-        float scale = Session.WorkingCopy.GetOverride(id)?.Scale ?? 1.0f;
+        VanillaUiElementOverride? vov = GetVanillaOverride(id);
+        float scale = vov?.Scale ?? (Session.WorkingCopy.GetOverride(id)?.Scale ?? 1.0f);
         return $"{GetLocalizedControlName(id)} • {scale:0.00}x";
+    }
+
+    private static void DrawVanillaUiPreviews(SpriteBatch sb, Texture2D atlas, DynamicSpriteFont font, Rectangle whiteSrc, EditorMetrics m)
+    {
+        ComputeEditorVanillaRects(out RectF minimapRectF, out RectF infoRectF);
+        LayoutProfile profile = Session.WorkingCopy;
+
+        if (profile.Minimap.Enabled)
+        {
+            var r = new Rectangle(
+                (int)MathF.Round(minimapRectF.X),
+                (int)MathF.Round(minimapRectF.Y),
+                Math.Max(20, (int)MathF.Round(minimapRectF.Width)),
+                Math.Max(20, (int)MathF.Round(minimapRectF.Height)));
+            bool sel = Session.SelectedControl == HudControlId.VanillaMinimap;
+            Color border = sel ? GoldAccent : new Color(0xD7, 0xB8, 0x58) * 0.90f;
+            VanillaUiAssets.DrawVanillaPanel(sb, r, new Color(18, 28, 52) * 0.88f, border, fallbackScale: m.Scale);
+
+            // Subtle crosshair grid lines inside the minimap preview.
+            Color gridCol = BorderLight * 0.18f;
+            sb.Draw(atlas, new Rectangle(r.Center.X, r.Y + 6, 1, Math.Max(1, r.Height - 12)), whiteSrc, gridCol);
+            sb.Draw(atlas, new Rectangle(r.X + 6, r.Center.Y, Math.Max(1, r.Width - 12), 1), whiteSrc, gridCol);
+
+            DrawFittedCenteredLabel(sb, font, $"Minimapa\n{profile.Minimap.Scale:0.00}x", r, sel ? GoldAccent : TextLight, m.SubScale, Math.Max(0.45f, m.SubScale * 0.65f));
+        }
+
+        if (profile.InfoAccs.Enabled)
+        {
+            var r = new Rectangle(
+                (int)MathF.Round(infoRectF.X),
+                (int)MathF.Round(infoRectF.Y),
+                Math.Max(30, (int)MathF.Round(infoRectF.Width)),
+                Math.Max(30, (int)MathF.Round(infoRectF.Height)));
+            bool sel = Session.SelectedControl == HudControlId.VanillaInfoAccs;
+            Color border = sel ? GoldAccent : BorderLight * 0.72f;
+            VanillaUiAssets.DrawVanillaPanel(sb, r, new Color(16, 22, 38) * 0.72f, border, inner: true, fallbackScale: m.Scale);
+
+            string[] lines =
+            {
+                "10:50 AM",
+                "Nublado (7 mph)",
+                "Lua Cheia",
+                "Minerio proximo",
+                "Inimigos: 0",
+                "Superficie"
+            };
+            float lineScale = Math.Clamp(GetPreviewUiScale() * profile.InfoAccs.Scale * 0.85f, 0.45f, 2.0f);
+            float lineH = Math.Max(10f, r.Height / (lines.Length + 0.5f));
+            for (int i = 0; i < lines.Length; i++)
+            {
+                var lineRect = new Rectangle(r.X + 8, (int)MathF.Round(r.Y + 4 + i * lineH), Math.Max(16, r.Width - 16), Math.Max(10, (int)MathF.Round(lineH)));
+                DrawFittedLeftLabel(sb, font, lines[i], lineRect, sel ? GoldAccent : TextLight * 0.92f, lineScale, Math.Max(0.4f, lineScale * 0.65f));
+            }
+        }
     }
 
     private static void DrawStaticBackdrop(SpriteBatch sb, Texture2D atlas, Rectangle whiteSrc, Rectangle full)
@@ -2311,6 +2455,12 @@ public sealed class TouchControlsEditorSystem : ModSystem
                     return preview.CustomButtons[i].VisualRect.Center;
             }
             return null;
+        }
+
+        if (IsVanillaControl(Session.SelectedControl))
+        {
+            ComputeEditorVanillaRects(out RectF mmRect, out RectF infoRect);
+            return Session.SelectedControl == HudControlId.VanillaMinimap ? mmRect.Center : infoRect.Center;
         }
 
         HudLayout l = preview.Layout;
@@ -2803,6 +2953,8 @@ public sealed class TouchControlsEditorSystem : ModSystem
         HudControlId.Pause => "Pausar",
         HudControlId.Chat => "Chat",
         HudControlId.UseItem => "Usar item",
+        HudControlId.VanillaMinimap => "Minimapa (Terraria)",
+        HudControlId.VanillaInfoAccs => "Status / Info (Terraria)",
         _ => id.ToString()
     };
 }

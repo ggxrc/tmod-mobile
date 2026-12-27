@@ -167,6 +167,15 @@ public static class HudLayoutBuilder
         return HotbarOrientation.TwoColumns;
     }
 
+    public static RectF ComputeDefaultMinimapAnchor(RectF safeArea, float baseScale)
+    {
+        float s = float.IsFinite(baseScale) && baseScale > 0.1f ? baseScale : 1f;
+        float size = 240f * s;
+        float x = MathF.Max(safeArea.X, safeArea.X + safeArea.Width - size);
+        float y = safeArea.Y + 90f * s;
+        return new RectF(x, y, size, size);
+    }
+
     public static HudLayout Build(
         ViewportSnapshot vp,
         RectF safeArea,
@@ -179,7 +188,7 @@ public static class HudLayoutBuilder
         RectF minimapRect)
     {
         float s = float.IsFinite(responsiveScale) && responsiveScale > 0f
-            ? Math.Clamp(responsiveScale, CoordinateMapper.MinResponsiveScale, CoordinateMapper.MaxResponsiveScale)
+            ? Math.Clamp(responsiveScale, 0.35f, CoordinateMapper.MaxResponsiveScale)
             : 1f;
 
         float safeX = float.IsFinite(safeArea.X) ? safeArea.X : 0f;

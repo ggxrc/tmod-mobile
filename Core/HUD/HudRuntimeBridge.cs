@@ -145,6 +145,17 @@ public sealed class HudRuntimeBridge
 
     public bool IsControlPressed(HudControlId id) => _pressedControls.Contains(id);
 
+    public bool IsCustomButtonPressed(string id)
+    {
+        foreach (CustomKeybindButtonSpec spec in _fingerCustomButtons.Values)
+        {
+            if (string.Equals(spec.Id, id, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
+    }
+
     public static bool IsUiBlockingControl(HudControlId id) => id switch
     {
         HudControlId.HotbarSlot0 or
@@ -216,13 +227,16 @@ public sealed class HudRuntimeBridge
             _sessionAimOverride ?? config.AimUseMode,
             BuildItemUseFacts(player?.HeldItem));
 
-        _minimapRect = (Main.mapEnabled && Main.mapReady && Main.mapStyle == 1 && Main.miniMapWidth > 0 && Main.miniMapHeight > 0)
-            ? new RectF(Main.miniMapX, Main.miniMapY, Main.miniMapWidth, Main.miniMapHeight)
+        LayoutProfile activeProfile = TouchControlsEditorSystem.ActiveProfileForHud;
+        _minimapRect = (Main.mapEnabled && Main.mapReady && Main.mapStyle == 1 && activeProfile.Minimap.Enabled)
+            ? VanillaUiLayoutMath.ComputeMinimapRect(activeProfile.Minimap, safeArea, Main.UIScale, vp.ScreenWidth, vp.ScreenHeight)
             : default;
 
+        float baseScale = CoordinateMapper.ComputeResponsiveScale(vp.ScreenHeight > 0f ? vp.ScreenHeight : safeArea.Height);
+        RectF defaultMinimapAnchor = HudLayoutBuilder.ComputeDefaultMinimapAnchor(safeArea, baseScale);
+
         int selectedSlot = player != null ? player.selectedItem : 0;
-        HotbarOrientation effectiveOrientation = config.ResolveEffectiveOrientation(
-            TouchControlsEditorSystem.ActiveProfileForHud.BaseOrientation);
+        HotbarOrientation effectiveOrientation = config.ResolveEffectiveOrientation(activeProfile.BaseOrientation);
         HudLayout baseLayout = HudLayoutBuilder.Build(
             vp,
             safeArea,
@@ -232,11 +246,11 @@ public sealed class HudRuntimeBridge
             HotbarExpanded,
             selectedSlot,
             config.ShowZoomButtons,
-            _minimapRect);
+            defaultMinimapAnchor);
 
         AppliedHudLayout applied = ProfileLayoutApplier.Apply(
             baseLayout,
-            TouchControlsEditorSystem.ActiveProfileForHud,
+            activeProfile,
             safeArea,
             scale,
             activeMods: TouchControlsEditorSystem.GetActiveModNames());
@@ -355,7 +369,11 @@ public sealed class HudRuntimeBridge
                     {
                         CustomKeybindButtonSpec spec = CurrentCustomButtons[customIdx].Spec;
                         if (ModKeybindBridge.IsKeybindAvailable(spec.ModName, spec.KeybindName))
+                        {
                             _fingerCustomButtons[evt.FingerId] = spec;
+                            if (spec.TriggerMode == KeybindTriggerMode.Tap)
+                                _pendingTapCustomButtonIds.Add(spec.Id);
+                        }
                     }
                     return;
                 }
@@ -373,15 +391,7 @@ public sealed class HudRuntimeBridge
             case TouchPhase.Up:
             case TouchPhase.Cancel:
             default:
-                if (_fingerCustomButtons.Remove(evt.FingerId, out CustomKeybindButtonSpec? releasedCustom) &&
-                    evt.Phase == TouchPhase.Up &&
-                    releasedCustom.TriggerMode == KeybindTriggerMode.Tap &&
-                    ModKeybindBridge.IsKeybindAvailable(releasedCustom.ModName, releasedCustom.KeybindName))
-                {
-                    int hitIdx = ProfileLayoutApplier.HitTestCustomButton(CurrentCustomButtons, screenPos);
-                    if (hitIdx >= 0 && string.Equals(CurrentCustomButtons[hitIdx].Spec.Id, releasedCustom.Id, StringComparison.Ordinal))
-                        _pendingTapCustomButtonIds.Add(releasedCustom.Id);
-                }
+                _fingerCustomButtons.Remove(evt.FingerId);
 
                 if (!_fingerControls.Remove(evt.FingerId, out HudControlId released))
                     return;

@@ -277,6 +277,16 @@ public sealed class EditorSessionState
             return;
         }
 
+        if (GetVanillaOverride(SelectedControl) is { } vov)
+        {
+            _dragFingerId = fingerId;
+            _dragControl = SelectedControl;
+            _dragStartPos = startPos;
+            _dragOriginNormX = float.IsFinite(vov.NormalizedX) ? vov.NormalizedX : 0.85f;
+            _dragOriginNormY = float.IsFinite(vov.NormalizedY) ? vov.NormalizedY : 0.25f;
+            return;
+        }
+
         if (SelectedControl != HudControlId.None)
         {
             ControlLayoutOverride ov = WorkingCopy.GetOrCreateOverride(SelectedControl);
@@ -322,6 +332,19 @@ public sealed class EditorSessionState
                 float snappedDy = Snap(totalDy, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
                 WorkingCopy.CycleProfileX = Math.Clamp(_dragOriginNormX + snappedDx / safeArea.Width, 0f, 1f);
                 WorkingCopy.CycleProfileY = Math.Clamp(_dragOriginNormY + snappedDy / safeArea.Height, 0f, 1f);
+            }
+            return;
+        }
+
+        if (GetVanillaOverride(SelectedControl) is { } vov)
+        {
+            if (safeArea.Width > 0f && safeArea.Height > 0f)
+            {
+                float snappedDx = Snap(totalDx, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
+                float snappedDy = Snap(totalDy, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
+                vov.UseCustomPosition = true;
+                vov.NormalizedX = Math.Clamp(_dragOriginNormX + snappedDx / safeArea.Width, 0f, 1f);
+                vov.NormalizedY = Math.Clamp(_dragOriginNormY + snappedDy / safeArea.Height, 0f, 1f);
             }
             return;
         }
@@ -400,10 +423,52 @@ public sealed class EditorSessionState
         _dragFingerId = null;
     }
 
+    public void NudgeSelectedVanillaControl(float dx, float dy, RectF currentRect, RectF safeArea)
+    {
+        if (!IsOpen || safeArea.Width <= 0f || safeArea.Height <= 0f || !float.IsFinite(dx) || !float.IsFinite(dy))
+            return;
+
+        if (GetVanillaOverride(SelectedControl) is not { } vov)
+            return;
+
+        PointF center = currentRect.Center;
+        float xPx = (center.X - safeArea.X) + dx;
+        float yPx = (center.Y - safeArea.Y) + dy;
+        float snappedX = Snap(xPx, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
+        float snappedY = Snap(yPx, WorkingCopy.GridSizePx, WorkingCopy.SnapToGrid);
+        vov.UseCustomPosition = true;
+        vov.NormalizedX = Math.Clamp(snappedX / safeArea.Width, 0f, 1f);
+        vov.NormalizedY = Math.Clamp(snappedY / safeArea.Height, 0f, 1f);
+    }
+
+    public void ResetSelectedVanillaPosition()
+    {
+        if (!IsOpen)
+            return;
+
+        if (SelectedControl == HudControlId.VanillaMinimap)
+            WorkingCopy.Minimap = LayoutProfile.CreateDefaultMinimapOverride();
+        else if (SelectedControl == HudControlId.VanillaInfoAccs)
+            WorkingCopy.InfoAccs = LayoutProfile.CreateDefaultInfoAccsOverride();
+    }
+
+    private VanillaUiElementOverride? GetVanillaOverride(HudControlId id) => id switch
+    {
+        HudControlId.VanillaMinimap => WorkingCopy.Minimap,
+        HudControlId.VanillaInfoAccs => WorkingCopy.InfoAccs,
+        _ => null
+    };
+
     public void SetSelectedScale(float scale)
     {
-        if (!IsOpen || SelectedControl == HudControlId.None)
+        if (!IsOpen || SelectedControl == HudControlId.None || !float.IsFinite(scale))
             return;
+
+        if (GetVanillaOverride(SelectedControl) is { } vov)
+        {
+            vov.Scale = Math.Clamp(scale, VanillaUiLayoutMath.MinVanillaScale, VanillaUiLayoutMath.MaxVanillaScale);
+            return;
+        }
 
         ControlLayoutOverride ov = WorkingCopy.GetOrCreateOverride(SelectedControl);
         ov.Scale = Math.Clamp(scale, 0.5f, 2.5f);
@@ -422,6 +487,12 @@ public sealed class EditorSessionState
     {
         if (!IsOpen)
             return;
+
+        if (GetVanillaOverride(id) is { } vov)
+        {
+            vov.Enabled = !vov.Enabled;
+            return;
+        }
 
         ControlLayoutOverride ov = WorkingCopy.GetOrCreateOverride(id);
         ov.Enabled = !ov.Enabled;

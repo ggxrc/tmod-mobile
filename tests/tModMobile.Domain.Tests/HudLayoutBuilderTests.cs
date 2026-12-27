@@ -674,4 +674,99 @@ public class HudLayoutBuilderTests
             }
         }
     }
+
+    [Fact]
+    public void ButtonVisualSizeRatio_IsConstantAcrossResolutionsAndUiScales()
+    {
+        (float W, float H)[] sizes =
+        {
+            (1280f, 720f),
+            (1600f, 720f),
+            (1920f, 1080f),
+            (2400f, 1080f),
+            (2560f, 1440f)
+        };
+        float[] uiScales = { 1.0f, 1.52f, 2.0f };
+        const float controlsScale = 1.30f;
+
+        float? refMove = null;
+        float? refJump = null;
+        float? refQuick = null;
+        float? refCustom = null;
+
+        var profile = new LayoutProfile
+        {
+            CustomButtons =
+            {
+                new CustomKeybindButtonSpec { Id = "c1", NormalizedX = 0.5f, NormalizedY = 0.5f, Scale = 1.0f }
+            }
+        };
+
+        foreach (var (w, h) in sizes)
+        {
+            float baseScale = CoordinateMapper.ComputeResponsiveScale(h);
+            RectF safe = CoordinateMapper.ComputeSafeArea(w, h, 4f, 3f);
+            RectF minimapAnchor = HudLayoutBuilder.ComputeDefaultMinimapAnchor(safe, baseScale);
+
+            foreach (float uiScale in uiScales)
+            {
+                float hudScale = tModMobile.Domain.ModUi.NativeUiScaleMath.ComputeUnifiedHudScale(baseScale, uiScale, controlsScale);
+                var vp = new ViewportSnapshot(w, h, uiScale, 1f, 0f, 0f, 1f);
+                HudLayout baseLayout = HudLayoutBuilder.Build(vp, safe, hudScale, MovementStickMode.Dynamic, HotbarOrientation.Horizontal, true, 0, false, minimapAnchor);
+                AppliedHudLayout applied = ProfileLayoutApplier.Apply(baseLayout, profile, safe, hudScale);
+
+                float moveRatio = applied.Layout.MoveStick.VisualRadius / h;
+                float jumpRatio = applied.Layout.Jump.VisualRadius / h;
+                float quickRatio = applied.Layout.QuickHeal.VisualRect.Height / h;
+                float customRatio = applied.CustomButtons[0].VisualRect.Height / h;
+
+                refMove ??= moveRatio;
+                refJump ??= jumpRatio;
+                refQuick ??= quickRatio;
+                refCustom ??= customRatio;
+
+                Assert.InRange(MathF.Abs(moveRatio - refMove.Value), 0f, 0.003f);
+                Assert.InRange(MathF.Abs(jumpRatio - refJump.Value), 0f, 0.003f);
+                Assert.InRange(MathF.Abs(quickRatio - refQuick.Value), 0f, 0.003f);
+                Assert.InRange(MathF.Abs(customRatio - refCustom.Value), 0f, 0.003f);
+            }
+        }
+    }
+
+    [Fact]
+    public void QuickActions_WithStableDefaultMinimapAnchor_KeepExactPositionBetweenEditorAndGameplay()
+    {
+        var vp = new ViewportSnapshot(2400f, 1080f, 1.52f, 1f, 0f, 0f, 1f);
+        RectF safe = CoordinateMapper.ComputeSafeArea(vp.ScreenWidth, vp.ScreenHeight, 4f, 3f);
+        float baseScale = CoordinateMapper.ComputeResponsiveScale(vp.ScreenHeight);
+        float hudScale = tModMobile.Domain.ModUi.NativeUiScaleMath.ComputeUnifiedHudScale(baseScale, vp.MainUiScale, 1.30f);
+        RectF anchor = HudLayoutBuilder.ComputeDefaultMinimapAnchor(safe, baseScale);
+
+        var profile = new LayoutProfile
+        {
+            Minimap = new VanillaUiElementOverride { Enabled = false, UseCustomPosition = true, NormalizedX = 0.2f, NormalizedY = 0.3f, Scale = 0.5f }
+        };
+        profile.GetOrCreateOverride(HudControlId.QuickHeal).OffsetX = -320f;
+        profile.GetOrCreateOverride(HudControlId.QuickHeal).OffsetY = 200f;
+        profile.GetOrCreateOverride(HudControlId.QuickMana).OffsetX = -260f;
+        profile.GetOrCreateOverride(HudControlId.QuickMana).OffsetY = 200f;
+        profile.GetOrCreateOverride(HudControlId.QuickBuff).OffsetX = -200f;
+        profile.GetOrCreateOverride(HudControlId.QuickBuff).OffsetY = 200f;
+        profile.GetOrCreateOverride(HudControlId.Mount).OffsetX = -140f;
+        profile.GetOrCreateOverride(HudControlId.Mount).OffsetY = 200f;
+
+        HudLayout editorBase = HudLayoutBuilder.Build(vp, safe, hudScale, MovementStickMode.Dynamic, HotbarOrientation.Horizontal, true, 0, false, anchor);
+        AppliedHudLayout editorApplied = ProfileLayoutApplier.Apply(editorBase, profile, safe, hudScale);
+
+        // Even when live minimap is hidden or moved, passing ComputeDefaultMinimapAnchor keeps identical placement.
+        var gameplayVp = vp with { MainUiScale = 1.9f };
+        float gameplayHudScale = tModMobile.Domain.ModUi.NativeUiScaleMath.ComputeUnifiedHudScale(baseScale, gameplayVp.MainUiScale, 1.30f);
+        HudLayout gameplayBase = HudLayoutBuilder.Build(gameplayVp, safe, gameplayHudScale, MovementStickMode.Dynamic, HotbarOrientation.Horizontal, true, 0, false, anchor);
+        AppliedHudLayout gameplayApplied = ProfileLayoutApplier.Apply(gameplayBase, profile, safe, gameplayHudScale);
+
+        Assert.Equal(editorApplied.Layout.QuickHeal.VisualRect, gameplayApplied.Layout.QuickHeal.VisualRect);
+        Assert.Equal(editorApplied.Layout.QuickMana.VisualRect, gameplayApplied.Layout.QuickMana.VisualRect);
+        Assert.Equal(editorApplied.Layout.QuickBuff.VisualRect, gameplayApplied.Layout.QuickBuff.VisualRect);
+        Assert.Equal(editorApplied.Layout.Mount.VisualRect, gameplayApplied.Layout.Mount.VisualRect);
+    }
 }

@@ -419,16 +419,37 @@ public static class MobileHudRenderer
             DrawSpriteRect(spriteBatch, atlas, sel ? HudAtlasMap.JoystickThumbGold : HudAtlasMap.JoystickThumb, thumbRect, Color.White * a);
         }
 
+        void DrawPreviewQuick(RectControl ctrl, int itemType, AtlasRect fallbackGlyph)
+        {
+            if (!ctrl.IsVisible)
+                return;
+            bool sel = selectedControl == ctrl.Id;
+            bool conf = IsConflicting(ctrl.Id);
+            float a = AlphaFor(ctrl.Id);
+            Rectangle rect = ToRect(ctrl.VisualRect);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBase, rect, Color.White * a);
+            Color bCol = conf ? CooldownRed : (sel ? GoldAccent : BorderColor);
+            float bAlpha = (sel || conf) ? 1f : MathF.Min(1f, a + 0.2f);
+            DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnBorder, rect, bCol * bAlpha);
+            if (sel)
+                DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.CircleBtnGoldRing, rect, Color.White);
+            Texture2D? itemTex = HudAtlas.GetItemTexture(itemType);
+            if (itemTex != null)
+                DrawItemCentered(spriteBatch, itemTex, itemType, rect, s, 1.0f, a);
+            else
+                DrawCenteredSprite(spriteBatch, atlas, fallbackGlyph, rect, 0.50f, (sel ? GoldBright : GlyphLight) * a);
+        }
+
         // Basics (Simple, Advanced, Custom)
         DrawPreviewStick(layout.MoveStick, layout.MoveStickThumbRadius);
         DrawPreviewStick(layout.AimStick, layout.AimStickThumbRadius);
         DrawPreviewCircle(layout.Jump, HudAtlasMap.GlyphJump);
         DrawPreviewCircle(layout.Grapple, HudAtlasMap.GlyphGrapple);
         DrawPreviewCircle(layout.Interact, HudAtlasMap.GlyphInteract);
-        DrawPreviewCircle(layout.QuickHeal.IsVisible ? new CircleControl(HudControlId.QuickHeal, layout.QuickHeal.VisualRect.Center, layout.QuickHeal.VisualRect.Width * 0.5f, layout.QuickHeal.HitRect.Width * 0.5f) : default, HudAtlasMap.ActionRestock);
-        DrawPreviewCircle(layout.QuickMana.IsVisible ? new CircleControl(HudControlId.QuickMana, layout.QuickMana.VisualRect.Center, layout.QuickMana.VisualRect.Width * 0.5f, layout.QuickMana.HitRect.Width * 0.5f) : default, HudAtlasMap.ActionRestock);
-        DrawPreviewCircle(layout.QuickBuff.IsVisible ? new CircleControl(HudControlId.QuickBuff, layout.QuickBuff.VisualRect.Center, layout.QuickBuff.VisualRect.Width * 0.5f, layout.QuickBuff.HitRect.Width * 0.5f) : default, HudAtlasMap.ActionRestock);
-        DrawPreviewCircle(layout.Mount.IsVisible ? new CircleControl(HudControlId.Mount, layout.Mount.VisualRect.Center, layout.Mount.VisualRect.Width * 0.5f, layout.Mount.HitRect.Width * 0.5f) : default, HudAtlasMap.GlyphJump);
+        DrawPreviewQuick(layout.QuickHeal, ItemID.HealingPotion, HudAtlasMap.ActionRestock);
+        DrawPreviewQuick(layout.QuickMana, ItemID.ManaPotion, HudAtlasMap.ActionRestock);
+        DrawPreviewQuick(layout.QuickBuff, ItemID.IronskinPotion, HudAtlasMap.ActionRestock);
+        DrawPreviewQuick(layout.Mount, ItemID.SlimySaddle, HudAtlasMap.GlyphJump);
         DrawPreviewSmall(layout.Backpack, HudAtlasMap.Backpack);
         DrawPreviewSmall(layout.Pause, HudAtlasMap.Pause);
         DrawPreviewSmall(layout.Chat, HudAtlasMap.Chat);

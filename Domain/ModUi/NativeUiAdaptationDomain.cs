@@ -20,15 +20,32 @@ public static class NativeUiScaleMath
 {
     public const float MinUiScale = 0.5f;
     public const float MaxUiScale = 2.0f;
+    public const float MinHudScale = 0.35f;
+    public const float MaxHudScale = 2.5f;
     public const float ReferenceUiScale = 1.45f;
     public const float MainMenuReferenceHeight = 900f;
+    public const float MobileMenuReferenceHeight = 640f;
     public const float MinVirtualUiWidth = 600f;
     public const float MinVirtualUiHeight = 450f;
+    public const float MinMenuVirtualWidth = 800f;
+    public const float MinMenuVirtualHeight = 540f;
+
+    public static float ComputeMainMenuUiScale(int screenW, int screenH, float wantedScale, bool dontScaleMainMenuUp)
+    {
+        if (dontScaleMainMenuUp || screenH <= 0)
+            return 1f;
+
+        float wanted = float.IsFinite(wantedScale) && wantedScale > 0.1f ? wantedScale : 1f;
+        float mobileFloor = screenH / MobileMenuReferenceHeight;
+        float target = MathF.Max(wanted, mobileFloor);
+        float maxAllowed = screenW > 0
+            ? Math.Clamp(MathF.Min(screenW / MinMenuVirtualWidth, screenH / MinMenuVirtualHeight), 1.0f, MaxUiScale)
+            : MaxUiScale;
+        return Math.Clamp(target, MinUiScale, maxAllowed);
+    }
 
     public static float ComputeMainMenuUiScale(int screenH, bool dontScaleMainMenuUp) =>
-        (dontScaleMainMenuUp || screenH <= 0)
-            ? 1f
-            : MathF.Max(1f, screenH / MainMenuReferenceHeight);
+        ComputeMainMenuUiScale(0, screenH, 1f, dontScaleMainMenuUp);
 
     public static float ResolveTargetUiScale(
         bool isGameMenu,
@@ -37,7 +54,7 @@ public static class NativeUiScaleMath
         int screenW,
         int screenH) =>
         isGameMenu
-            ? ComputeMainMenuUiScale(screenH, dontScaleMainMenuUp)
+            ? ComputeMainMenuUiScale(screenW, screenH, wantedScale, dontScaleMainMenuUp)
             : ComputeAllowedUiScale(wantedScale, screenW, screenH);
 
     public static float ComputeAllowedUiScale(float wantedScale, int screenW, int screenH)
@@ -64,8 +81,9 @@ public static class NativeUiScaleMath
 
     public static float ComputeUnifiedHudScale(float responsiveScale, float mainUiScale, float controlsScale)
     {
+        float r = float.IsFinite(responsiveScale) && responsiveScale > 0.1f ? responsiveScale : 1f;
         float c = float.IsFinite(controlsScale) ? Math.Clamp(controlsScale, 0.75f, 1.75f) : 1f;
-        return Math.Clamp(ComputeUnifiedModScale(responsiveScale, mainUiScale) * c, 0.55f, 1.55f);
+        return Math.Clamp(r * c, MinHudScale, MaxHudScale);
     }
 }
 
@@ -153,10 +171,10 @@ public static class NativeUiPanelLayoutPolicy
 {
     public static NativePanelLayoutSpec ResolveForState(string stateTypeName) => stateTypeName switch
     {
-        "UICharacterSelect" or "UIWorldSelect" => new(0.72f, 900f, 72f, 144f, true, false),
-        "UIModConfig" or "UIModConfigList" => new(0.76f, 1000f, 76f, 152f, true, true),
-        "UICharacterCreation" or "UIWorldCreation" => new(0.72f, 880f, 72f, 144f, true, false),
-        _ => new(0.74f, 960f, 80f, 160f, true, false)
+        "UICharacterSelect" or "UIWorldSelect" => new(0.80f, 960f, 56f, 112f, true, false),
+        "UIModConfig" or "UIModConfigList" => new(0.82f, 980f, 58f, 116f, true, true),
+        "UICharacterCreation" or "UIWorldCreation" => new(0.80f, 920f, 56f, 112f, true, false),
+        _ => new(0.80f, 960f, 60f, 120f, true, false)
     };
 
     public static (float TopInsetPx, float TotalHeightInsetPx) ComputeCenteredVerticalInsets(

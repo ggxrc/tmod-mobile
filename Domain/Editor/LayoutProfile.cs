@@ -50,6 +50,15 @@ public sealed class CustomKeybindButtonSpec
     public float Opacity { get; set; } = 0.85f;
 }
 
+public sealed class VanillaUiElementOverride
+{
+    public bool Enabled { get; set; } = true;
+    public bool UseCustomPosition { get; set; }
+    public float NormalizedX { get; set; } = 0.85f;
+    public float NormalizedY { get; set; } = 0.25f;
+    public float Scale { get; set; } = 1.0f;
+}
+
 public sealed class LayoutProfile
 {
     public string Name { get; set; } = "Custom";
@@ -65,8 +74,28 @@ public sealed class LayoutProfile
     public float CycleProfileY { get; set; } = 0.08f;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public HotbarOrientation? BaseOrientation { get; set; }
+    public VanillaUiElementOverride Minimap { get; set; } = CreateDefaultMinimapOverride();
+    public VanillaUiElementOverride InfoAccs { get; set; } = CreateDefaultInfoAccsOverride();
     public List<ControlLayoutOverride> Overrides { get; set; } = new();
     public List<CustomKeybindButtonSpec> CustomButtons { get; set; } = new();
+
+    public static VanillaUiElementOverride CreateDefaultMinimapOverride() => new()
+    {
+        Enabled = true,
+        UseCustomPosition = false,
+        NormalizedX = 0.88f,
+        NormalizedY = 0.26f,
+        Scale = 0.72f
+    };
+
+    public static VanillaUiElementOverride CreateDefaultInfoAccsOverride() => new()
+    {
+        Enabled = true,
+        UseCustomPosition = false,
+        NormalizedX = 0.88f,
+        NormalizedY = 0.56f,
+        Scale = 0.90f
+    };
 
     public ControlLayoutOverride? GetOverride(HudControlId id)
     {
@@ -389,6 +418,10 @@ public static class LayoutProfileStore
                 profile.Scope = ProfileScope.Global;
             profile.CycleProfileX = Math.Clamp(FiniteOr(profile.CycleProfileX, 0.50f), 0f, 1f);
             profile.CycleProfileY = Math.Clamp(FiniteOr(profile.CycleProfileY, 0.08f), 0f, 1f);
+            profile.Minimap ??= LayoutProfile.CreateDefaultMinimapOverride();
+            profile.InfoAccs ??= LayoutProfile.CreateDefaultInfoAccsOverride();
+            NormalizeVanillaOverride(profile.Minimap, 0.88f, 0.26f, 0.72f);
+            NormalizeVanillaOverride(profile.InfoAccs, 0.88f, 0.56f, 0.90f);
             profile.Overrides ??= new List<ControlLayoutOverride>();
             profile.Overrides.RemoveAll(o => o is null);
             profile.CustomButtons ??= new List<CustomKeybindButtonSpec>();
@@ -405,6 +438,15 @@ public static class LayoutProfileStore
             foreach (CustomKeybindButtonSpec btn in profile.CustomButtons)
                 NormalizeCustomButton(btn);
         }
+    }
+
+    private static void NormalizeVanillaOverride(VanillaUiElementOverride ov, float defX, float defY, float defScale)
+    {
+        static float FiniteOr(float value, float fallback) => float.IsFinite(value) ? value : fallback;
+
+        ov.NormalizedX = Math.Clamp(FiniteOr(ov.NormalizedX, defX), 0f, 1f);
+        ov.NormalizedY = Math.Clamp(FiniteOr(ov.NormalizedY, defY), 0f, 1f);
+        ov.Scale = Math.Clamp(FiniteOr(ov.Scale, defScale), VanillaUiLayoutMath.MinVanillaScale, VanillaUiLayoutMath.MaxVanillaScale);
     }
 
     public static List<string> NormalizeLinkedMods(IEnumerable<string>? mods)

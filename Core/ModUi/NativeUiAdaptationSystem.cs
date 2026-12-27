@@ -5,13 +5,19 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Mono.Cecil.Cil;
+using MonoMod.Cil;
 using Terraria;
+using Terraria.GameContent;
 using Terraria.GameContent.UI.Elements;
 using Terraria.GameInput;
 using Terraria.ModLoader;
+using Terraria.ModLoader.Config.UI;
 using Terraria.UI;
 using tModMobile.Common.Config;
+using tModMobile.Core.Editor;
 using tModMobile.Core.Touch;
+using tModMobile.Domain.Editor;
 using tModMobile.Domain.Input;
 using tModMobile.Domain.ModUi;
 using InputMode = tModMobile.Domain.Input.InputMode;
@@ -28,6 +34,14 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         typeof(Main).GetField("_uiScaleMatrix", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
     private static readonly MethodInfo? UiScaleSetMethod =
         typeof(Main).GetProperty(nameof(Main.UIScale), BindingFlags.Static | BindingFlags.Public)?.SetMethod;
+    private static readonly FieldInfo? ModConfigMessageField =
+        typeof(UIModConfig).GetField("message", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+    private static readonly MethodInfo? BooleanElementDrawSelfMethod =
+        typeof(BooleanElement).GetMethod("DrawSelf", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo? MinimapLeftOffsetField =
+        typeof(Main).GetField("_minimapTopRightAnchorOffsetTowardsLeft", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+    private static readonly FieldInfo? MinimapBottomOffsetField =
+        typeof(Main).GetField("_minimapTopRightAnchorOffsetTowardsBottom", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
 
     private static readonly HashSet<string> AlwaysAdaptStateNames = new(StringComparer.Ordinal)
     {
@@ -75,8 +89,15 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
         if (UiScaleSetMethod != null)
             MonoModHooks.Add(UiScaleSetMethod, (Action<Action<float>, float>)OnSetUiScale);
+        if (BooleanElementDrawSelfMethod != null)
+            MonoModHooks.Modify(BooleanElementDrawSelfMethod, OnBooleanElementDrawSelfIl);
 
         On_Main.SetDisplayMode += OnSetDisplayMode;
+        On_Main.PreDrawMenu += OnPreDrawMenu;
+        On_Main.UpdateMinimapAnchors += OnUpdateMinimapAnchors;
+        On_Main.DrawMap += OnDrawMap;
+        On_Main.DrawInterface_16_MapOrMinimap += OnDrawInterfaceMapOrMinimap;
+        On_Main.DrawInterface_28_InfoAccs += OnDrawInterfaceInfoAccs;
         On_UserInterface.Update += OnUserInterfaceUpdate;
         On_UserInterface.Draw += OnUserInterfaceDraw;
         On_Main.DrawInterface += OnDrawInterface;
@@ -89,6 +110,11 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         if (!Main.dedServ)
         {
             On_Main.SetDisplayMode -= OnSetDisplayMode;
+            On_Main.PreDrawMenu -= OnPreDrawMenu;
+            On_Main.UpdateMinimapAnchors -= OnUpdateMinimapAnchors;
+            On_Main.DrawMap -= OnDrawMap;
+            On_Main.DrawInterface_16_MapOrMinimap -= OnDrawInterfaceMapOrMinimap;
+            On_Main.DrawInterface_28_InfoAccs -= OnDrawInterfaceInfoAccs;
             On_UserInterface.Update -= OnUserInterfaceUpdate;
             On_UserInterface.Draw -= OnUserInterfaceDraw;
             On_Main.DrawInterface -= OnDrawInterface;
@@ -257,6 +283,206 @@ public sealed class NativeUiAdaptationSystem : ModSystem
     {
         orig(self, gameTime);
         ConsumeTouchClickEdgesAfterDraw();
+    }
+
+    private static void OnPreDrawMenu(
+        On_Main.orig_PreDrawMenu orig,
+        Main self,
+        out Point screenSizeCache,
+        out Point screenSizeCacheAfterScaling)
+    {
+        orig(self, out screenSizeCache, out screenSizeCacheAfterScaling);
+
+        if (Main.dedServ)
+            return;
+
+        MobileConfig config = ModContent.GetInstance<MobileConfig>();
+        if (!config.Enabled)
+            return;
+
+        var (fallbackW, fallbackH) = GetLogicalScreenSize();
+        int origW = screenSizeCache.X > 0 ? screenSizeCache.X : fallbackW;
+        int origH = screenSizeCache.Y > 0 ? screenSizeCache.Y : fallbackH;
+        float wanted = ReadWantedUiScale();
+        float target = NativeUiScaleMath.ResolveTargetUiScale(
+            isGameMenu: true,
+            Main.SettingDontScaleMainMenuUp,
+            wanted,
+            origW,
+            origH);
+
+        if (MathF.Abs(Main.UIScale - target) > 0.002f)
+        {
+            PlayerInput.SetZoom_Unscaled();
+            ApplyUiScaleFields(target);
+            PlayerInput.SetZoom_UI();
+            screenSizeCacheAfterScaling = Main.ScreenSize;
+            _lastEffectiveUiScale = target;
+            if (Main.MenuUI?.CurrentState != null)
+                RecalculateWithUiZoom(Main.MenuUI);
+        }
+    }
+
+    private static void OnBooleanElementDrawSelfIl(ILContext il)
+    {
+        var cursor = new ILCursor(il);
+        // BooleanElement.DrawSelf hardcodes right - 60f for "On"/"Off", colliding with the toggle icon in longer strings like "Desligado".
+        if (cursor.TryGotoNext(MoveType.Before, i => i.MatchLdcR4(60f)))
+        {
+            cursor.Remove();
+            cursor.Emit(OpCodes.Ldarg_0);
+            cursor.EmitDelegate<Func<BooleanElement, float>>(ComputeBooleanLabelRightOffset);
+        }
+    }
+
+    private static float ComputeBooleanLabelRightOffset(BooleanElement element)
+    {
+        string text = element.Value ? Lang.menu[126].Value : Lang.menu[124].Value;
+        float textW = FontAssets.ItemStack.Value.MeasureString(text).X * 0.8f;
+        return MathF.Max(60f, textW + 40f);
+    }
+
+    private static void OnDrawInterfaceMapOrMinimap(On_Main.orig_DrawInterface_16_MapOrMinimap orig, Main self)
+    {
+        if (!Main.dedServ &&
+            ModContent.GetInstance<MobileConfig>().Enabled &&
+            !Main.mapFullscreen &&
+            Main.mapStyle == 1 &&
+            !TouchControlsEditorSystem.ActiveProfileForHud.Minimap.Enabled)
+        {
+            Main.mH = 0;
+            PlayerInput.SetZoom_UI();
+            return;
+        }
+
+        orig(self);
+    }
+
+    private static void OnDrawMap(On_Main.orig_DrawMap orig, Main self, GameTime gameTime)
+    {
+        if (Main.dedServ ||
+            Main.mapFullscreen ||
+            Main.mapStyle != 1 ||
+            !ModContent.GetInstance<MobileConfig>().Enabled)
+        {
+            orig(self, gameTime);
+            return;
+        }
+
+        VanillaUiElementOverride mm = TouchControlsEditorSystem.ActiveProfileForHud.Minimap;
+        if (!mm.Enabled)
+            return;
+
+        float savedMapScale = Main.MapScale;
+        Main.MapScale = Math.Clamp(mm.Scale, VanillaUiLayoutMath.MinVanillaScale, VanillaUiLayoutMath.MaxVanillaScale);
+        try
+        {
+            orig(self, gameTime);
+        }
+        finally
+        {
+            Main.MapScale = savedMapScale;
+        }
+    }
+
+    private static void OnUpdateMinimapAnchors(On_Main.orig_UpdateMinimapAnchors orig)
+    {
+        orig();
+
+        if (Main.dedServ ||
+            Main.mapFullscreen ||
+            Main.mapStyle != 1 ||
+            !ModContent.GetInstance<MobileConfig>().Enabled)
+        {
+            return;
+        }
+
+        VanillaUiElementOverride mm = TouchControlsEditorSystem.ActiveProfileForHud.Minimap;
+        if (!mm.UseCustomPosition)
+            return;
+
+        var (origW, origH) = GetLogicalScreenSize();
+        float uiScale = MathF.Max(0.5f, Main.UIScale);
+        RectF target = VanillaUiLayoutMath.ComputeMinimapRect(mm, TouchEngineSystem.CurrentSafeArea, uiScale, origW, origH);
+        int leftOffset = (int)MathF.Round((origW - target.X) / uiScale);
+        int bottomOffset = (int)MathF.Round(target.Y / uiScale);
+        MinimapLeftOffsetField?.SetValue(null, leftOffset);
+        MinimapBottomOffsetField?.SetValue(null, bottomOffset);
+    }
+
+    private static void OnDrawInterfaceInfoAccs(On_Main.orig_DrawInterface_28_InfoAccs orig, Main self)
+    {
+        if (Main.dedServ || Main.playerInventory || !ModContent.GetInstance<MobileConfig>().Enabled)
+        {
+            orig(self);
+            return;
+        }
+
+        LayoutProfile profile = TouchControlsEditorSystem.ActiveProfileForHud;
+        VanillaUiElementOverride info = profile.InfoAccs;
+        if (!info.Enabled)
+            return;
+
+        float infoScale = Math.Clamp(info.Scale, VanillaUiLayoutMath.MinVanillaScale, VanillaUiLayoutMath.MaxVanillaScale);
+        if (!info.UseCustomPosition && MathF.Abs(infoScale - 1.0f) <= 0.005f)
+        {
+            orig(self);
+            return;
+        }
+
+        var (origW, origH) = GetLogicalScreenSize();
+        float uiScale = MathF.Max(0.5f, Main.UIScale);
+        bool minimapOn = Main.mapStyle == 1 && Main.mapEnabled;
+        RectF target = VanillaUiLayoutMath.ComputeInfoAccsRect(
+            info,
+            TouchEngineSystem.CurrentSafeArea,
+            uiScale,
+            origW,
+            origH,
+            minimapOn && profile.Minimap.Enabled);
+
+        float vanillaAnchorUiX = Main.screenWidth - 280f;
+        float vanillaAnchorUiY = (minimapOn ? 229f : -32f) + 122f;
+        Matrix transform =
+            Matrix.CreateTranslation(-vanillaAnchorUiX, -vanillaAnchorUiY, 0f) *
+            Matrix.CreateScale(uiScale * infoScale, uiScale * infoScale, 1f) *
+            Matrix.CreateTranslation(target.X, target.Y, 0f);
+
+        int savedMouseX = Main.mouseX;
+        int savedMouseY = Main.mouseY;
+        if (info.UseCustomPosition)
+        {
+            Main.mouseX = -10000;
+            Main.mouseY = -10000;
+        }
+
+        Main.spriteBatch.End();
+        Main.spriteBatch.Begin(
+            SpriteSortMode.Deferred,
+            BlendState.AlphaBlend,
+            Main.SamplerStateForCursor,
+            DepthStencilState.None,
+            RasterizerState.CullCounterClockwise,
+            null,
+            transform);
+        try
+        {
+            orig(self);
+        }
+        finally
+        {
+            Main.mouseX = savedMouseX;
+            Main.mouseY = savedMouseY;
+            Main.spriteBatch.End();
+            Main.spriteBatch.Begin(
+                SpriteSortMode.Deferred,
+                BlendState.AlphaBlend,
+                Main.SamplerStateForCursor,
+                DepthStencilState.None,
+                RasterizerState.CullCounterClockwise,
+                null,
+                Main.UIScaleMatrix);
+        }
     }
 
     private static void OnPostDraw(GameTime gameTime)
@@ -429,7 +655,10 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
         var bottomButtons = new List<UIElement>();
         if (spec.EnlargeBottomButtons)
-            CollectBottomButtons(state, bottomButtons);
+        {
+            UIElement? messagePanel = state is UIModConfig ? ModConfigMessageField?.GetValue(state) as UIElement : null;
+            CollectBottomButtons(state, bottomButtons, messagePanel);
+        }
 
         if (rootContainer == null && scrollbars.Count == 0 && bottomButtons.Count == 0)
             return null;
@@ -586,11 +815,15 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         }
     }
 
-    private static void CollectBottomButtons(UIElement root, List<UIElement> results)
+    private static void CollectBottomButtons(UIElement root, List<UIElement> results, UIElement? exclude)
     {
         foreach (UIElement child in root.Children)
         {
+            if (ReferenceEquals(child, exclude))
+                continue;
+
             if (child is UITextPanel<string> &&
+                child.Top.Pixels >= -30f &&
                 (child.VAlign >= 0.9f || child.Top.Pixels < 0f) &&
                 child.Height.Pixels > 15f &&
                 child.Height.Pixels < 34f)
@@ -598,7 +831,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
                 results.Add(child);
             }
 
-            CollectBottomButtons(child, results);
+            CollectBottomButtons(child, results, exclude);
         }
     }
 

@@ -880,8 +880,8 @@ public sealed class UniversalModUiSystem : ModSystem
         if (atlas == null || font == null)
             return;
 
-        float s = Math.Clamp(TouchEngineSystem.CurrentUiScaleFactor, 0.7f, 1.55f);
-        float textScale = Math.Clamp(0.82f * s, 0.65f, 1.25f);
+        float s = Math.Clamp(TouchEngineSystem.CurrentResponsiveScale, 0.45f, 2.5f);
+        float textScale = Math.Clamp(0.88f * s, 0.45f, 2.0f);
         AtlasRect pill = HudAtlasMap.BadgePill;
         var src = new Rectangle(pill.X, pill.Y, pill.Width, pill.Height);
         AtlasRect border = HudAtlasMap.BadgePillBorder;
@@ -983,15 +983,15 @@ public sealed class UniversalModUiSystem : ModSystem
             return list;
 
         RectF safe = TouchEngineSystem.CurrentSafeArea;
-        float s = Math.Clamp(TouchEngineSystem.CurrentUiScaleFactor, 0.7f, 1.55f);
-        int h = Math.Clamp((int)MathF.Round(46f * s), 38, 66);
+        float s = Math.Clamp(TouchEngineSystem.CurrentResponsiveScale, 0.45f, 2.5f);
+        int h = Math.Max(28, (int)MathF.Round(46f * s));
         int gap = Math.Max(5, (int)MathF.Round(6f * s));
         int y = (int)MathF.Round(safe.Y + 8);
         int right = (int)MathF.Round(safe.X + safe.Width - 8);
 
         void AddRight(string id, string label, int baseWidth, bool active, Action onClick)
         {
-            int w = Math.Max(36, (int)MathF.Round(baseWidth * s));
+            int w = Math.Max(24, (int)MathF.Round(baseWidth * s));
             RectF clamped = SafeAreaViewportAdapter.ClampActionBar(new RectF(right - w, y, w, h), safe);
             var rect = new Rectangle((int)clamped.X, (int)clamped.Y, (int)clamped.Width, (int)clamped.Height);
             list.Add((id, label, rect, active, onClick));
