@@ -432,9 +432,11 @@ public class ModUiDomainTests
         NativePanelLayoutSpec generic = NativeUiPanelLayoutPolicy.ResolveForState("UIMods");
 
         Assert.Equal(charSel, worldSel);
-        Assert.True(charSel.WidthPercent >= 0.95f && charSel.MaxWidthPx >= 2000f);
+        Assert.InRange(charSel.WidthPercent, 0.65f, 0.80f);
+        Assert.InRange(charSel.MaxWidthPx, 800f, 1000f);
         Assert.True(modCfg.EnlargeBottomButtons && modCfg.WidenScrollbars);
-        Assert.True(generic.WidthPercent >= 0.90f && generic.WidenScrollbars);
+        Assert.InRange(generic.WidthPercent, 0.65f, 0.80f);
+        Assert.True(generic.WidenScrollbars);
 
         // BUG-20: vertical insets must be symmetric (top margin == bottom margin)
         Assert.Equal(charSel.MaxTopPx * 2f, charSel.MaxHeightInsetPx);

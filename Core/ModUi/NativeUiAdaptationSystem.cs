@@ -260,17 +260,22 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         if (ui?.CurrentState == null)
             return;
 
-        var (origW, _) = GetLogicalScreenSize();
-        bool wasUnscaled = Main.UIScale > 1.01f && MathF.Abs(Main.screenWidth - origW) <= 2f;
-        PlayerInput.SetZoom_UI();
+        int savedW = Main.screenWidth;
+        int savedH = Main.screenHeight;
+        var (origW, origH) = GetLogicalScreenSize();
+        float scale = Main.UIScale > 0.01f ? Main.UIScale : 1f;
+        int uiW = Math.Max(1, (int)MathF.Round(origW / scale));
+        int uiH = Math.Max(1, (int)MathF.Round(origH / scale));
+        Main.screenWidth = uiW;
+        Main.screenHeight = uiH;
         try
         {
             ui.Recalculate();
         }
         finally
         {
-            if (wasUnscaled)
-                PlayerInput.SetZoom_Unscaled();
+            Main.screenWidth = savedW;
+            Main.screenHeight = savedH;
         }
     }
 

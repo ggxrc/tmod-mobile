@@ -137,10 +137,10 @@ public static class NativeUiPanelLayoutPolicy
 {
     public static NativePanelLayoutSpec ResolveForState(string stateTypeName) => stateTypeName switch
     {
-        "UICharacterSelect" or "UIWorldSelect" => new(0.96f, 2200f, 36f, 72f, true, false),
-        "UIModConfig" or "UIModConfigList" => new(0.94f, 2000f, 44f, 88f, true, true),
-        "UICharacterCreation" or "UIWorldCreation" => new(0.92f, 1100f, 40f, 80f, true, false),
-        _ => new(0.92f, 1900f, 48f, 96f, true, false)
+        "UICharacterSelect" or "UIWorldSelect" => new(0.72f, 900f, 72f, 144f, true, false),
+        "UIModConfig" or "UIModConfigList" => new(0.76f, 1000f, 76f, 152f, true, true),
+        "UICharacterCreation" or "UIWorldCreation" => new(0.72f, 880f, 72f, 144f, true, false),
+        _ => new(0.74f, 960f, 80f, 160f, true, false)
     };
 
     public static (float TopInsetPx, float TotalHeightInsetPx) ComputeCenteredVerticalInsets(
