@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2026.10.3.1
-current_phase: 06
-current_phase_name: Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)
-status: fixes_implemented_pending_device_retest
-stopped_at: Correções de UAT (UI responsiva, hotbar 2x5/cantos, Config no editor, toque em mobília/NPC e phone_test.py) implementadas — validando testes e CI/deploy
-last_updated: "2026-12-29T18:45:00Z"
+current_phase: 07
+current_phase_name: Mod UI Polish, Window Centering & Integrated Layout Editor
+status: phase_complete
+stopped_at: Todas as 7 fases da milestone v2026.10.3.1 fechadas após UAT no SM-A736B (build 6e919b0); dívida técnica de contenção de modal (Limpar Conquistas) registrada para sessão dedicada de debug
+last_updated: "2026-12-29T19:55:00Z"
 last_activity: 2026-12-29
-last_activity_desc: Implementadas correções de UAT + script scripts/phone_test.py
-state_head: 73e4cf24609107f2b6ec0a80668a0e81e3dd5441
+last_activity_desc: Fases 6 e 7 fechadas após UAT do usuário na build 6e919b0; dívida técnica anotada em 07-UAT.md
+state_head: 6e919b0
 progress:
   total_phases: 7
-  completed_phases: 5
+  completed_phases: 7
   total_plans: 26
-  completed_plans: 23
+  completed_plans: 26
 ---
 
 # Project State
@@ -77,7 +77,7 @@ Recent decisions affecting current work:
 
 ### Pending Todos
 
-- Tratar feedback de UAT do `SM-A736B` registrado em `.planning/phases/07-mod-ui-polish-window-centering-integrated-layout-editor/07-UAT.md` (prioridade máxima: redimensionamento/alinhamento responsivo universal para UIs vanilla e de mods).
+- Sessão dedicada de `/gsd-debug` no sistema de redimensionamento/contenção de modais (`NativeUiAdaptationSystem.cs` / `ResolveSiblingOverlaps` / `UiSiblingOverlapMath`): na tela **Conquistas (`UIAchievementsMenu`)**, o botão **`Limpar Conquistas`** continua invadindo o limite externo à direita do modal (evidência visual do usuário em 2026-12-29, build `6e919b0`), além do placeholder `"Digite p/ pesquisar"` encostando no `X`. Ver `.planning/phases/07-mod-ui-polish-window-centering-integrated-layout-editor/07-UAT.md`.
 
 ### Roadmap Evolution
 

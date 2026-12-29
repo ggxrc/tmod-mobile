@@ -1,39 +1,29 @@
 ---
 phase: "07"
 slug: "mod-ui-polish-window-centering-integrated-layout-editor"
-status: fixes_implemented_pending_device_retest
+status: passed_with_known_tech_debt
 date: "2026-12-29"
 device: "SM-A736B (2400x1080, RALauncher)"
-build_sha: "28b57db"
+build_sha: "6e919b0"
+ci_run: "52596548583"
 ---
 
-# Phase 07 — UAT Feedback & Resoluções (`SM-A736B`)
+# Phase 07 — Veredito Final de UAT & Dívida Técnica (`SM-A736B`)
 
-> Feedback coletado em 2026-12-29 sobre o build `28b57db`. Decisões confirmadas pelo usuário e implementadas para novo teste no aparelho.
+> Veredito do usuário em 2026-12-29 sobre a build `6e919b0` (CI `52596548583`, `244/244` testes xUnit verdes).
 
-## Decisões Confirmadas pelo Usuário
-1. **Logo em modais:** o logo fica atrás do modal (modal não tem relação com a tela da logo).
-2. **Hotbar:** **Vertical 2×5** (`1,2,3,4,5` na coluna esquerda e `6,7,8,9,0` na coluna direita, de cima para baixo) ou **Horizontal 1×10**, com troca de canto movendo a **hotbar inteira** como bloco único.
-3. **Configurações no Editor:** incluir todas as opções do `ModConfig` que fazem sentido no Editor (fixar analógico, formato/canto da hotbar, mira, ataque automático, gancho, swipes, escala, opacidade, margens seguras, tempo de segurar UI, botões de zoom, cursor virtual e diagnóstico).
-4. **Toque direto em mobília/NPC:**
-   - **Martelos e paredes:** nunca interagem por toque.
-   - **Ferramentas (picareta/machado) e blocos:** interagem por toque apenas na mira `+` (`PrecisionTile`).
-   - **Qualquer outro contexto (armas, consumíveis, mão vazia etc.):** interagem em qualquer mira.
-5. **Automação via `phone`:** script `scripts/phone_test.py` criado para automatizar abertura do RAL → Terraria (superior esquerdo) → Abrir (baixo) → Jogar (superior direito) → aguardar 30s → validar menu inicial e capturar telas.
+## Aprovado pelo Usuário
+- "De resto nada anormal, podemos fechar o que foi feito e então só aprimorar."
+- HUD invariante ao trocar estilo/canto da hotbar.
+- Hotbar `Vertical 2×5` (`1,2,3,4,5 | 6,7,8,9,0` de cima para baixo) e `Horizontal 1×10`, com troca de canto em bloco único.
+- Margem segura aplicada apenas ao lado da câmera (`CameraSafeSide`: Auto/Esq/Dir).
+- Modal **Config** integrado dentro do Editor de Controles.
+- Toque direto em mobílias e NPCs (com regras de ferramentas na mira `+` e martelo/parede bloqueados).
+- Centralização do **Hub da Oficina** (`UIWorkshopHub`) e separação vertical/horizontal geral.
 
-## Correções Implementadas
-- **UI Responsiva Universal (`NativeUiAdaptationDomain.cs`, `NativeUiAdaptationSystem.cs`):**
-  - `AlwaysAdaptStateNames` expandido (`UIWorkshopHub`, `UIAchievementsMenu`, `UIManageMods`, `UIModBrowser`, `UIModSources`, `UIModPacks`, `UIResourcePacks`, `UIInfoMessage`, `UIErrorMessage`).
-  - `IsCenteredModalCandidate` aceita modais centralizados horizontalmente mesmo com `VAlign = 0` e altura fixa (corrige `UIWorkshopHub`).
-  - `UiViewportFitMath.ComputeFitScale` mede o bounding box recursivo completo do `UIState` e reduz proporcionalmente a `UIScale` (`_activeFitUiScale`) sem cortar rodapé ou achatar filhos.
-  - `UiSiblingOverlapMath.ResolveHorizontalRow` detecta e separa irmãos sobrepostos na mesma faixa horizontal (corrige `Voltar` vs `Limpar Conquistas` e `"Digite p/ pesquisar"` vs `X`).
-  - Clamp automático para UIs flutuantes não-modais e centralização real de `Alterar o Tema do Menu` no rodapé da tela inicial.
-- **Hotbar 2×5 / Cantos (`HudEnums.cs`, `LayoutProfile.cs`, `HudLayoutBuilder.cs`, `MobileHudRenderer.cs`, `TouchControlsEditorSystem.cs`):**
-  - `SlotIndex` alterado para `1..5` (col. esq.) e `6..0` (col. dir.) de cima para baixo.
-  - Adicionado `HotbarCorner` e `HudControlId.HotbarGroup` para arraste/troca de canto em bloco único.
-- **Configurações Rápidas no Editor (`TouchControlsEditorSystem.cs`):**
-  - Novo modal `Config` em 2 páginas com snapshot/restore no **Cancelar** e persistência via `ConfigManager.Save` no **Salvar**.
-- **Toque Direto em Mobílias e NPCs (`ItemUseClassifier.cs`, `HudRuntimeBridge.cs`):**
-  - `WorldTapInteractionPolicy.CanTapInteractWorld` + `TryFindWorldInteractTarget` / `IsInteractiveTile` (inclui `ModTile` com `RightClick` sobrescrito via cache).
-- **Automação `phone` (`scripts/phone_test.py`):**
-  - Subcomandos `launch`, `smoke`, `tap`, `shot`, `logs`.
+## Dívida Técnica Registrada — Sessão Dedicada de Debug
+- **Tela de Conquistas (`UIAchievementsMenu`) — botão `Limpar Conquistas` invadindo o limite externo à direita do modal:**
+  - Confirmado visualmente em captura enviada pelo usuário na build `6e919b0`.
+  - Mesmo após a tentativa de conter `MinWidth`/`MaxWidth` e overflow em `ResolveSiblingOverlaps` / `UiSiblingOverlapMath.ResolveHorizontalRow`, o botão `Limpar Conquistas` continua extrapolando o limite externo direito do painel principal.
+  - Também observado anteriormente: placeholder `"Digite p/ pesquisar"` encostando no botão `X` da barra de busca de Conquistas.
+  - **Ação futura:** dedicar uma sessão específica de `/gsd-debug` para inspecionar a árvore real de `UIElement` em runtime (hierarquia, `parentInner.Width`, recálculo posterior de `UITextPanel.MinWidth`/padding e ordem de execução de `Recalculate`) e redesenhar o sistema de contenção/redimensionamento responsivo de modais.

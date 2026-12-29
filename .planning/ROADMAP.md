@@ -17,8 +17,8 @@ The roadmap front-loads the highest technical risks — headless CI packaging, p
 - [x] **Phase 3: Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons** - In-game drag/resize/opacity editor with palette and Apply/Cancel/Reset, 4+ persisted JSON profiles with mid-combat cycling, and customizable touch buttons bound to any installed mod's `ModKeybind`.
 - [x] **Phase 4: Universal Mod UI Adapter, Virtual Keyboard & Virtual Cursor Fallback** - Non-destructive `GameInterfaceLayer` preservation, universal tap/long-press/drag gesture translation, responsive safe-area framing for tML/mod UIs, automatic `SDL_StartTextInput` virtual keyboard with mirror bar, and optional Virtual Cursor/Hover fallback mode.
 - [x] **Phase 5: Faithful Mobile Inventory, Containers & Menus** - Tabbed Terraria Mobile 1.4.4 inventory shell, full touch item manipulation, touch-adapted Chests & NPC Shops with high-value tap protection, and touch-adapted Main Menus with inertial scrolling and safe-area margins.
-- [ ] **Phase 6: Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)** - Finalizar a interface de toque com base nas seis imagens e no vídeo, do título ao jogo e às telas dos mods.
-- [ ] **Phase 7: Mod UI Polish, Window Centering & Integrated Layout Editor**
+- [x] **Phase 6: Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)** - Finalizar a interface de toque com base nas seis imagens e no vídeo, do título ao jogo e às telas dos mods.
+- [x] **Phase 7: Mod UI Polish, Window Centering & Integrated Layout Editor**
 
 ## Phase Details
 
@@ -143,7 +143,7 @@ Plans:
 - [x] 06-12-PLAN.md — Fabricar itens, operar baús e negociar com confirmação pelo preço real
 
 **Onda 7**
-- [ ] 06-13-PLAN.md — Validar a build cliente do mesmo SHA no RAL e registrar evidência por tela
+- [x] 06-13-PLAN.md — Validar a build cliente do mesmo SHA no RAL e registrar evidência por tela
 
 ## Progress
 
@@ -157,18 +157,20 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5 → 6 → 7
 | 3. Touch Controls Editor, Layout Profiles & Custom ModKeybind Buttons | 1/1 | Complete (functional) | 2026-12-25 |
 | 4. Universal Mod UI Adapter, Virtual Keyboard & Virtual Cursor Fallback | 1/1 | Complete (functional) | 2026-12-25 |
 | 5. Faithful Mobile Inventory, Containers & Menus | 1/1 | Complete (functional) | 2026-12-25 |
-| 6. Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out) | 12/13 | In Progress | - |
-| 7. Mod UI Polish, Window Centering & Integrated Layout Editor | 0/0 | Not started | - |
+| 6. Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out) | 13/13 | Complete | 2026-12-29 |
+| 7. Mod UI Polish, Window Centering & Integrated Layout Editor | 3/3 | Complete (tech debt noted) | 2026-12-29 |
 
 ### Phase 7: Mod UI Polish, Window Centering & Integrated Layout Editor
 
 **Goal:** Melhoria da interface do mod + correção de centralização de janelas nativas/modded (`BUG-20`), somadas à tela dedicada do Editor de Layout integrada à edição de controles/keybinds (vanilla + mods instalados), perfis de layout salvos por mod/modpack e picker de ícones usando texturas em runtime do jogo ou do respectivo mod (com sigla + cor de fallback).
-**Requirements**: TBD
+**Requirements**: D-01..D-17 (ver `07-UAT.md` para dívida técnica anotada em `UIAchievementsMenu`)
 **Depends on:** Phase 6
-**Plans:** 0 plans
+**Plans:** 3 plans
 
 Plans:
-- [ ] TBD (run $gsd-plan-phase 7 to break down)
+- [x] 07-01-PLAN.md — Centralização de janelas e polimento visual da UI do mod
+- [x] 07-02-PLAN.md — Perfis por mod/modpack e picker de ícones em runtime
+- [x] 07-03-PLAN.md — Editor de Layout fullscreen integrado e validação UAT (`6e919b0`)
 
 ---
 *Roadmap created: 2026-12-24*
