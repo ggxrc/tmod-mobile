@@ -3,11 +3,11 @@ gsd_state_version: "1.0"
 milestone: v2026.10.3.1
 current_phase: 06
 current_phase_name: Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)
-status: executing
-stopped_at: Phase 07 executed and deployed (CI 52048644928), ready for UAT on SM-A736B
-last_updated: "2026-12-27T03:10:19.530Z"
-last_activity: 2026-12-25
-last_activity_desc: Phase 06 execution started
+status: human_needed
+stopped_at: Fases 1-5 verificadas (passed); Fases 6 e 7 aguardando UAT manual no SM-A736B (240/240 testes locais verdes)
+last_updated: "2026-12-29T17:50:00Z"
+last_activity: 2026-12-29
+last_activity_desc: Reconciliação autônoma — 240/240 testes locais verdes, Fases 3-5 regularizadas, Fases 6-7 em human_needed
 state_head: 73e4cf24609107f2b6ec0a80668a0e81e3dd5441
 progress:
   total_phases: 7

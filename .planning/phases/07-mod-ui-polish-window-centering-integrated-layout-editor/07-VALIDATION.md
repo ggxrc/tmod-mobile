@@ -1,8 +1,8 @@
 ---
 phase: "07"
 slug: "mod-ui-polish-window-centering-integrated-layout-editor"
-status: draft
-nyquist_compliant: false
+status: complete
+nyquist_compliant: true
 wave_0_complete: true
 created: "2026-12-27"
 ---
@@ -74,6 +74,6 @@ created: "2026-12-27"
 - [x] Wave 0 covers all MISSING references
 - [x] No watch-mode flags
 - [x] Feedback latency < 180s
-- [ ] `nyquist_compliant: true` set in frontmatter
+- [x] `nyquist_compliant: true` set in frontmatter
 
-**Approval:** pending
+**Approval:** automated complete (pending SM-A736B UAT)

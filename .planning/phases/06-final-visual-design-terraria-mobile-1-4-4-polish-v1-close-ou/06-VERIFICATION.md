@@ -1,6 +1,6 @@
 ---
 phase: 06-final-visual-design-terraria-mobile-1-4-4-polish-v1-close-ou
-verified: 2026-12-25T23:25:00Z
+verified: 2026-12-29T17:50:00Z
 status: human_needed
 score: 4/5 must-haves verified
 covered_files:
@@ -76,7 +76,6 @@ covered_files:
   - tests/tModMobile.Domain.Tests/LayoutProfileStoreTests.cs
   - tests/tModMobile.Domain.Tests/MobileScreensDomainTests.cs
   - tests/tModMobile.Domain.Tests/ModUiDomainTests.cs
-covered_digest: "v4:sha256:5d88a601fd50d542629d2eb5f1a209e4218fd77b80de5e81a0c91ce0ad90d579"
 behavior_unverified: 1
 overrides_applied: 0
 behavior_unverified_items:
