@@ -15,7 +15,7 @@ from pathlib import Path
 
 PHONE_BIN = "/usr/local/bin/phone"
 RAL_ACTIVITY = "com.app.ralaunch/.feature.init.ui.InitializationActivity"
-CLIENT_LOG = "/sdcard/Android/data/com.app.ralaunch/files/games/tModLoader_c010cd48/tModLoader/tModLoader-Logs/client.log"
+CLIENT_LOG_GLOB = "/sdcard/Android/data/com.app.ralaunch/files/games/tModLoader_*/tModLoader/tModLoader-Logs/client.log"
 REMOTE_UI_XML = "/data/local/tmp/tmod_ui.xml"
 REMOTE_SCREEN = "/sdcard/.phone/tmod_screen.png"
 BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
@@ -111,8 +111,11 @@ def find_node(nodes: list[dict], keywords: list[str], region: tuple[float, float
     return matches[0]
 
 
-def tap_px(x: int, y: int, wait_s: float = 1.0) -> None:
-    run_phone(f"input tap {int(x)} {int(y)}")
+def tap_px(x: int, y: int, wait_s: float = 1.0, hold_ms: int = 0) -> None:
+    if hold_ms > 0:
+        run_phone(f"input swipe {int(x)} {int(y)} {int(x)} {int(y)} {int(hold_ms)}")
+    else:
+        run_phone(f"input tap {int(x)} {int(y)}")
     if wait_s > 0:
         time.sleep(wait_s)
 
@@ -131,7 +134,7 @@ def capture_screen(out_path: Path) -> bool:
 
 
 def read_log_tail(lines: int = 80) -> str:
-    return run_phone(f"tail -n {int(lines)} '{CLIENT_LOG}' 2>&1 || true", timeout=15)
+    return run_phone(f"LOG=$(ls -t {CLIENT_LOG_GLOB} 2>/dev/null | head -n 1); test -n \"$LOG\" && tail -n {int(lines)} \"$LOG\" || echo 'client.log not found'", timeout=15)
 
 
 def cmd_launch(wait_s: int, out_dir: Path) -> dict:
@@ -199,16 +202,20 @@ def cmd_launch(wait_s: int, out_dir: Path) -> dict:
     }
 
 
-def cmd_smoke(wait_s: int, out_dir: Path) -> dict:
+def cmd_smoke(wait_s: int, out_dir: Path, dismiss_workshop: bool = True) -> dict:
     res = cmd_launch(wait_s, out_dir)
     if not res.get("ok") and not res.get("screenshot"):
         return res
 
     w, h = get_screen_size()
-    # In landscape 2400x1080 main menu: Achievements is ~3rd item, Workshop is ~4th item.
+    if dismiss_workshop and "steam workshop" in (res.get("log_tail") or "").lower():
+        print("[phone_test] Fechando aviso do Steam Workshop (Continuar)...")
+        tap_px(int(w * 0.30), int(h * 0.89), 2.5, hold_ms=120)
+        capture_screen(out_dir / "main_menu.png")
+
     extra = {}
     print("[phone_test] Abrindo Conquistas...")
-    tap_px(int(w * 0.50), int(h * 0.51), 2.0)
+    tap_px(int(w * 0.50), int(h * 0.51), 2.0, hold_ms=120)
     ach_path = out_dir / "achievements.png"
     extra["achievements"] = str(ach_path) if capture_screen(ach_path) else None
 
@@ -217,7 +224,7 @@ def cmd_smoke(wait_s: int, out_dir: Path) -> dict:
     time.sleep(1.5)
 
     print("[phone_test] Abrindo Hub da Oficina...")
-    tap_px(int(w * 0.50), int(h * 0.60), 2.0)
+    tap_px(int(w * 0.50), int(h * 0.60), 2.0, hold_ms=120)
     ws_path = out_dir / "workshop.png"
     extra["workshop"] = str(ws_path) if capture_screen(ws_path) else None
 
@@ -234,17 +241,19 @@ def main() -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_launch = sub.add_parser("launch")
-    p_launch.add_argument("--wait", type=int, default=30)
+    p_launch.add_argument("--wait", type=int, default=35)
     p_launch.add_argument("--out-dir", type=Path, default=Path("/tmp/tmod_phone"))
 
     p_smoke = sub.add_parser("smoke")
-    p_smoke.add_argument("--wait", type=int, default=30)
+    p_smoke.add_argument("--wait", type=int, default=35)
     p_smoke.add_argument("--out-dir", type=Path, default=Path("/tmp/tmod_phone"))
+    p_smoke.add_argument("--no-dismiss-workshop", action="store_true")
 
     p_tap = sub.add_parser("tap")
     p_tap.add_argument("x", type=float)
     p_tap.add_argument("y", type=float)
     p_tap.add_argument("--wait", type=float, default=1.2)
+    p_tap.add_argument("--hold-ms", type=int, default=120)
     p_tap.add_argument("--shot", type=Path, default=None)
 
     p_shot = sub.add_parser("shot")
@@ -257,15 +266,15 @@ def main() -> int:
     if args.cmd == "launch":
         print(json.dumps(cmd_launch(args.wait, args.out_dir), ensure_ascii=False, indent=2))
     elif args.cmd == "smoke":
-        print(json.dumps(cmd_smoke(args.wait, args.out_dir), ensure_ascii=False, indent=2))
+        print(json.dumps(cmd_smoke(args.wait, args.out_dir, dismiss_workshop=not args.no_dismiss_workshop), ensure_ascii=False, indent=2))
     elif args.cmd == "tap":
         w, h = get_screen_size()
         px = int(args.x * w) if 0.0 <= args.x <= 1.0 else int(args.x)
         py = int(args.y * h) if 0.0 <= args.y <= 1.0 else int(args.y)
-        tap_px(px, py, args.wait)
+        tap_px(px, py, args.wait, hold_ms=args.hold_ms)
         if args.shot:
             capture_screen(args.shot)
-        print(json.dumps({"tapped": [px, py], "screen": [w, h], "shot": str(args.shot) if args.shot else None}))
+        print(json.dumps({"tapped": [px, py], "hold_ms": args.hold_ms, "screen": [w, h], "shot": str(args.shot) if args.shot else None}))
     elif args.cmd == "shot":
         ok = capture_screen(args.file)
         print(json.dumps({"ok": ok, "file": str(args.file), "log_tail": read_log_tail(30)[-600:]}))
