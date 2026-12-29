@@ -1,13 +1,13 @@
 ---
 gsd_state_version: "1.0"
-milestone: v2026.10.3.1
+milestone: v0.5
 current_phase: 07
 current_phase_name: Mod UI Polish, Window Centering & Integrated Layout Editor
-status: phase_complete
-stopped_at: Todas as 7 fases da milestone v2026.10.3.1 fechadas após UAT no SM-A736B (build 6e919b0); dívida técnica de contenção de modal (Limpar Conquistas) registrada para sessão dedicada de debug
-last_updated: "2026-12-29T19:55:00Z"
+status: milestone_complete
+stopped_at: Milestone v1 (tModMobile v0.5) fechada, arquivada e taggeada
+last_updated: "2026-12-29T19:57:00Z"
 last_activity: 2026-12-29
-last_activity_desc: Fases 6 e 7 fechadas após UAT do usuário na build 6e919b0; dívida técnica anotada em 07-UAT.md
+last_activity_desc: Milestone v1 (v0.5) concluída e arquivada em .planning/milestones/
 state_head: 6e919b0
 progress:
   total_phases: 7

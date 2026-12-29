@@ -1,6 +1,6 @@
 displayName = TmodMobile
 author = ggxrc
-version = 0.1.0
+version = 0.5
 side = Client
 hideCode = false
 hideResources = false
