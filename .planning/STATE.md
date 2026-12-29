@@ -3,11 +3,11 @@ gsd_state_version: "1.0"
 milestone: v2026.10.3.1
 current_phase: 06
 current_phase_name: Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)
-status: human_needed
-stopped_at: Fases 1-5 verificadas (passed); Fases 6 e 7 aguardando UAT manual no SM-A736B (240/240 testes locais verdes)
-last_updated: "2026-12-29T17:50:00Z"
+status: uat_feedback_recorded
+stopped_at: UAT SM-A736B registrado em 07-UAT.md — aguardando alinhamento para debugar UI responsiva, hotbar, config no editor e toque em mobília/NPC
+last_updated: "2026-12-29T18:27:00Z"
 last_activity: 2026-12-29
-last_activity_desc: Reconciliação autônoma — 240/240 testes locais verdes, Fases 3-5 regularizadas, Fases 6-7 em human_needed
+last_activity_desc: Feedback de UAT no SM-A736B registrado em 07-UAT.md (3 prints analisados)
 state_head: 73e4cf24609107f2b6ec0a80668a0e81e3dd5441
 progress:
   total_phases: 7
@@ -77,7 +77,7 @@ Recent decisions affecting current work:
 
 ### Pending Todos
 
-None yet.
+- Tratar feedback de UAT do `SM-A736B` registrado em `.planning/phases/07-mod-ui-polish-window-centering-integrated-layout-editor/07-UAT.md` (prioridade máxima: redimensionamento/alinhamento responsivo universal para UIs vanilla e de mods).
 
 ### Roadmap Evolution
 
