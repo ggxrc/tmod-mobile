@@ -81,7 +81,16 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         "UIModConfig",
         "UIModConfigList",
         "UICharacterCreation",
-        "UIWorldCreation"
+        "UIWorldCreation",
+        "UIWorkshopHub",
+        "UIAchievementsMenu",
+        "UIManageMods",
+        "UIModBrowser",
+        "UIModSources",
+        "UIModPacks",
+        "UIResourcePacks",
+        "UIInfoMessage",
+        "UIErrorMessage"
     };
 
     private sealed class LayoutBackup
@@ -108,9 +117,13 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         public readonly List<(UIScrollbar Bar, StyleDimension OrigWidth)> Scrollbars = new();
         public readonly List<(UIElement Button, StyleDimension OrigTop, StyleDimension OrigHeight)> BottomButtons = new();
         public readonly List<(UIElement Panel, StyleDimension OrigMinWidth)> PercentTextPanels = new();
+        public readonly List<(UIElement El, StyleDimension OrigLeft, StyleDimension OrigWidth, float OrigHAlign)> AdjustedSiblings = new();
+        public readonly List<(UIElement El, StyleDimension OrigLeft, StyleDimension OrigTop)> ClampedFloating = new();
     }
 
     private static ConditionalWeakTable<UIState, LayoutBackup> _layoutBackups = new();
+    private static WeakReference<UIState>? _activeFitState;
+    private static float? _activeFitUiScale;
     private static bool _initialized;
     private static bool _pendingRecalculateUi;
     private static float _lastEffectiveUiScale = -1f;
@@ -168,6 +181,8 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         }
 
         _layoutBackups = new ConditionalWeakTable<UIState, LayoutBackup>();
+        _activeFitState = null;
+        _activeFitUiScale = null;
         _initialized = false;
         _pendingRecalculateUi = false;
         _lastEffectiveUiScale = -1f;
@@ -190,6 +205,9 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
         if (config.Enabled)
         {
+            UIState? currentState = Main.gameMenu ? Main.MenuUI?.CurrentState : Main.InGameUI?.CurrentState;
+            ClearActiveFitIfStateChanged(currentState);
+
             float wanted = ReadWantedUiScale();
             var (origW, origH) = GetLogicalScreenSize();
             float expected = NativeUiScaleMath.ResolveTargetUiScale(
@@ -198,6 +216,8 @@ public sealed class NativeUiAdaptationSystem : ModSystem
                 wanted,
                 origW,
                 origH);
+            if (_activeFitUiScale.HasValue && expected > _activeFitUiScale.Value)
+                expected = _activeFitUiScale.Value;
             if (MathF.Abs(Main.UIScale - expected) > 0.005f)
             {
                 ApplyUiScaleFields(expected);
@@ -291,6 +311,10 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             value,
             origW,
             origH);
+        UIState? currentState = Main.gameMenu ? Main.MenuUI?.CurrentState : Main.InGameUI?.CurrentState;
+        ClearActiveFitIfStateChanged(currentState);
+        if (_activeFitUiScale.HasValue && effective > _activeFitUiScale.Value)
+            effective = _activeFitUiScale.Value;
         ApplyUiScaleFields(effective);
 
         if (MathF.Abs(effective - _lastEffectiveUiScale) > 0.005f)
@@ -357,6 +381,9 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             wanted,
             origW,
             origH);
+        ClearActiveFitIfStateChanged(Main.MenuUI?.CurrentState);
+        if (_activeFitUiScale.HasValue && target > _activeFitUiScale.Value)
+            target = _activeFitUiScale.Value;
 
         if (MathF.Abs(Main.UIScale - target) > 0.002f)
         {
@@ -960,11 +987,20 @@ public sealed class NativeUiAdaptationSystem : ModSystem
     private static void EnsureStateAdaptedAndSized(UserInterface self)
     {
         if (self.CurrentState == null)
+        {
+            if (Main.gameMenu && self == Main.MenuUI || !Main.gameMenu && self == Main.InGameUI)
+                ClearActiveFitIfStateChanged(null);
             return;
+        }
+
+        UIState state = self.CurrentState;
+        bool isActiveUi = (Main.gameMenu && self == Main.MenuUI) || (!Main.gameMenu && self == Main.InGameUI);
+        if (isActiveUi)
+            ClearActiveFitIfStateChanged(state);
 
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
         bool shouldAdapt = config.Enabled && TouchEngineSystem.CurrentMode == InputMode.Touch;
-        bool layoutChanged = ApplyOrRestoreStateLayout(self.CurrentState, shouldAdapt);
+        bool layoutChanged = ApplyOrRestoreStateLayout(state, shouldAdapt);
 
         var (origW, origH) = GetLogicalScreenSize();
         if (origW <= 0 || origH <= 0)
@@ -973,65 +1009,285 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         float uiScale = MathF.Max(0.5f, Main.UIScale);
         float expectedUiW = origW / uiScale;
         float expectedUiH = origH / uiScale;
-        CalculatedStyle curDims = self.CurrentState.GetDimensions();
+        CalculatedStyle curDims = state.GetDimensions();
         bool dimsMismatch = MathF.Abs(curDims.Width - expectedUiW) > 2f || MathF.Abs(curDims.Height - expectedUiH) > 2f;
         LayoutBackup? backup = null;
         bool childCountChanged = false;
-        if (_layoutBackups.TryGetValue(self.CurrentState, out backup) && backup.IsAdapted && backup.RootContainer != null)
+        if (_layoutBackups.TryGetValue(state, out backup) && backup.IsAdapted && backup.RootContainer != null)
             childCountChanged = CountChildren(backup.RootContainer) != backup.LastChildCount;
 
-        if (layoutChanged || dimsMismatch || childCountChanged)
+        if (!layoutChanged && !dimsMismatch && !childCountChanged)
+            return;
+
+        RecalculateWithUiZoom(self);
+
+        if (!shouldAdapt || backup is not { IsAdapted: true })
+            return;
+
+        RectF safe = GetEffectiveSafeArea(origW, origH);
+
+        // 1. Resolve horizontal sibling overlaps inside adapted containers (e.g. Back vs Clear Achievements, search X vs placeholder).
+        if (backup.RootContainer != null)
         {
-            RecalculateWithUiZoom(self);
-            if (shouldAdapt && backup is { IsAdapted: true, RootContainer: { } container })
+            if (ResolveSiblingOverlaps(backup.RootContainer, backup))
+                RecalculateWithUiZoom(self);
+        }
+
+        // 2. Measure recursive content bounds and proportionally auto-fit UIScale if the UI overflows the safe viewport.
+        if (isActiveUi && backup.RootContainer is { } fitRoot)
+        {
+            if (TryMeasureRecursiveBounds(fitRoot, out float mLeft, out float mTop, out float mRight, out float mBottom))
             {
-                bool hasBounds = false;
-                float visTop = float.MaxValue;
-                float visBottom = float.MinValue;
-                if (container is UIPanel)
+                float contentW = mRight - mLeft;
+                float contentH = mBottom - mTop;
+                float maxScale = NativeUiScaleMath.ResolveTargetUiScale(
+                    Main.gameMenu,
+                    Main.SettingDontScaleMainMenuUp,
+                    ReadWantedUiScale(),
+                    origW,
+                    origH);
+                float fitScale = UiViewportFitMath.ComputeFitScale(
+                    contentW,
+                    contentH,
+                    safe.Width,
+                    safe.Height,
+                    uiScale,
+                    NativeUiScaleMath.MinUiScale,
+                    maxScale,
+                    fillRatioW: 0.94f,
+                    fillRatioH: 0.90f);
+
+                if (fitScale < uiScale - 0.01f)
                 {
-                    CalculatedStyle cd = container.GetOuterDimensions();
-                    if (cd.Width > 0.5f && cd.Height > 0.5f)
-                    {
-                        visTop = cd.Y;
-                        visBottom = cd.Y + cd.Height;
-                        hasBounds = true;
-                    }
+                    _activeFitState = new WeakReference<UIState>(state);
+                    _activeFitUiScale = fitScale;
+                    _lastEffectiveUiScale = fitScale;
+                    ApplyUiScaleFields(fitScale);
+                    uiScale = fitScale;
+                    expectedUiH = origH / uiScale;
+                    backup.LastUiScale = uiScale;
+                    RecalculateWithUiZoom(self);
                 }
-
-                foreach (UIElement child in container.Children)
-                {
-                    CalculatedStyle d = child.GetOuterDimensions();
-                    if (d.Width <= 0.5f || d.Height <= 0.5f)
-                        continue;
-
-                    if (d.Y < visTop) visTop = d.Y;
-                    if (d.Y + d.Height > visBottom) visBottom = d.Y + d.Height;
-                    hasBounds = true;
-                }
-
-                if (hasBounds)
-                {
-                    RectF safe = GetEffectiveSafeArea(origW, origH);
-                    float safeTopUi = MathF.Max(0f, safe.Y / uiScale);
-                    float safeBottomUi = MathF.Max(0f, (origH - safe.Bottom) / uiScale);
-                    float newTopPx = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
-                        container.Top.Pixels,
-                        visTop,
-                        visBottom,
-                        expectedUiH,
-                        safeTopUi,
-                        safeBottomUi);
-                    if (MathF.Abs(newTopPx - container.Top.Pixels) > 0.75f)
-                    {
-                        container.Top.Set(newTopPx, 0f);
-                        RecalculateWithUiZoom(self);
-                    }
-                }
-
-                backup.LastChildCount = CountChildren(container);
             }
         }
+
+        // 3. Re-center modal vertically on the safe area using full recursive visual bounds (logo stays behind modal).
+        if (backup.RootContainer is { } container)
+        {
+            if (TryMeasureRecursiveBounds(container, out _, out float visTop, out _, out float visBottom))
+            {
+                float safeTopUi = MathF.Max(0f, safe.Y / uiScale);
+                float safeBottomUi = MathF.Max(0f, (origH - safe.Bottom) / uiScale);
+                float newTopPx = NativeUiPanelLayoutPolicy.ComputeVisualCenterTopOffset(
+                    container.Top.Pixels,
+                    visTop,
+                    visBottom,
+                    expectedUiH,
+                    safeTopUi,
+                    safeBottomUi);
+                if (MathF.Abs(newTopPx - container.Top.Pixels) > 0.75f)
+                {
+                    container.Top.Set(newTopPx, 0f);
+                    RecalculateWithUiZoom(self);
+                }
+            }
+
+            backup.LastChildCount = CountChildren(container);
+        }
+        else if (isActiveUi)
+        {
+            // 4. Non-modal floating UIs: clamp direct children inside the safe viewport without resizing their anchor role.
+            float safeLeftUi = MathF.Max(0f, safe.X / uiScale);
+            float safeRightUi = MathF.Min(expectedUiW, safe.Right / uiScale);
+            float safeTopUi = MathF.Max(0f, safe.Y / uiScale);
+            float safeBottomUi = MathF.Min(expectedUiH, safe.Bottom / uiScale);
+            bool clampedAny = false;
+            foreach (UIElement child in state.Children)
+            {
+                CalculatedStyle cd = child.GetOuterDimensions();
+                if (cd.Width <= 1f || cd.Height <= 1f)
+                    continue;
+                if (cd.Width >= expectedUiW * 0.95f && cd.Height >= expectedUiH * 0.95f)
+                    continue;
+
+                float dx = 0f;
+                float dy = 0f;
+                if (cd.X < safeLeftUi) dx = safeLeftUi - cd.X;
+                else if (cd.X + cd.Width > safeRightUi) dx = safeRightUi - (cd.X + cd.Width);
+                if (cd.Y < safeTopUi) dy = safeTopUi - cd.Y;
+                else if (cd.Y + cd.Height > safeBottomUi) dy = safeBottomUi - (cd.Y + cd.Height);
+
+                if (MathF.Abs(dx) > 1f || MathF.Abs(dy) > 1f)
+                {
+                    RecordFloatingBackup(backup, child);
+                    child.Left.Set(child.Left.Pixels + dx, child.Left.Percent);
+                    child.Top.Set(child.Top.Pixels + dy, child.Top.Percent);
+                    clampedAny = true;
+                }
+            }
+
+            if (clampedAny)
+                RecalculateWithUiZoom(self);
+        }
+    }
+
+    private static void ClearActiveFitIfStateChanged(UIState? currentState)
+    {
+        if (_activeFitState == null)
+            return;
+
+        if (currentState == null || !_activeFitState.TryGetTarget(out UIState? fitState) || !ReferenceEquals(fitState, currentState))
+        {
+            _activeFitState = null;
+            _activeFitUiScale = null;
+        }
+    }
+
+    private static bool TryMeasureRecursiveBounds(
+        UIElement root,
+        out float minLeft,
+        out float minTop,
+        out float maxRight,
+        out float maxBottom)
+    {
+        minLeft = float.MaxValue;
+        minTop = float.MaxValue;
+        maxRight = float.MinValue;
+        maxBottom = float.MinValue;
+        bool hasBounds = false;
+
+        void Visit(UIElement el, bool isRoot)
+        {
+            CalculatedStyle d = el.GetOuterDimensions();
+            if (d.Width > 0.5f && d.Height > 0.5f)
+            {
+                if (!isRoot || el is UIPanel)
+                {
+                    if (d.X < minLeft) minLeft = d.X;
+                    if (d.Y < minTop) minTop = d.Y;
+                    if (d.X + d.Width > maxRight) maxRight = d.X + d.Width;
+                    if (d.Y + d.Height > maxBottom) maxBottom = d.Y + d.Height;
+                    hasBounds = true;
+                }
+            }
+
+            if (el is UIList || el.OverflowHidden)
+                return;
+
+            foreach (UIElement child in el.Children)
+                Visit(child, false);
+        }
+
+        Visit(root, true);
+        return hasBounds;
+    }
+
+    private static bool ResolveSiblingOverlaps(UIElement root, LayoutBackup backup)
+    {
+        bool changedAny = false;
+
+        void Visit(UIElement container)
+        {
+            if (container is UIList)
+                return;
+
+            CalculatedStyle parentInner = container.GetInnerDimensions();
+            if (parentInner.Width > 40f && parentInner.Height > 16f)
+            {
+                var candidates = new List<(UIElement El, CalculatedStyle D)>();
+                foreach (UIElement child in container.Children)
+                {
+                    CalculatedStyle cd = child.GetOuterDimensions();
+                    if (cd.Width <= 4f || cd.Height <= 4f)
+                        continue;
+                    if (cd.Width >= parentInner.Width * 0.95f && cd.Height >= parentInner.Height * 0.95f)
+                        continue;
+                    if (child is UIScrollbar)
+                        continue;
+                    candidates.Add((child, cd));
+                }
+
+                if (candidates.Count >= 2)
+                {
+                    var visited = new bool[candidates.Count];
+                    for (int i = 0; i < candidates.Count; i++)
+                    {
+                        if (visited[i])
+                            continue;
+
+                        var row = new List<int> { i };
+                        visited[i] = true;
+                        float rowTop = candidates[i].D.Y;
+                        float rowBot = rowTop + candidates[i].D.Height;
+
+                        for (int j = i + 1; j < candidates.Count; j++)
+                        {
+                            if (visited[j])
+                                continue;
+                            float jTop = candidates[j].D.Y;
+                            float jBot = jTop + candidates[j].D.Height;
+                            float overlapY = MathF.Min(rowBot, jBot) - MathF.Max(rowTop, jTop);
+                            float minH = MathF.Min(rowBot - rowTop, jBot - jTop);
+                            if (minH > 0f && overlapY >= minH * 0.5f)
+                            {
+                                row.Add(j);
+                                visited[j] = true;
+                            }
+                        }
+
+                        if (row.Count < 2)
+                            continue;
+
+                        var slots = new HorizontalSlot[row.Count];
+                        for (int k = 0; k < row.Count; k++)
+                        {
+                            CalculatedStyle d = candidates[row[k]].D;
+                            slots[k] = new HorizontalSlot(d.X - parentInner.X, d.Width);
+                        }
+
+                        HorizontalRowResolution res = UiSiblingOverlapMath.ResolveHorizontalRow(slots, parentInner.Width, gapPx: 6f);
+                        if (!res.Changed)
+                            continue;
+
+                        for (int k = 0; k < row.Count; k++)
+                        {
+                            UIElement el = candidates[row[k]].El;
+                            RecordSiblingBackup(backup, el);
+                            el.HAlign = 0f;
+                            el.Left.Set(res.Slots[k].Left, 0f);
+                            el.Width.Set(res.Slots[k].Width, 0f);
+                            changedAny = true;
+                        }
+                    }
+                }
+            }
+
+            foreach (UIElement child in container.Children)
+                Visit(child);
+        }
+
+        Visit(root);
+        return changedAny;
+    }
+
+    private static void RecordSiblingBackup(LayoutBackup backup, UIElement el)
+    {
+        for (int i = 0; i < backup.AdjustedSiblings.Count; i++)
+        {
+            if (ReferenceEquals(backup.AdjustedSiblings[i].El, el))
+                return;
+        }
+        backup.AdjustedSiblings.Add((el, el.Left, el.Width, el.HAlign));
+    }
+
+    private static void RecordFloatingBackup(LayoutBackup backup, UIElement el)
+    {
+        for (int i = 0; i < backup.ClampedFloating.Count; i++)
+        {
+            if (ReferenceEquals(backup.ClampedFloating[i].El, el))
+                return;
+        }
+        backup.ClampedFloating.Add((el, el.Left, el.Top));
     }
 
     private static void OnUserInterfaceUpdate(On_UserInterface.orig_Update orig, UserInterface self, GameTime time)
@@ -1189,15 +1445,10 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
         if (backup.RootContainer is { } container)
         {
-            float safeLeftUi = MathF.Max(0f, safe.X / uiScale);
-            float safeRightUi = MathF.Max(0f, (origW - safe.Right) / uiScale);
-            float safeTopUi = MathF.Max(0f, safe.Y / uiScale);
-            float safeBottomUi = MathF.Max(0f, (origH - safe.Bottom) / uiScale);
             float safeWidthUi = MathF.Max(100f, safe.Width / uiScale);
+            float safeHeightUi = MathF.Max(100f, safe.Height / uiScale);
 
-            float maxUsableWidth = MathF.Max(100f, MathF.Min(spec.MaxWidthPx, safeWidthUi - MathF.Max(safeLeftUi, safeRightUi) * 0.25f));
-            var (topInset, totalVertInset) = NativeUiPanelLayoutPolicy.ComputeCenteredVerticalInsets(spec.MaxTopPx, safeTopUi, safeBottomUi);
-
+            // Center modal in the safe viewport while preserving its intrinsic proportions (auto-fit handles overflow).
             container.HAlign = 0.5f;
             container.VAlign = 0.5f;
             container.Left.Set(0f, 0f);
@@ -1206,22 +1457,21 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             container.MarginRight = 0f;
             container.MarginTop = 0f;
             container.MarginBottom = 0f;
-            container.Width.Set(0f, spec.WidthPercent);
-            container.MaxWidth.Set(maxUsableWidth, 0f);
 
-            float screenHUi = origH / uiScale;
+            if (backup.OrigWidth.Percent > 0.01f)
+                container.Width.Set(backup.OrigWidth.Pixels, MathF.Min(backup.OrigWidth.Percent, 0.94f));
+            if (backup.OrigMaxWidth.Pixels > 0f)
+                container.MaxWidth.Set(MathF.Min(backup.OrigMaxWidth.Pixels, safeWidthUi * 0.96f), 0f);
+            else if (backup.OrigWidth.Percent > 0.01f)
+                container.MaxWidth.Set(MathF.Min(spec.MaxWidthPx / 0.85f, safeWidthUi * 0.96f), 0f);
+
             if (backup.OrigHeight.Percent >= 0.90f)
-            {
-                float targetH = MathF.Max(260f, (screenHUi - totalVertInset) * spec.HeightScale);
-                container.Height.Set(targetH, 0f);
-            }
-            else if (backup.OrigHeight.Percent > 0.01f || backup.OrigHeight.Pixels > 0f)
-            {
-                container.Height.Set(backup.OrigHeight.Pixels * spec.HeightScale, backup.OrigHeight.Percent * spec.HeightScale);
-            }
+                container.Height.Set(0f, 0.88f);
+            else
+                container.Height = backup.OrigHeight;
 
             if (backup.OrigMaxHeight.Pixels > 0f)
-                container.MaxHeight.Set(MathF.Min(backup.OrigMaxHeight.Pixels * spec.HeightScale, MathF.Max(180f, screenHUi - topInset * 2f)), 0f);
+                container.MaxHeight.Set(MathF.Min(backup.OrigMaxHeight.Pixels, safeHeightUi * 0.94f), 0f);
 
             backup.LastChildCount = -1;
         }
@@ -1273,6 +1523,23 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             btn.Top = origTop;
             btn.Height = origHeight;
         }
+
+        for (int i = 0; i < backup.AdjustedSiblings.Count; i++)
+        {
+            var (el, origLeft, origWidth, origHAlign) = backup.AdjustedSiblings[i];
+            el.Left = origLeft;
+            el.Width = origWidth;
+            el.HAlign = origHAlign;
+        }
+        backup.AdjustedSiblings.Clear();
+
+        for (int i = 0; i < backup.ClampedFloating.Count; i++)
+        {
+            var (el, origLeft, origTop) = backup.ClampedFloating[i];
+            el.Left = origLeft;
+            el.Top = origTop;
+        }
+        backup.ClampedFloating.Clear();
     }
 
     private static UIElement? FindRootContainer(UIState state, bool isKnownState)

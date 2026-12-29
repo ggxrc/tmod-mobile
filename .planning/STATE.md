@@ -3,11 +3,11 @@ gsd_state_version: "1.0"
 milestone: v2026.10.3.1
 current_phase: 06
 current_phase_name: Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)
-status: uat_feedback_recorded
-stopped_at: UAT SM-A736B registrado em 07-UAT.md — aguardando alinhamento para debugar UI responsiva, hotbar, config no editor e toque em mobília/NPC
-last_updated: "2026-12-29T18:27:00Z"
+status: fixes_implemented_pending_device_retest
+stopped_at: Correções de UAT (UI responsiva, hotbar 2x5/cantos, Config no editor, toque em mobília/NPC e phone_test.py) implementadas — validando testes e CI/deploy
+last_updated: "2026-12-29T18:45:00Z"
 last_activity: 2026-12-29
-last_activity_desc: Feedback de UAT no SM-A736B registrado em 07-UAT.md (3 prints analisados)
+last_activity_desc: Implementadas correções de UAT + script scripts/phone_test.py
 state_head: 73e4cf24609107f2b6ec0a80668a0e81e3dd5441
 progress:
   total_phases: 7

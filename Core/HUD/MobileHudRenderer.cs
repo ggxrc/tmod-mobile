@@ -502,6 +502,19 @@ public static class MobileHudRenderer
             DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlot, sr, Color.White * globalIdle);
             DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.HotbarSlotBorder, sr, BorderColor * MathF.Min(1f, globalIdle + 0.2f));
         }
+        if (selectedControl == HudControlId.HotbarGroup)
+        {
+            RectF hbBounds = HudLayoutBuilder.GetHotbarBounds(layout);
+            if (hbBounds.Width > 0f && hbBounds.Height > 0f)
+            {
+                var pad = new Rectangle(
+                    (int)MathF.Round(hbBounds.X - 4f),
+                    (int)MathF.Round(hbBounds.Y - 4f),
+                    (int)MathF.Round(hbBounds.Width + 8f),
+                    (int)MathF.Round(hbBounds.Height + 8f));
+                DrawSpriteRect(spriteBatch, atlas, HudAtlasMap.BadgePillBorder, pad, GoldAccent);
+            }
+        }
 
         // Advanced & Custom: toggles, gestures & secondary actions
         if (tab != EditorTab.Simple)

@@ -319,15 +319,15 @@ public class MobileScreensDomainTests
 
         Assert.Equal(50, seen.Count);
 
-        // 0/1 at bottom, 8/9 at top for first two columns
-        Assert.True(layout.MainSlots[0].Rect.Y > layout.MainSlots[8].Rect.Y);
-        Assert.True(layout.MainSlots[1].Rect.Y > layout.MainSlots[9].Rect.Y);
-        Assert.Equal(layout.MainSlots[0].Rect.Y, layout.MainSlots[1].Rect.Y, 2);
-        Assert.Equal(layout.MainSlots[8].Rect.Y, layout.MainSlots[9].Rect.Y, 2);
+        // Left column top-to-bottom: 0..4 (1..5); right column top-to-bottom: 5..9 (6..0)
+        Assert.True(layout.MainSlots[0].Rect.Y < layout.MainSlots[4].Rect.Y);
+        Assert.True(layout.MainSlots[5].Rect.Y < layout.MainSlots[9].Rect.Y);
+        Assert.Equal(layout.MainSlots[0].Rect.Y, layout.MainSlots[5].Rect.Y, 2);
+        Assert.Equal(layout.MainSlots[4].Rect.Y, layout.MainSlots[9].Rect.Y, 2);
 
         // Gap between col 0 and col 1 misses
-        float gapX = layout.MainSlots[8].Rect.Right + layout.Grid.Gap * 0.5f;
-        float gapY = layout.MainSlots[8].Rect.Y + layout.Grid.CellSize * 0.5f;
+        float gapX = layout.MainSlots[0].Rect.Right + layout.Grid.Gap * 0.5f;
+        float gapY = layout.MainSlots[0].Rect.Y + layout.Grid.CellSize * 0.5f;
         Assert.False(layout.HitTestGrid(new PointF(gapX, gapY), out _, out _));
 
         // Slot 37 hit test
@@ -546,13 +546,13 @@ public class MobileScreensDomainTests
         float s = CoordinateMapper.ComputeResponsiveScale(1080f);
         MobileInventoryLayout layout = MobileInventoryLayout.Compute(vp, safe, s * 1.30f, s, false, false, false);
 
-        InventoryGridSlot s0 = layout.MainSlots[8];
-        InventoryGridSlot s1 = layout.MainSlots[9];
+        InventoryGridSlot s0 = layout.MainSlots[0];
+        InventoryGridSlot s1 = layout.MainSlots[5];
 
         // Boundary inside s0 selects only s0
         Assert.True(layout.HitTestGrid(new PointF(s0.Rect.Right - 0.5f, s0.Rect.Y + 10f), out var src0, out int idx0));
         Assert.Equal(InventorySlotSource.MainInventory, src0);
-        Assert.Equal(8, idx0);
+        Assert.Equal(0, idx0);
 
         // Gap between s0 and s1 misses grid hit (cancels transfer)
         float midGapX = (s0.Rect.Right + s1.Rect.X) * 0.5f;

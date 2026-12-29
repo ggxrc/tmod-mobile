@@ -52,3 +52,17 @@ public static class ItemUseClassifier
         return AimUseMode.AimOnly;
     }
 }
+
+public static class WorldTapInteractionPolicy
+{
+    public static bool CanTapInteractWorld(ItemUseFacts heldItem, AimCursorMode cursorMode)
+    {
+        if (heldItem.Hammer > 0 || heldItem.CreateWall >= 0)
+            return false;
+
+        if (heldItem.Pick > 0 || heldItem.Axe > 0 || heldItem.CreateTile >= 0)
+            return cursorMode == AimCursorMode.PrecisionTile;
+
+        return true;
+    }
+}

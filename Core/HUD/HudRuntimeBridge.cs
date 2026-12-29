@@ -5,8 +5,10 @@ using System.Reflection;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.Audio;
+using Terraria.DataStructures;
 using Terraria.GameInput;
 using Terraria.ID;
+using Terraria.ModLoader;
 using tModMobile.Common.Config;
 using tModMobile.Core.Editor;
 using tModMobile.Domain.Editor;
@@ -25,11 +27,20 @@ public sealed class HudRuntimeBridge
         typeof(Main).GetField("SmartCursorWanted_GamePad", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
     private static readonly PropertyInfo? SmartCursorWantedGamePadProp =
         typeof(Main).GetProperty("SmartCursorWanted_GamePad", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+    private static readonly Dictionary<int, bool> ModTileRightClickCache = new();
 
     private readonly Dictionary<long, HudControlId> _fingerControls = new();
     private readonly HashSet<HudControlId> _pressedControls = new();
     private readonly Dictionary<long, PointF> _mapFingers = new();
     private readonly MovementStickLogic _moveStick = new();
+
+    private bool _worldTouchWasDown;
+    private bool _worldTapInteractActive;
+    private bool _worldTapInteractPulseThisTick;
+    private PointF _worldTapInteractTarget;
+    private bool _worldTapInteractIsTile;
+    private int _worldTapInteractTileX;
+    private int _worldTapInteractTileY;
 
     private RectF _minimapRect;
     private long? _moveStickFingerId;
@@ -246,7 +257,8 @@ public sealed class HudRuntimeBridge
             HotbarExpanded,
             selectedSlot,
             config.ShowZoomButtons,
-            defaultMinimapAnchor);
+            defaultMinimapAnchor,
+            activeProfile.HotbarCorner);
 
         AppliedHudLayout applied = ProfileLayoutApplier.Apply(
             baseLayout,
@@ -726,39 +738,67 @@ public sealed class HudRuntimeBridge
             }
             else
             {
-                AimCursorResolution res = AimCursorLogic.ResolveWorldTouchTarget(
-                    playerCenter,
-                    rawWorld,
-                    _cursorMode,
-                    isTool,
-                    ResolveCurrentAimOrFacingDir(player));
-                _lastAimDir = res.Direction;
-                _lastAimMag = res.Magnitude;
-                if (_cursorMode == AimCursorMode.PrecisionTile)
+                bool isNewWorldDown = (hasWorldTouch && !_worldTouchWasDown) || (worldQuickTap && !hasWorldTouch);
+                if (isNewWorldDown &&
+                    WorldTapInteractionPolicy.CanTapInteractWorld(BuildItemUseFacts(heldItem), _cursorMode) &&
+                    TryFindWorldInteractTarget(player, rawWorld, out PointF iTarget, out bool iIsTile, out int iTx, out int iTy))
                 {
-                    _hasPinnedWorldTarget = true;
-                    _pinnedWorldTarget = res.WorldTarget;
+                    _worldTapInteractActive = true;
+                    _worldTapInteractPulseThisTick = true;
+                    _worldTapInteractTarget = iTarget;
+                    _worldTapInteractIsTile = iIsTile;
+                    _worldTapInteractTileX = iTx;
+                    _worldTapInteractTileY = iTy;
+                }
+
+                if (_worldTapInteractActive)
+                {
+                    resolvedAimWorld = _worldTapInteractTarget;
+                    resolvedIsTileTarget = _worldTapInteractIsTile;
+                    hasActiveWorldAim = true;
+                    useItemHeld = false;
+                    autoSwingPulse = false;
                 }
                 else
                 {
-                    _hasPinnedWorldTarget = false;
-                }
-
-                resolvedAimWorld = res.WorldTarget;
-                resolvedIsTileTarget = res.IsTileSnapped;
-                hasActiveWorldAim = true;
-
-                if (heldItem != null && heldItem.type > 0 && configuredAimMode != AimUseMode.AimOnly)
-                {
-                    useItemHeld = true;
-                    if (EffectiveAutoSwing && !heldItem.autoReuse && !heldItem.channel &&
-                        player.itemAnimation == 0 && player.reuseDelay == 0)
+                    AimCursorResolution res = AimCursorLogic.ResolveWorldTouchTarget(
+                        playerCenter,
+                        rawWorld,
+                        _cursorMode,
+                        isTool,
+                        ResolveCurrentAimOrFacingDir(player));
+                    _lastAimDir = res.Direction;
+                    _lastAimMag = res.Magnitude;
+                    if (_cursorMode == AimCursorMode.PrecisionTile)
                     {
-                        autoSwingPulse = true;
+                        _hasPinnedWorldTarget = true;
+                        _pinnedWorldTarget = res.WorldTarget;
+                    }
+                    else
+                    {
+                        _hasPinnedWorldTarget = false;
+                    }
+
+                    resolvedAimWorld = res.WorldTarget;
+                    resolvedIsTileTarget = res.IsTileSnapped;
+                    hasActiveWorldAim = true;
+
+                    if (heldItem != null && heldItem.type > 0 && configuredAimMode != AimUseMode.AimOnly)
+                    {
+                        useItemHeld = true;
+                        if (EffectiveAutoSwing && !heldItem.autoReuse && !heldItem.channel &&
+                            player.itemAnimation == 0 && player.reuseDelay == 0)
+                        {
+                            autoSwingPulse = true;
+                        }
                     }
                 }
             }
         }
+
+        if (!hasWorldTouch && !_worldTapInteractPulseThisTick)
+            _worldTapInteractActive = false;
+        _worldTouchWasDown = hasWorldTouch;
 
         bool useItemButtonHeld = HasFingerForControl(HudControlId.UseItem);
         bool useItemButtonActive = useItemButtonHeld && heldItem != null && heldItem.type > 0;
@@ -773,7 +813,8 @@ public sealed class HudRuntimeBridge
         }
 
         bool grappleFired = _grappleFiredThisTick;
-        bool interactHeld = HasFingerForControl(HudControlId.Interact) || _interactPressedThisTick;
+        bool worldTapInteractHeld = _worldTapInteractActive || _worldTapInteractPulseThisTick;
+        bool interactHeld = HasFingerForControl(HudControlId.Interact) || _interactPressedThisTick || worldTapInteractHeld;
         bool quickHealPressed = _quickHealPressedThisTick;
         bool quickManaPressed = _quickManaPressedThisTick;
         bool quickBuffPressed = _quickBuffPressedThisTick;
@@ -824,6 +865,11 @@ public sealed class HudRuntimeBridge
         }
 
         PointF projectedScreen = WriteProjectedWorldCursor(worldTarget, vp);
+        if (worldTapInteractHeld && _worldTapInteractIsTile)
+        {
+            Player.tileTargetX = _worldTapInteractTileX;
+            Player.tileTargetY = _worldTapInteractTileY;
+        }
         HasAimCursor = true;
         AimCursorWorldPos = worldTarget;
         AimCursorScreenPos = projectedScreen;
@@ -958,6 +1004,13 @@ public sealed class HudRuntimeBridge
         _sessionAimOverride = null;
         _lockedNpcIndex = -1;
         _worldPinchLatch = false;
+        _worldTouchWasDown = false;
+        _worldTapInteractActive = false;
+        _worldTapInteractPulseThisTick = false;
+        _worldTapInteractTarget = default;
+        _worldTapInteractIsTile = false;
+        _worldTapInteractTileX = 0;
+        _worldTapInteractTileY = 0;
         _mapDragged = false;
         _mapPinched = false;
         _pendingMapPanDelta = default;
@@ -1468,6 +1521,7 @@ public sealed class HudRuntimeBridge
         _jumpPressedThisTick = false;
         _grappleFiredThisTick = false;
         _interactPressedThisTick = false;
+        _worldTapInteractPulseThisTick = false;
         _smartCursorPressedThisTick = false;
         _quickHealPressedThisTick = false;
         _quickManaPressedThisTick = false;
@@ -1579,5 +1633,171 @@ public sealed class HudRuntimeBridge
     {
         float len = MathF.Sqrt(dir.X * dir.X + dir.Y * dir.Y);
         return len > 0.001f ? new PointF(dir.X / len, dir.Y / len) : fallback;
+    }
+
+    private static bool TryFindWorldInteractTarget(
+        Player player,
+        PointF rawWorld,
+        out PointF targetWorld,
+        out bool isTile,
+        out int tileX,
+        out int tileY)
+    {
+        targetWorld = default;
+        isTile = false;
+        tileX = 0;
+        tileY = 0;
+
+        float reachX = (Player.tileRangeX + 3) * 16f;
+        float reachY = (Player.tileRangeY + 3) * 16f;
+
+        if (Main.npc != null)
+        {
+            for (int i = 0; i < Main.npc.Length; i++)
+            {
+                NPC npc = Main.npc[i];
+                if (npc == null || !npc.active)
+                    continue;
+
+                bool talkable = npc.townNPC ||
+                    npc.CanBeTalkedTo ||
+                    npc.type is NPCID.OldMan or NPCID.TravelingMerchant or NPCID.SkeletonMerchant;
+                if (!talkable)
+                    continue;
+
+                var expanded = new RectF(npc.position.X - 20f, npc.position.Y - 20f, npc.width + 40f, npc.height + 40f);
+                if (!expanded.Contains(rawWorld.X, rawWorld.Y))
+                    continue;
+
+                if (MathF.Abs(npc.Center.X - player.Center.X) <= reachX &&
+                    MathF.Abs(npc.Center.Y - player.Center.Y) <= reachY)
+                {
+                    targetWorld = new PointF(npc.Center.X, npc.Center.Y);
+                    isTile = false;
+                    return true;
+                }
+            }
+        }
+
+        int baseTx = (int)MathF.Floor(rawWorld.X / 16f);
+        int baseTy = (int)MathF.Floor(rawWorld.Y / 16f);
+        Span<(int dx, int dy)> offsets = stackalloc (int, int)[] { (0, 0), (-1, 0), (1, 0), (0, -1), (0, 1) };
+        for (int i = 0; i < offsets.Length; i++)
+        {
+            int tx = baseTx + offsets[i].dx;
+            int ty = baseTy + offsets[i].dy;
+            if (!WorldGen.InWorld(tx, ty, 1))
+                continue;
+
+            Tile tile = Main.tile[tx, ty];
+            if (!tile.HasTile || !IsInteractiveTile(tile.TileType))
+                continue;
+
+            if (!player.InInteractionRange(tx, ty, TileReachCheckSettings.Simple))
+                continue;
+
+            targetWorld = new PointF(tx * 16f + 8f, ty * 16f + 8f);
+            isTile = true;
+            tileX = tx;
+            tileY = ty;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsInteractiveTile(int type)
+    {
+        if (type < 0)
+            return false;
+
+        if (type < TileID.Sets.HasOutlines.Length && TileID.Sets.HasOutlines[type])
+            return true;
+        if (type < Main.tileContainer.Length && Main.tileContainer[type])
+            return true;
+        if (type < TileID.Sets.BasicChest.Length && TileID.Sets.BasicChest[type])
+            return true;
+        if (type < TileID.Sets.BasicDresser.Length && TileID.Sets.BasicDresser[type])
+            return true;
+        if (type < TileID.Sets.IsATrigger.Length && TileID.Sets.IsATrigger[type])
+            return true;
+        if (type < TileID.Sets.OpenDoorID.Length && TileID.Sets.OpenDoorID[type] >= 0)
+            return true;
+        if (type < TileID.Sets.CloseDoorID.Length && TileID.Sets.CloseDoorID[type] >= 0)
+            return true;
+
+        switch (type)
+        {
+            case TileID.Containers:
+            case TileID.Containers2:
+            case TileID.Dressers:
+            case TileID.ClosedDoor:
+            case TileID.OpenDoor:
+            case TileID.TrapdoorClosed:
+            case TileID.TrapdoorOpen:
+            case TileID.TallGateClosed:
+            case TileID.TallGateOpen:
+            case TileID.Beds:
+            case TileID.Signs:
+            case TileID.Tombstones:
+            case TileID.AnnouncementBox:
+            case TileID.PiggyBank:
+            case TileID.Safes:
+            case TileID.DefendersForge:
+            case TileID.VoidVault:
+            case TileID.Campfire:
+            case TileID.Fireplace:
+            case TileID.Switches:
+            case TileID.Lever:
+            case TileID.Timers:
+            case TileID.WaterFountain:
+            case TileID.MusicBoxes:
+            case TileID.LunarMonolith:
+            case TileID.GrandfatherClocks:
+            case TileID.ItemFrame:
+            case TileID.WeaponsRack:
+            case TileID.WeaponsRack2:
+            case TileID.HatRack:
+            case TileID.Mannequin:
+            case TileID.Womannequin:
+            case TileID.DisplayDoll:
+            case TileID.TeleportationPylon:
+            case TileID.Extractinator:
+            case TileID.ChlorophyteExtractinator:
+            case TileID.EnchantedSundial:
+            case TileID.EnchantedMoondial:
+            case TileID.Cannon:
+            case TileID.SnowballLauncher:
+            case TileID.BunnyCannon:
+            case TileID.FireworksBox:
+            case TileID.ArrowSign:
+            case TileID.PaintedArrowSign:
+                return true;
+        }
+
+        if (type >= TileID.Count)
+        {
+            if (ModTileRightClickCache.TryGetValue(type, out bool cached))
+                return cached;
+
+            bool overridesRightClick = false;
+            try
+            {
+                ModTile? modTile = TileLoader.GetTile(type);
+                if (modTile != null)
+                {
+                    MethodInfo? m = modTile.GetType().GetMethod("RightClick", BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(int), typeof(int) }, null);
+                    overridesRightClick = m != null && m.DeclaringType != typeof(ModTile);
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            ModTileRightClickCache[type] = overridesRightClick;
+            return overridesRightClick;
+        }
+
+        return false;
     }
 }

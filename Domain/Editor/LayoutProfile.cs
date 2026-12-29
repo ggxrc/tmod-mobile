@@ -75,6 +75,7 @@ public sealed class LayoutProfile
     public float CycleProfileY { get; set; } = 0.08f;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public HotbarOrientation? BaseOrientation { get; set; }
+    public HotbarCorner HotbarCorner { get; set; } = HotbarCorner.TopLeft;
     public VanillaUiElementOverride Minimap { get; set; } = CreateDefaultMinimapOverride();
     public VanillaUiElementOverride InfoAccs { get; set; } = CreateDefaultInfoAccsOverride();
     public List<ControlLayoutOverride> Overrides { get; set; } = new();

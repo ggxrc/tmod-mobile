@@ -61,7 +61,8 @@ public sealed record HudLayout(
     RectControl Backpack = default,
     RectControl Pause = default,
     RectControl Chat = default,
-    float MoveStickActivationRadius = 0f);
+    float MoveStickActivationRadius = 0f,
+    HotbarCorner HotbarCorner = HotbarCorner.TopLeft);
 
 public readonly record struct GridMetrics(
     float OriginX,
@@ -146,7 +147,7 @@ public static class HudLayoutBuilder
             throw new ArgumentOutOfRangeException(nameof(row));
 
         return col < 2
-            ? 2 * row + col
+            ? col * 5 + (4 - row)
             : 10 + 8 * (4 - row) + (col - 2);
     }
 
@@ -189,7 +190,8 @@ public static class HudLayoutBuilder
         bool hotbarExpanded,
         int selectedSlot,
         bool showZoomButtons,
-        RectF minimapRect)
+        RectF minimapRect,
+        HotbarCorner hotbarCorner = HotbarCorner.TopLeft)
     {
         float s = float.IsFinite(responsiveScale) && responsiveScale > 0f
             ? Math.Clamp(responsiveScale, 0.35f, CoordinateMapper.MaxResponsiveScale)
@@ -226,6 +228,15 @@ public static class HudLayoutBuilder
             float slotSize = grid.CellSize;
             float slotPitch = grid.Pitch;
             float chevSize = MathF.Max(minTactile, MathF.Min(44f * s, slotSize));
+            float hbColsW = hotbarExpanded ? 2f * slotSize + grid.Gap : slotSize;
+            float hbRowsH = hotbarExpanded ? 5f * slotSize + 4f * grid.Gap : slotSize;
+            float hbTotalH = hotbarExpanded ? hbRowsH + grid.Gap + chevSize : slotSize;
+            float hbTotalW = hotbarExpanded ? hbColsW : slotSize + grid.Gap + chevSize;
+            bool isRightCorner = hotbarCorner is HotbarCorner.TopRight or HotbarCorner.BottomRight;
+            bool isBottomCorner = hotbarCorner is HotbarCorner.BottomLeft or HotbarCorner.BottomRight;
+
+            float hbOriginX = isRightCorner ? safeRight - hbColsW : grid.OriginX;
+            float hbOriginY = isBottomCorner ? safeBottom - hbTotalH : grid.OriginY;
 
             for (int col = 0; col < 2; col++)
             {
@@ -233,22 +244,26 @@ public static class HudLayoutBuilder
                 {
                     int idx = SlotIndex(col, row);
                     bool visible = hotbarExpanded || idx == clampedSelected;
-                    float sx = hotbarExpanded ? grid.OriginX + col * slotPitch : grid.OriginX;
-                    float sy = hotbarExpanded ? grid.OriginY + (4 - row) * slotPitch : grid.OriginY;
+                    float sx = hotbarExpanded ? hbOriginX + col * slotPitch : (isRightCorner ? safeRight - slotSize : grid.OriginX);
+                    float sy = hotbarExpanded ? hbOriginY + (4 - row) * slotPitch : (isBottomCorner ? safeBottom - slotSize : grid.OriginY);
                     var rect = new RectF(sx, sy, slotSize, slotSize);
                     slots[idx] = new RectControl(HudControlId.HotbarSlot0 + idx, rect, rect, visible);
                 }
             }
 
             RectF chevRect = hotbarExpanded
-                ? new RectF(grid.OriginX, grid.OriginY + 5f * slotPitch, slotSize, chevSize)
-                : new RectF(grid.OriginX + slotPitch, grid.OriginY, chevSize, slotSize);
+                ? new RectF(isRightCorner ? safeRight - slotSize : hbOriginX, hbOriginY + 5f * slotPitch, slotSize, chevSize)
+                : new RectF(
+                    isRightCorner ? safeRight - hbTotalW : grid.OriginX + slotPitch,
+                    isBottomCorner ? safeBottom - slotSize : grid.OriginY,
+                    chevSize,
+                    slotSize);
             hotbarCollapse = new RectControl(HudControlId.HotbarCollapseToggle, chevRect, chevRect, true);
 
             // TwoColumns mirrored sticks and 4 action columns (06-UI-SPEC).
-            float hotbarBottom = hotbarExpanded
-                ? chevRect.Y + chevRect.Height
-                : grid.OriginY + slotSize;
+            float hotbarBottom = hotbarCorner == HotbarCorner.TopLeft
+                ? (hotbarExpanded ? chevRect.Y + chevRect.Height : hbOriginY + slotSize)
+                : grid.OriginY;
             float maxLeftW = MathF.Max(220f * baseScale, safe.Width * 0.46f);
             float maxLeftH = MathF.Max(140f * baseScale, safeBottom - (hotbarBottom + 6f * baseScale));
             float gsLeft = MathF.Min(s, MathF.Min(maxLeftW / 368f, maxLeftH / 248f));
@@ -257,7 +272,7 @@ public static class HudLayoutBuilder
             float leftHalfW = 144f * gsLeft + 40f * gsLeft;
             float moveX = SafeClamp(safe.X + MathF.Max(208f * gsLeft, leftHalfW), safe.X + leftHalfW, safeRight - leftHalfW);
             float moveY = SafeClamp(safeBottom - MathF.Max(120f * gsLeft, 114f * gsLeft), safe.Y + 136f * gsLeft, safeBottom - 114f * gsLeft);
-            if (moveY - 136f * gsLeft < hotbarBottom + 4f && safe.Width > 2f * slotPitch + 2f * leftHalfW + 8f)
+            if (hotbarCorner == HotbarCorner.TopLeft && moveY - 136f * gsLeft < hotbarBottom + 4f && safe.Width > 2f * slotPitch + 2f * leftHalfW + 8f)
             {
                 // Shift right of the 2x5 hotbar if vertical headroom is tight on small screens.
                 float minXRightOfHotbar = grid.OriginX + 2f * slotPitch + 4f + leftHalfW;
@@ -331,13 +346,13 @@ public static class HudLayoutBuilder
             var interact2 = new CircleControl(HudControlId.Interact, new PointF(aimCenter2.X + colDxR, aimCenter2.Y + 84f * gsRight), subR2R, subR2R);
 
             float sideBtnSize2 = MathF.Max(minTactile, MathF.Min(48f * baseScale, slotSize));
-            float sideX2 = grid.OriginX + 2f * slotPitch;
+            float sideX2 = hotbarCorner == HotbarCorner.TopLeft ? grid.OriginX + 2f * slotPitch : safe.X;
             var backpack2 = SquareControl(HudControlId.Backpack, sideX2, grid.OriginY, sideBtnSize2);
             var pause2 = SquareControl(HudControlId.Pause, sideX2, grid.OriginY + sideBtnSize2 + grid.Gap, sideBtnSize2);
 
-            float chatRightBound = hasMinimap2
-                ? minimapRect.X - 8f * baseScale
-                : safeRight;
+            float chatRightBound = hotbarCorner == HotbarCorner.TopRight
+                ? hbOriginX - 8f * baseScale
+                : (hasMinimap2 ? minimapRect.X - 8f * baseScale : safeRight);
             float chatX2 = SafeClamp(chatRightBound - sideBtnSize2, safe.X, safeRight - sideBtnSize2);
             float chatY2 = safe.Y;
             var chat2 = SquareControl(HudControlId.Chat, chatX2, chatY2, sideBtnSize2);
@@ -380,7 +395,8 @@ public static class HudLayoutBuilder
                 Backpack: backpack2,
                 Pause: pause2,
                 Chat: chat2,
-                MoveStickActivationRadius: moveStick2.HitRadius * DefaultMoveStickActivationScale);
+                MoveStickActivationRadius: moveStick2.HitRadius * DefaultMoveStickActivationScale,
+                HotbarCorner: hotbarCorner);
         }
         else
         {
@@ -404,24 +420,51 @@ public static class HudLayoutBuilder
                 }
             }
 
+            bool isRightCorner = hotbarCorner is HotbarCorner.TopRight or HotbarCorner.BottomRight;
+            bool isBottomCorner = hotbarCorner is HotbarCorner.BottomLeft or HotbarCorner.BottomRight;
+            int visibleCount = hotbarExpanded ? HotbarSlotCount : 1;
+            float hbSpanW = isVertical ? slotSize : visibleCount * slotSize + (visibleCount - 1) * slotGap + slotGap + chevronShort;
+            float hbSpanH = isVertical ? visibleCount * slotSize + (visibleCount - 1) * slotGap + slotGap + chevronShort : slotSize;
+            float hbStartX = isRightCorner ? safeRight - hbSpanW : safe.X;
+            float hbStartY = isBottomCorner ? safeBottom - hbSpanH : safe.Y;
+
             for (int i = 0; i < HotbarSlotCount; i++)
             {
-                float sx = isVertical ? safe.X : safe.X + i * slotPitch;
-                float sy = isVertical ? safe.Y + i * slotPitch : safe.Y;
                 bool visible = hotbarExpanded || i == clampedSelected;
-                // Collapsed hotbar snaps the sole visible slot to the safe origin so no empty gap floats left/top.
+                float sx;
+                float sy;
                 if (!hotbarExpanded && visible)
                 {
-                    sx = safe.X;
-                    sy = safe.Y;
+                    sx = isRightCorner ? safeRight - slotSize : safe.X;
+                    sy = isBottomCorner ? safeBottom - slotSize : safe.Y;
+                }
+                else
+                {
+                    sx = isVertical ? hbStartX : hbStartX + i * slotPitch;
+                    sy = isVertical ? hbStartY + i * slotPitch : hbStartY;
                 }
                 var rect = new RectF(sx, sy, slotSize, slotSize);
                 slots[i] = new RectControl(HudControlId.HotbarSlot0 + i, rect, rect, visible);
             }
 
             int chevronIndex = hotbarExpanded ? HotbarSlotCount : 1;
-            float chevX = isVertical ? safe.X : safe.X + (chevronIndex - 1) * slotPitch + slotSize + slotGap;
-            float chevY = isVertical ? safe.Y + (chevronIndex - 1) * slotPitch + slotSize + slotGap : safe.Y;
+            float chevX;
+            float chevY;
+            if (isVertical)
+            {
+                chevX = hbStartX;
+                chevY = hbStartY + (chevronIndex - 1) * slotPitch + slotSize + slotGap;
+            }
+            else if (isRightCorner && !hotbarExpanded)
+            {
+                chevX = safeRight - slotSize - slotGap - chevronShort;
+                chevY = hbStartY;
+            }
+            else
+            {
+                chevX = hbStartX + (chevronIndex - 1) * slotPitch + slotSize + slotGap;
+                chevY = hbStartY;
+            }
             var chevRect = isVertical
                 ? new RectF(chevX, chevY, slotSize, chevronShort)
                 : new RectF(chevX, chevY, chevronShort, slotSize);
@@ -429,8 +472,8 @@ public static class HudLayoutBuilder
 
             float sideBtnSize = MathF.Max(minTactile, MathF.Min(48f * baseScale, slotSize));
             float sideGap = MathF.Max(4f * baseScale, slotGap);
-            float sideX = isVertical ? safe.X + slotSize + sideGap : safe.X;
-            float sideY = isVertical ? safe.Y : safe.Y + slotSize + sideGap;
+            float sideX = hotbarCorner == HotbarCorner.TopLeft && isVertical ? safe.X + slotSize + sideGap : safe.X;
+            float sideY = hotbarCorner == HotbarCorner.TopLeft && !isVertical ? safe.Y + slotSize + sideGap : safe.Y;
             legacyBackpack = SquareControl(HudControlId.Backpack, sideX, sideY, sideBtnSize);
             legacyPause = SquareControl(HudControlId.Pause, sideX + sideBtnSize + sideGap, sideY, sideBtnSize);
             legacyChat = SquareControl(HudControlId.Chat, sideX + 2f * (sideBtnSize + sideGap), sideY, sideBtnSize);
@@ -532,7 +575,57 @@ public static class HudLayoutBuilder
             Backpack: legacyBackpack,
             Pause: legacyPause,
             Chat: legacyChat,
-            MoveStickActivationRadius: moveStick.HitRadius * DefaultMoveStickActivationScale);
+            MoveStickActivationRadius: moveStick.HitRadius * DefaultMoveStickActivationScale,
+            HotbarCorner: hotbarCorner);
+    }
+
+    public static RectF GetHotbarBounds(HudLayout layout)
+    {
+        float minX = float.MaxValue;
+        float minY = float.MaxValue;
+        float maxX = float.MinValue;
+        float maxY = float.MinValue;
+        bool any = false;
+
+        void Include(RectF r)
+        {
+            if (r.Width <= 0f || r.Height <= 0f)
+                return;
+            minX = MathF.Min(minX, r.X);
+            minY = MathF.Min(minY, r.Y);
+            maxX = MathF.Max(maxX, r.X + r.Width);
+            maxY = MathF.Max(maxY, r.Y + r.Height);
+            any = true;
+        }
+
+        if (layout.HotbarSlots != null)
+        {
+            for (int i = 0; i < layout.HotbarSlots.Length; i++)
+            {
+                if (layout.HotbarSlots[i].IsVisible)
+                    Include(layout.HotbarSlots[i].HitRect);
+            }
+        }
+
+        if (layout.HotbarCollapseToggle.IsVisible)
+            Include(layout.HotbarCollapseToggle.HitRect);
+
+        return any ? new RectF(minX, minY, maxX - minX, maxY - minY) : default;
+    }
+
+    public static HotbarCorner ResolveCornerFromPoint(PointF pos, RectF safeArea)
+    {
+        float midX = safeArea.Width > 1f ? safeArea.X + safeArea.Width * 0.5f : pos.X;
+        float midY = safeArea.Height > 1f ? safeArea.Y + safeArea.Height * 0.5f : pos.Y;
+        bool right = pos.X >= midX;
+        bool bottom = pos.Y >= midY;
+        return (right, bottom) switch
+        {
+            (false, false) => HotbarCorner.TopLeft,
+            (true, false) => HotbarCorner.TopRight,
+            (false, true) => HotbarCorner.BottomLeft,
+            _ => HotbarCorner.BottomRight
+        };
     }
 
     public static float GetEffectiveMoveStickActivationRadius(HudLayout layout)

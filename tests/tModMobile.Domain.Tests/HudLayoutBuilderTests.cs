@@ -320,22 +320,21 @@ public class HudLayoutBuilderTests
     }
 
     [Fact]
-    public void TwoColumnsHotbar_PlacesPairs01AtBottomAnd89AtTop_AndHitTestsAllTenSlots()
+    public void TwoColumnsHotbar_Places1To5LeftAnd6To0Right_TopToBottom_AndHitTestsAllTenSlots()
     {
         HudLayout layout = BuildAt(2400f, 1080f, orientation: HotbarOrientation.TwoColumns, hotbarExpanded: true);
         Assert.Equal(10, layout.HotbarSlots.Length);
-        Assert.Equal(0, HudLayoutBuilder.SlotIndex(0, 0));
-        Assert.Equal(1, HudLayoutBuilder.SlotIndex(1, 0));
-        Assert.Equal(8, HudLayoutBuilder.SlotIndex(0, 4));
-        Assert.Equal(9, HudLayoutBuilder.SlotIndex(1, 4));
+        // Left column top-to-bottom: 0,1,2,3,4 (1..5); right column top-to-bottom: 5,6,7,8,9 (6..0).
+        Assert.Equal(0, HudLayoutBuilder.SlotIndex(0, 4));
+        Assert.Equal(4, HudLayoutBuilder.SlotIndex(0, 0));
+        Assert.Equal(5, HudLayoutBuilder.SlotIndex(1, 4));
+        Assert.Equal(9, HudLayoutBuilder.SlotIndex(1, 0));
 
-        // Pair 8/9 is at top row; pair 0/1 is at bottom row.
-        Assert.True(layout.HotbarSlots[8].VisualRect.Y < layout.HotbarSlots[0].VisualRect.Y);
-        Assert.True(layout.HotbarSlots[9].VisualRect.Y < layout.HotbarSlots[1].VisualRect.Y);
-        Assert.Equal(layout.HotbarSlots[8].VisualRect.Y, layout.HotbarSlots[9].VisualRect.Y, 2);
-        Assert.Equal(layout.HotbarSlots[0].VisualRect.Y, layout.HotbarSlots[1].VisualRect.Y, 2);
-        Assert.True(layout.HotbarSlots[0].VisualRect.X < layout.HotbarSlots[1].VisualRect.X);
-        Assert.True(layout.HotbarSlots[8].VisualRect.X < layout.HotbarSlots[9].VisualRect.X);
+        Assert.True(layout.HotbarSlots[0].VisualRect.Y < layout.HotbarSlots[4].VisualRect.Y);
+        Assert.True(layout.HotbarSlots[5].VisualRect.Y < layout.HotbarSlots[9].VisualRect.Y);
+        Assert.Equal(layout.HotbarSlots[0].VisualRect.Y, layout.HotbarSlots[5].VisualRect.Y, 2);
+        Assert.Equal(layout.HotbarSlots[4].VisualRect.Y, layout.HotbarSlots[9].VisualRect.Y, 2);
+        Assert.True(layout.HotbarSlots[0].VisualRect.X < layout.HotbarSlots[5].VisualRect.X);
 
         for (int i = 0; i < 10; i++)
         {
@@ -343,6 +342,16 @@ public class HudLayoutBuilderTests
             var center = new PointF(r.X + r.Width * 0.5f, r.Y + r.Height * 0.5f);
             Assert.Equal(HudControlId.HotbarSlot0 + i, HudLayoutBuilder.HitTestGameplay(layout, center));
         }
+
+        // Corners move the entire hotbar block together.
+        var vp = new ViewportSnapshot(2400f, 1080f, 1f, 1f, 0f, 0f, 1f);
+        RectF safe = CoordinateMapper.ComputeSafeArea(2400f, 1080f, 4f, 3f);
+        HudLayout tr = HudLayoutBuilder.Build(vp, safe, 1.3f, MovementStickMode.Dynamic, HotbarOrientation.TwoColumns, true, 0, false, default, HotbarCorner.TopRight);
+        HudLayout br = HudLayoutBuilder.Build(vp, safe, 1.3f, MovementStickMode.Dynamic, HotbarOrientation.TwoColumns, true, 0, false, default, HotbarCorner.BottomRight);
+        Assert.True(HudLayoutBuilder.GetHotbarBounds(tr).X > safe.X + safe.Width * 0.5f);
+        Assert.True(HudLayoutBuilder.GetHotbarBounds(br).Y > safe.Y + safe.Height * 0.4f);
+        Assert.Equal(HotbarCorner.BottomRight, HudLayoutBuilder.ResolveCornerFromPoint(new PointF(2200f, 900f), safe));
+        Assert.Equal(HotbarCorner.TopLeft, HudLayoutBuilder.ResolveCornerFromPoint(new PointF(200f, 150f), safe));
     }
 
     [Fact]
@@ -513,10 +522,10 @@ public class HudLayoutBuilderTests
         Assert.Equal(10, expanded.HotbarSlots.Count(s => s.IsVisible));
         Assert.True(expanded.HotbarCollapseToggle.IsVisible);
 
-        // Internal gap between slot 0 and slot 1 (both adjacent in Horizontal, Vertical, and TwoColumns) is consumed.
+        // Internal gap between adjacent slot 0 and slot 1 (vertical in Vertical/TwoColumns, horizontal in Horizontal) is consumed.
         RectF s0 = expanded.HotbarSlots[0].HitRect;
         RectF s1 = expanded.HotbarSlots[1].HitRect;
-        PointF gapPoint = orientation == HotbarOrientation.Vertical
+        PointF gapPoint = orientation is HotbarOrientation.Vertical or HotbarOrientation.TwoColumns
             ? new PointF(s0.X + s0.Width * 0.5f, s0.Y + s0.Height + (s1.Y - (s0.Y + s0.Height)) * 0.5f)
             : new PointF(s0.X + s0.Width + (s1.X - (s0.X + s0.Width)) * 0.5f, s0.Y + s0.Height * 0.5f);
 

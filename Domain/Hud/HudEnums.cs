@@ -23,6 +23,14 @@ public enum HotbarOrientation
     TwoColumns = 2
 }
 
+public enum HotbarCorner
+{
+    TopLeft = 0,
+    TopRight = 1,
+    BottomLeft = 2,
+    BottomRight = 3
+}
+
 public enum GrappleMode
 {
     AimAndRelease = 0,
@@ -65,5 +73,6 @@ public enum HudControlId
     Chat,
     UseItem,
     VanillaMinimap,
-    VanillaInfoAccs
+    VanillaInfoAccs,
+    HotbarGroup
 }

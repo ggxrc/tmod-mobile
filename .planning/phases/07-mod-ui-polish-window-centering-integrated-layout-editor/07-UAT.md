@@ -1,57 +1,39 @@
 ---
 phase: "07"
 slug: "mod-ui-polish-window-centering-integrated-layout-editor"
-status: issues_found
+status: fixes_implemented_pending_device_retest
 date: "2026-12-29"
 device: "SM-A736B (2400x1080, RALauncher)"
 build_sha: "28b57db"
 ---
 
-# Phase 07 — UAT Feedback (`SM-A736B`)
+# Phase 07 — UAT Feedback & Resoluções (`SM-A736B`)
 
-> Feedback coletado em 2026-12-29 sobre o build `28b57db` (CI `52145563987`). Nenhuma alteração em `.cs` aplicada ainda — alinhamento antes de depurar e implementar.
-> Evidências visuais recebidas na conversa (3 capturas locais, não versionadas no Git).
+> Feedback coletado em 2026-12-29 sobre o build `28b57db`. Decisões confirmadas pelo usuário e implementadas para novo teste no aparelho.
 
-## 1. Interface Responsiva Universal — Vanilla + Mods (PRIORIDADE MÁXIMA / BLOQUEADOR)
+## Decisões Confirmadas pelo Usuário
+1. **Logo em modais:** o logo fica atrás do modal (modal não tem relação com a tela da logo).
+2. **Hotbar:** **Vertical 2×5** (`1,2,3,4,5` na coluna esquerda e `6,7,8,9,0` na coluna direita, de cima para baixo) ou **Horizontal 1×10**, com troca de canto movendo a **hotbar inteira** como bloco único.
+3. **Configurações no Editor:** incluir todas as opções do `ModConfig` que fazem sentido no Editor (fixar analógico, formato/canto da hotbar, mira, ataque automático, gancho, swipes, escala, opacidade, margens seguras, tempo de segurar UI, botões de zoom, cursor virtual e diagnóstico).
+4. **Toque direto em mobília/NPC:**
+   - **Martelos e paredes:** nunca interagem por toque.
+   - **Ferramentas (picareta/machado) e blocos:** interagem por toque apenas na mira `+` (`PrecisionTile`).
+   - **Qualquer outro contexto (armas, consumíveis, mão vazia etc.):** interagem em qualquer mira.
+5. **Automação via `phone`:** script `scripts/phone_test.py` criado para automatizar abertura do RAL → Terraria (superior esquerdo) → Abrir (baixo) → Jogar (superior direito) → aguardar 30s → validar menu inicial e capturar telas.
 
-**Diretriz do usuário:** todos os elementos vanilla e de mod devem ser responsivos, mantendo seu exato lugar na tela mesmo que precisem aumentar ou diminuir proporcionalmente. Nenhum elemento pode invadir outro ou desalinhar irmãos — o redimensionamento automático deve respeitar as dimensões reais de cada elemento/tela.
-
-### Problemas observados nas capturas
-- **Conquistas (`UIAchievementsMenu`):**
-  - Título `Conquistas` invade/sobrepõe o logo `tModLoader`.
-  - No rodapé, o botão `Limpar Conquistas` sobrepõe o botão `Voltar`.
-  - No campo de busca, o botão `X` sobrepõe o texto `"Digite p/ pesquisar"`.
-- **Hub da Oficina (`UIWorkshopHub`):**
-  - O modal não é redimensionado nem centralizado automaticamente (`IsCenteredModalCandidate` em `NativeUiPanelLayoutPolicy` rejeita modais com `VAlign <= 0.15` e `Height.Percent < 0.5`).
-  - A janela extrapola a altura útil (`1080 / UIScale`), empurrando os botões inferiores (`Voltar`, etc.) para fora da tela e impossibilitando sair.
-- **Tela Inicial (`Main.menuMode == 0` + overlay Terraria Overhaul):**
-  - Visual geral aprovado, porém sem alinhamento/redimensionamento automático consistente entre logo, lista de opções, coluna do Overhaul e rodapés.
-
-## 2. Gameplay HUD e Hotbar (Aprovado + melhoria)
-
-- **Status:** Tudo certo nos testes realizados (movimento sem ataque residual, travamento do analógico, multi-touch, barra auxiliar PC).
-- **Melhoria solicitada:**
-  - Permitir escolher entre hotbar **horizontal (`1×10`)** ou **vertical quebrada em duas colunas com a mesma quantidade de itens (`2×5`)**.
-  - Permitir trocar a hotbar de canto/posição como **bloco único** (toda a hotbar junta, não slots individuais).
-
-## 3. Editor de Controles (Aprovado + melhoria)
-
-- **Status:** Funcionando nos conformes segundo o teste.
-- **Melhoria solicitada:**
-  - Expor configurações selecionadas do `ModConfig` diretamente dentro do Editor (ex.: fixar analógico).
-
-## 4. Inventário, Crafting e Interações (Parcial + melhoria)
-
-- **Status:** Crafting e interações não foram testados nesta rodada.
-- **Melhoria solicitada:**
-  - Tornar a interação mais intuitiva permitindo interagir com **mobílias** (baús, portas, estações, alavancas etc.) e **NPCs** apenas tocando diretamente neles no mundo.
-
-## 5. Chat, IME, Cursor Virtual e Multiplayer (Pendente)
-
-- **Status:** Chat e multiplayer ainda não testados pelo usuário.
-
-## Próximos Passos (após alinhamento)
-
-1. Confirmar as 4 decisões em aberto com o usuário (logo em modais, formatos/cantos da hotbar, lista de opções do `ModConfig` no Editor, prioridade de toque em NPC/mobília).
-2. Debugar e implementar correções cirúrgicas em `NativeUiAdaptationSystem`, `HudLayoutBuilder` / `LayoutProfile`, `TouchControlsEditorSystem` e `HudRuntimeBridge` / `WorldClickGate`.
-3. Validar com `dotnet test` local + build CI `.tmod` + novo UAT no `SM-A736B` (incluindo crafting, interações, chat e multiplayer).
+## Correções Implementadas
+- **UI Responsiva Universal (`NativeUiAdaptationDomain.cs`, `NativeUiAdaptationSystem.cs`):**
+  - `AlwaysAdaptStateNames` expandido (`UIWorkshopHub`, `UIAchievementsMenu`, `UIManageMods`, `UIModBrowser`, `UIModSources`, `UIModPacks`, `UIResourcePacks`, `UIInfoMessage`, `UIErrorMessage`).
+  - `IsCenteredModalCandidate` aceita modais centralizados horizontalmente mesmo com `VAlign = 0` e altura fixa (corrige `UIWorkshopHub`).
+  - `UiViewportFitMath.ComputeFitScale` mede o bounding box recursivo completo do `UIState` e reduz proporcionalmente a `UIScale` (`_activeFitUiScale`) sem cortar rodapé ou achatar filhos.
+  - `UiSiblingOverlapMath.ResolveHorizontalRow` detecta e separa irmãos sobrepostos na mesma faixa horizontal (corrige `Voltar` vs `Limpar Conquistas` e `"Digite p/ pesquisar"` vs `X`).
+  - Clamp automático para UIs flutuantes não-modais e centralização real de `Alterar o Tema do Menu` no rodapé da tela inicial.
+- **Hotbar 2×5 / Cantos (`HudEnums.cs`, `LayoutProfile.cs`, `HudLayoutBuilder.cs`, `MobileHudRenderer.cs`, `TouchControlsEditorSystem.cs`):**
+  - `SlotIndex` alterado para `1..5` (col. esq.) e `6..0` (col. dir.) de cima para baixo.
+  - Adicionado `HotbarCorner` e `HudControlId.HotbarGroup` para arraste/troca de canto em bloco único.
+- **Configurações Rápidas no Editor (`TouchControlsEditorSystem.cs`):**
+  - Novo modal `Config` em 2 páginas com snapshot/restore no **Cancelar** e persistência via `ConfigManager.Save` no **Salvar**.
+- **Toque Direto em Mobílias e NPCs (`ItemUseClassifier.cs`, `HudRuntimeBridge.cs`):**
+  - `WorldTapInteractionPolicy.CanTapInteractWorld` + `TryFindWorldInteractTarget` / `IsInteractiveTile` (inclui `ModTile` com `RightClick` sobrescrito via cache).
+- **Automação `phone` (`scripts/phone_test.py`):**
+  - Subcomandos `launch`, `smoke`, `tap`, `shot`, `logs`.

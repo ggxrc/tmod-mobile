@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -12,6 +13,7 @@ using Terraria.GameContent;
 using Terraria.GameInput;
 using Terraria.ID;
 using Terraria.ModLoader;
+using Terraria.ModLoader.Config;
 using Terraria.UI;
 using tModMobile.Common.Config;
 using tModMobile.Core.Assets;
@@ -216,8 +218,30 @@ public sealed class TouchControlsEditorSystem : ModSystem
         Inspector = 2,
         Profiles = 3,
         IconPicker = 4,
-        ResetConfirm = 5
+        ResetConfirm = 5,
+        Settings = 6
     }
+
+    private readonly record struct ConfigSnapshot(
+        MovementStickMode MovementStickMode,
+        HotbarOrientation HotbarOrientation,
+        AimUseMode AimUseMode,
+        bool AutoSwingEnabled,
+        GrappleMode GrappleMode,
+        float ControlsScale,
+        float ControlsOpacity,
+        bool ShowZoomButtons,
+        float SafeMarginHorizontalPercent,
+        float SafeMarginVerticalPercent,
+        int LongPressMs,
+        bool VirtualCursorFallback,
+        bool ShowDiagnosticOverlay);
+
+    private static readonly MethodInfo? ConfigManagerSaveMethod =
+        typeof(ConfigManager).GetMethod("Save", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic, null, new[] { typeof(ModConfig) }, null);
+
+    private static ConfigSnapshot? _configSnapshot;
+    private static int _settingsPage;
 
     private enum ButtonTone
     {
@@ -471,7 +495,10 @@ public sealed class TouchControlsEditorSystem : ModSystem
         _dockCollapsed = false;
         _dragMovedBeyondSlop = false;
         _profilePage = 0;
+        _settingsPage = 0;
         _statusBanner = null;
+        if (!Main.dedServ)
+            _configSnapshot = CaptureConfigSnapshot(ModContent.GetInstance<MobileConfig>());
         Session.Open(Profiles);
         Session.SetTab(EditorTab.Custom);
     }
@@ -502,8 +529,12 @@ public sealed class TouchControlsEditorSystem : ModSystem
         }
 
         if (!Main.dedServ)
+        {
             ModKeybindBridge.ReleaseOwnedKeys();
+            TrySaveConfig(config);
+        }
 
+        _configSnapshot = null;
         Session.CompleteApply();
         CloseTransientState();
         ShowEditorStatus("Controles salvos!");
@@ -512,10 +543,60 @@ public sealed class TouchControlsEditorSystem : ModSystem
     public static void CancelEditor()
     {
         if (!Main.dedServ)
+        {
             ModKeybindBridge.ReleaseOwnedKeys();
+            if (_configSnapshot.HasValue)
+                RestoreConfigSnapshot(ModContent.GetInstance<MobileConfig>(), _configSnapshot.Value);
+        }
 
+        _configSnapshot = null;
         Session.CancelCollection();
         CloseTransientState();
+    }
+
+    private static ConfigSnapshot CaptureConfigSnapshot(MobileConfig config) => new(
+        config.MovementStickMode,
+        config.HotbarOrientation,
+        config.AimUseMode,
+        config.AutoSwingEnabled,
+        config.GrappleMode,
+        config.ControlsScale,
+        config.ControlsOpacity,
+        config.ShowZoomButtons,
+        config.SafeMarginHorizontalPercent,
+        config.SafeMarginVerticalPercent,
+        config.LongPressMs,
+        config.VirtualCursorFallback,
+        config.ShowDiagnosticOverlay);
+
+    private static void RestoreConfigSnapshot(MobileConfig config, ConfigSnapshot snap)
+    {
+        config.MovementStickMode = snap.MovementStickMode;
+        config.HotbarOrientation = snap.HotbarOrientation;
+        config.AimUseMode = snap.AimUseMode;
+        config.AutoSwingEnabled = snap.AutoSwingEnabled;
+        config.GrappleMode = snap.GrappleMode;
+        config.ControlsScale = snap.ControlsScale;
+        config.ControlsOpacity = snap.ControlsOpacity;
+        config.ShowZoomButtons = snap.ShowZoomButtons;
+        config.SafeMarginHorizontalPercent = snap.SafeMarginHorizontalPercent;
+        config.SafeMarginVerticalPercent = snap.SafeMarginVerticalPercent;
+        config.LongPressMs = snap.LongPressMs;
+        config.VirtualCursorFallback = snap.VirtualCursorFallback;
+        config.ShowDiagnosticOverlay = snap.ShowDiagnosticOverlay;
+        config.OnChanged();
+    }
+
+    private static void TrySaveConfig(MobileConfig config)
+    {
+        try
+        {
+            config.OnChanged();
+            ConfigManagerSaveMethod?.Invoke(null, new object[] { config });
+        }
+        catch (Exception)
+        {
+        }
     }
 
     public static void CycleActiveProfile()
@@ -815,7 +896,8 @@ public sealed class TouchControlsEditorSystem : ModSystem
             true,
             0,
             config.ShowZoomButtons,
-            defaultMinimapAnchor);
+            defaultMinimapAnchor,
+            Session.WorkingCopy.HotbarCorner);
 
         return ProfileLayoutApplier.Apply(baseLayout, Session.WorkingCopy, safe, hudScale);
     }
@@ -898,6 +980,14 @@ public sealed class TouchControlsEditorSystem : ModSystem
                 case EditorModal.Profiles:
                 {
                     List<EditorButton> btns = BuildProfilesModalButtons(m, out Rectangle modal);
+                    if (!TryHandleButtons(btns, pos) && !modal.Contains((int)pos.X, (int)pos.Y))
+                        _activeModal = EditorModal.None;
+                    return;
+                }
+
+                case EditorModal.Settings:
+                {
+                    List<EditorButton> btns = BuildSettingsModalButtons(m, out Rectangle modal);
                     if (!TryHandleButtons(btns, pos) && !modal.Contains((int)pos.X, (int)pos.Y))
                         _activeModal = EditorModal.None;
                     return;
@@ -1014,6 +1104,12 @@ public sealed class TouchControlsEditorSystem : ModSystem
                 _dragMovedBeyondSlop = true;
             }
 
+            if (Session.SelectedControl == HudControlId.HotbarGroup && Session.SelectedCustomButtonId == null)
+            {
+                Session.WorkingCopy.HotbarCorner = HudLayoutBuilder.ResolveCornerFromPoint(pos, TouchEngineSystem.CurrentSafeArea);
+                return;
+            }
+
             Session.UpdateDrag(evt.FingerId, pos, TouchEngineSystem.CurrentSafeArea);
             return;
         }
@@ -1097,6 +1193,9 @@ public sealed class TouchControlsEditorSystem : ModSystem
         }
         if (layout.AimStick.ContainsHit(pos)) return HudControlId.AimStick;
         if (layout.MoveStick.ContainsHit(pos)) return HudControlId.MoveStick;
+        RectF hbBounds = HudLayoutBuilder.GetHotbarBounds(layout);
+        if (hbBounds.Width > 0f && hbBounds.Height > 0f && hbBounds.Contains(pos.X, pos.Y))
+            return HudControlId.HotbarGroup;
         return HudControlId.None;
     }
 
@@ -1189,26 +1288,31 @@ public sealed class TouchControlsEditorSystem : ModSystem
             Tone: Session.WorkingCopy.ShowGrid ? ButtonTone.Active : ButtonTone.Default));
         y += m.BtnH + m.Gap;
 
-        // Row 2: Snap (25%) | Restaurar (25%) | Mover ↕ (25%) | Ocultar (25%)
-        int qW = (innerW - m.Gap * 3) / 4;
-        int qLastW = innerW - (qW + m.Gap) * 3;
+        // Row 2: Snap (20%) | Config (20%) | Restaurar (20%) | Mover ↕ (20%) | Ocultar (20%)
+        int qW = (innerW - m.Gap * 4) / 5;
+        int qLastW = innerW - (qW + m.Gap) * 4;
         list.Add(new EditorButton(
             Session.WorkingCopy.SnapToGrid ? "Snap: ON" : "Snap: OFF",
             new Rectangle(x, y, qW, m.BtnH),
             () => Session.WorkingCopy.SnapToGrid = !Session.WorkingCopy.SnapToGrid,
             Tone: Session.WorkingCopy.SnapToGrid ? ButtonTone.Active : ButtonTone.Default));
         list.Add(new EditorButton(
-            "Restaurar",
+            "Config",
             new Rectangle(x + qW + m.Gap, y, qW, m.BtnH),
+            () => { _settingsPage = 0; _activeModal = EditorModal.Settings; },
+            Tone: ButtonTone.Active));
+        list.Add(new EditorButton(
+            "Restaurar",
+            new Rectangle(x + (qW + m.Gap) * 2, y, qW, m.BtnH),
             () => _activeModal = EditorModal.ResetConfirm,
             Tone: ButtonTone.Destructive));
         list.Add(new EditorButton(
             "Mover ↕",
-            new Rectangle(x + (qW + m.Gap) * 2, y, qW, m.BtnH),
+            new Rectangle(x + (qW + m.Gap) * 3, y, qW, m.BtnH),
             () => _dockAtBottom = !_dockAtBottom));
         list.Add(new EditorButton(
             "Ocultar",
-            new Rectangle(x + (qW + m.Gap) * 3, y, qLastW, m.BtnH),
+            new Rectangle(x + (qW + m.Gap) * 4, y, qLastW, m.BtnH),
             () => _dockCollapsed = true));
         y += m.BtnH + m.Gap;
 
@@ -1313,7 +1417,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
             }, Tone: ButtonTone.Active));
             bx -= m.Gap;
 
-            if (!isCycle)
+            if (id != HudControlId.HotbarGroup && !isCycle)
             {
                 float curScale = vov?.Scale ?? (Session.WorkingCopy.GetOverride(id)?.Scale ?? 1.0f);
                 float minS = vov != null ? VanillaUiLayoutMath.MinVanillaScale : 0.5f;
@@ -1596,7 +1700,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
             return list;
 
         CustomKeybindButtonSpec? spec = GetSelectedCustomSpec();
-        if (spec == null && (Session.SelectedControl == HudControlId.None || Session.SelectedControl == HudControlId.CycleProfile))
+        if (spec == null && (Session.SelectedControl == HudControlId.None || Session.SelectedControl == HudControlId.CycleProfile || Session.SelectedControl == HudControlId.HotbarGroup))
             return list;
 
         bool isVanilla = spec == null && IsVanillaControl(Session.SelectedControl);
@@ -1680,6 +1784,40 @@ public sealed class TouchControlsEditorSystem : ModSystem
             list.Add(new EditorButton(visible ? "Visível: SIM" : "Visível: NÃO", new Rectangle(x, y, innerW, m.BtnH),
                 () => Session.WorkingCopy.ShowCycleProfileButton = !Session.WorkingCopy.ShowCycleProfileButton,
                 Tone: visible ? ButtonTone.Confirm : ButtonTone.Default));
+            return list;
+        }
+
+        if (spec == null && Session.SelectedControl == HudControlId.HotbarGroup)
+        {
+            MobileConfig cfg = ModContent.GetInstance<MobileConfig>();
+            title = GetLocalizedControlName(HudControlId.HotbarGroup);
+            subtitle = "Arraste a hotbar inteira para trocar de canto.";
+            y += m.BtnH + m.Gap * 2;
+            int hbHalfW = (innerW - m.Gap) / 2;
+            int hbRightW = innerW - hbHalfW - m.Gap;
+            bool isTwoCol = cfg.ResolveEffectiveOrientation(Session.WorkingCopy.BaseOrientation) == HotbarOrientation.TwoColumns;
+            list.Add(new EditorButton("Vertical 2×5", new Rectangle(x, y, hbHalfW, m.BtnH), () =>
+            {
+                cfg.HotbarOrientation = HotbarOrientation.TwoColumns;
+                Session.WorkingCopy.BaseOrientation = HotbarOrientation.TwoColumns;
+            }, Tone: isTwoCol ? ButtonTone.Active : ButtonTone.Default, Selected: isTwoCol));
+            list.Add(new EditorButton("Horizontal 1×10", new Rectangle(x + hbHalfW + m.Gap, y, hbRightW, m.BtnH), () =>
+            {
+                cfg.HotbarOrientation = HotbarOrientation.Horizontal;
+                Session.WorkingCopy.BaseOrientation = HotbarOrientation.Horizontal;
+            }, Tone: !isTwoCol ? ButtonTone.Active : ButtonTone.Default, Selected: !isTwoCol));
+            y += m.BtnH + m.Gap;
+
+            HotbarCorner cur = Session.WorkingCopy.HotbarCorner;
+            list.Add(new EditorButton("Topo Esq", new Rectangle(x, y, hbHalfW, m.BtnH), () => Session.WorkingCopy.HotbarCorner = HotbarCorner.TopLeft,
+                Tone: cur == HotbarCorner.TopLeft ? ButtonTone.Active : ButtonTone.Default, Selected: cur == HotbarCorner.TopLeft));
+            list.Add(new EditorButton("Topo Dir", new Rectangle(x + hbHalfW + m.Gap, y, hbRightW, m.BtnH), () => Session.WorkingCopy.HotbarCorner = HotbarCorner.TopRight,
+                Tone: cur == HotbarCorner.TopRight ? ButtonTone.Active : ButtonTone.Default, Selected: cur == HotbarCorner.TopRight));
+            y += m.BtnH + m.Gap;
+            list.Add(new EditorButton("Inf Esq", new Rectangle(x, y, hbHalfW, m.BtnH), () => Session.WorkingCopy.HotbarCorner = HotbarCorner.BottomLeft,
+                Tone: cur == HotbarCorner.BottomLeft ? ButtonTone.Active : ButtonTone.Default, Selected: cur == HotbarCorner.BottomLeft));
+            list.Add(new EditorButton("Inf Dir", new Rectangle(x + hbHalfW + m.Gap, y, hbRightW, m.BtnH), () => Session.WorkingCopy.HotbarCorner = HotbarCorner.BottomRight,
+                Tone: cur == HotbarCorner.BottomRight ? ButtonTone.Active : ButtonTone.Default, Selected: cur == HotbarCorner.BottomRight));
             return list;
         }
 
@@ -2131,6 +2269,9 @@ public sealed class TouchControlsEditorSystem : ModSystem
                 case EditorModal.ResetConfirm:
                     DrawResetConfirmModal(spriteBatch, atlas, font, whiteSrc, m);
                     break;
+                case EditorModal.Settings:
+                    DrawSettingsModal(spriteBatch, atlas, font, whiteSrc, m);
+                    break;
             }
         }
 
@@ -2167,7 +2308,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
         }
 
         HudControlId id = Session.SelectedControl;
-        if (id == HudControlId.CycleProfile)
+        if (id == HudControlId.CycleProfile || id == HudControlId.HotbarGroup)
             return GetLocalizedControlName(id);
 
         VanillaUiElementOverride? vov = GetVanillaOverride(id);
@@ -3024,6 +3165,151 @@ public sealed class TouchControlsEditorSystem : ModSystem
         HudControlId.UseItem => "Usar item",
         HudControlId.VanillaMinimap => "Minimapa (Terraria)",
         HudControlId.VanillaInfoAccs => "Status / Info (Terraria)",
+        HudControlId.HotbarGroup => "Hotbar",
         _ => id.ToString()
     };
+
+    private static List<EditorButton> BuildSettingsModalButtons(EditorMetrics m, out Rectangle modal)
+    {
+        modal = CenteredModalRect(1360f * m.Scale, 860f * m.Scale, 580f, 500f);
+        var list = new List<EditorButton>();
+        MobileConfig cfg = ModContent.GetInstance<MobileConfig>();
+
+        int innerW = modal.Width - m.Pad * 2;
+        int x = modal.X + m.Pad;
+        int y = modal.Y + m.Pad;
+        int closeW = Math.Max(58, (int)MathF.Round(78f * m.Scale));
+        list.Add(new EditorButton("✕", new Rectangle(modal.Right - m.Pad - closeW, y, closeW, m.BtnH), () => _activeModal = EditorModal.None, Tone: ButtonTone.Destructive));
+        y += m.BtnH + m.Gap;
+
+        int halfW = (innerW - m.Gap) / 2;
+        int rightW = innerW - halfW - m.Gap;
+        list.Add(new EditorButton("Controles & Hotbar", new Rectangle(x, y, halfW, m.BtnH), () => _settingsPage = 0,
+            Tone: _settingsPage == 0 ? ButtonTone.Active : ButtonTone.Default, Selected: _settingsPage == 0));
+        list.Add(new EditorButton("Escala & UI", new Rectangle(x + halfW + m.Gap, y, rightW, m.BtnH), () => _settingsPage = 1,
+            Tone: _settingsPage == 1 ? ButtonTone.Active : ButtonTone.Default, Selected: _settingsPage == 1));
+        y += m.BtnH + m.Gap;
+
+        int rowH = Math.Max(46, Math.Min(m.BtnH, (modal.Bottom - m.Pad - y - m.Gap * 5) / 6));
+        int stepW = Math.Max(72, (int)MathF.Round(108f * m.Scale));
+        int valW = Math.Max(120, innerW - (stepW + m.Gap) * 2);
+
+        void AddStepper(string label, Action onMinus, Action onPlus)
+        {
+            list.Add(new EditorButton("-", new Rectangle(x, y, stepW, rowH), onMinus));
+            list.Add(new EditorButton(label, new Rectangle(x + stepW + m.Gap, y, valW, rowH), () => { }, Tone: ButtonTone.Default));
+            list.Add(new EditorButton("+", new Rectangle(modal.Right - m.Pad - stepW, y, stepW, rowH), onPlus));
+            y += rowH + m.Gap;
+        }
+
+        if (_settingsPage == 0)
+        {
+            bool isFixed = cfg.MovementStickMode == MovementStickMode.Fixed;
+            list.Add(new EditorButton(isFixed ? "Analógico: FIXO" : "Analógico: DINÂMICO", new Rectangle(x, y, halfW, rowH),
+                () => cfg.MovementStickMode = isFixed ? MovementStickMode.Dynamic : MovementStickMode.Fixed,
+                Tone: isFixed ? ButtonTone.Confirm : ButtonTone.Active));
+            bool isTwoCol = cfg.ResolveEffectiveOrientation(Session.WorkingCopy.BaseOrientation) == HotbarOrientation.TwoColumns;
+            list.Add(new EditorButton(isTwoCol ? "Hotbar: Vertical 2×5" : "Hotbar: Horizontal 1×10", new Rectangle(x + halfW + m.Gap, y, rightW, rowH),
+                () =>
+                {
+                    HotbarOrientation next = isTwoCol ? HotbarOrientation.Horizontal : HotbarOrientation.TwoColumns;
+                    cfg.HotbarOrientation = next;
+                    Session.WorkingCopy.BaseOrientation = next;
+                }, Tone: ButtonTone.Active));
+            y += rowH + m.Gap;
+
+            int qW = (innerW - m.Gap * 3) / 4;
+            int qLastW = innerW - (qW + m.Gap) * 3;
+            HotbarCorner hc = Session.WorkingCopy.HotbarCorner;
+            list.Add(new EditorButton("Topo Esq", new Rectangle(x, y, qW, rowH), () => Session.WorkingCopy.HotbarCorner = HotbarCorner.TopLeft,
+                Tone: hc == HotbarCorner.TopLeft ? ButtonTone.Active : ButtonTone.Default, Selected: hc == HotbarCorner.TopLeft));
+            list.Add(new EditorButton("Topo Dir", new Rectangle(x + qW + m.Gap, y, qW, rowH), () => Session.WorkingCopy.HotbarCorner = HotbarCorner.TopRight,
+                Tone: hc == HotbarCorner.TopRight ? ButtonTone.Active : ButtonTone.Default, Selected: hc == HotbarCorner.TopRight));
+            list.Add(new EditorButton("Inf Esq", new Rectangle(x + (qW + m.Gap) * 2, y, qW, rowH), () => Session.WorkingCopy.HotbarCorner = HotbarCorner.BottomLeft,
+                Tone: hc == HotbarCorner.BottomLeft ? ButtonTone.Active : ButtonTone.Default, Selected: hc == HotbarCorner.BottomLeft));
+            list.Add(new EditorButton("Inf Dir", new Rectangle(x + (qW + m.Gap) * 3, y, qLastW, rowH), () => Session.WorkingCopy.HotbarCorner = HotbarCorner.BottomRight,
+                Tone: hc == HotbarCorner.BottomRight ? ButtonTone.Active : ButtonTone.Default, Selected: hc == HotbarCorner.BottomRight));
+            y += rowH + m.Gap;
+
+            string aimLabel = cfg.AimUseMode switch
+            {
+                AimUseMode.AimOnly => "Mira: Só Mirar",
+                AimUseMode.AimAndUse => "Mira: Mirar e Usar",
+                _ => "Mira: Por Item"
+            };
+            list.Add(new EditorButton(aimLabel, new Rectangle(x, y, halfW, rowH), () =>
+            {
+                cfg.AimUseMode = cfg.AimUseMode switch
+                {
+                    AimUseMode.ByItemType => AimUseMode.AimOnly,
+                    AimUseMode.AimOnly => AimUseMode.AimAndUse,
+                    _ => AimUseMode.ByItemType
+                };
+            }, Tone: ButtonTone.Active));
+            list.Add(new EditorButton(cfg.AutoSwingEnabled ? "Ataque Auto: SIM" : "Ataque Auto: NÃO", new Rectangle(x + halfW + m.Gap, y, rightW, rowH),
+                () => cfg.AutoSwingEnabled = !cfg.AutoSwingEnabled,
+                Tone: cfg.AutoSwingEnabled ? ButtonTone.Confirm : ButtonTone.Default));
+            y += rowH + m.Gap;
+
+            bool oneTap = cfg.GrappleMode == GrappleMode.OneTap;
+            list.Add(new EditorButton(oneTap ? "Gancho: 1 Toque" : "Gancho: Mirar e Soltar", new Rectangle(x, y, innerW, rowH),
+                () => cfg.GrappleMode = oneTap ? GrappleMode.AimAndRelease : GrappleMode.OneTap,
+                Tone: ButtonTone.Active));
+            y += rowH + m.Gap;
+
+            list.Add(new EditorButton(Session.WorkingCopy.MoveStickSwipeUpJump ? "Swipe ↑ Pular: ON" : "Swipe ↑ Pular: OFF",
+                new Rectangle(x, y, halfW, rowH),
+                () => Session.WorkingCopy.MoveStickSwipeUpJump = !Session.WorkingCopy.MoveStickSwipeUpJump,
+                Tone: Session.WorkingCopy.MoveStickSwipeUpJump ? ButtonTone.Confirm : ButtonTone.Default));
+            list.Add(new EditorButton(Session.WorkingCopy.MoveStickSwipeDownDrop ? "Swipe ↓ Descer: ON" : "Swipe ↓ Descer: OFF",
+                new Rectangle(x + halfW + m.Gap, y, rightW, rowH),
+                () => Session.WorkingCopy.MoveStickSwipeDownDrop = !Session.WorkingCopy.MoveStickSwipeDownDrop,
+                Tone: Session.WorkingCopy.MoveStickSwipeDownDrop ? ButtonTone.Confirm : ButtonTone.Default));
+        }
+        else
+        {
+            AddStepper($"Escala Controles: {cfg.ControlsScale:0.00}x",
+                () => cfg.ControlsScale = Math.Clamp(MathF.Round((cfg.ControlsScale - 0.05f) * 20f) / 20f, 0.75f, 1.75f),
+                () => cfg.ControlsScale = Math.Clamp(MathF.Round((cfg.ControlsScale + 0.05f) * 20f) / 20f, 0.75f, 1.75f));
+            AddStepper($"Opacidade: {(int)MathF.Round(cfg.ControlsOpacity * 100f)}%",
+                () => cfg.ControlsOpacity = Math.Clamp(MathF.Round((cfg.ControlsOpacity - 0.05f) * 20f) / 20f, 0.2f, 1.0f),
+                () => cfg.ControlsOpacity = Math.Clamp(MathF.Round((cfg.ControlsOpacity + 0.05f) * 20f) / 20f, 0.2f, 1.0f));
+            AddStepper($"Margem H: {cfg.SafeMarginHorizontalPercent:0.0}%",
+                () => cfg.SafeMarginHorizontalPercent = Math.Clamp(cfg.SafeMarginHorizontalPercent - 0.5f, 0f, 15f),
+                () => cfg.SafeMarginHorizontalPercent = Math.Clamp(cfg.SafeMarginHorizontalPercent + 0.5f, 0f, 15f));
+            AddStepper($"Margem V: {cfg.SafeMarginVerticalPercent:0.0}%",
+                () => cfg.SafeMarginVerticalPercent = Math.Clamp(cfg.SafeMarginVerticalPercent - 0.5f, 0f, 15f),
+                () => cfg.SafeMarginVerticalPercent = Math.Clamp(cfg.SafeMarginVerticalPercent + 0.5f, 0f, 15f));
+            AddStepper($"Segurar UI: {cfg.LongPressMs} ms",
+                () => cfg.LongPressMs = Math.Clamp(cfg.LongPressMs - 50, 200, 1000),
+                () => cfg.LongPressMs = Math.Clamp(cfg.LongPressMs + 50, 200, 1000));
+
+            int tW = (innerW - m.Gap * 2) / 3;
+            int tLastW = innerW - (tW + m.Gap) * 2;
+            list.Add(new EditorButton(cfg.ShowZoomButtons ? "Zoom +/-: ON" : "Zoom +/-: OFF", new Rectangle(x, y, tW, rowH),
+                () => cfg.ShowZoomButtons = !cfg.ShowZoomButtons,
+                Tone: cfg.ShowZoomButtons ? ButtonTone.Confirm : ButtonTone.Default));
+            list.Add(new EditorButton(cfg.VirtualCursorFallback ? "Cursor Virt: ON" : "Cursor Virt: OFF", new Rectangle(x + tW + m.Gap, y, tW, rowH),
+                () => cfg.VirtualCursorFallback = !cfg.VirtualCursorFallback,
+                Tone: cfg.VirtualCursorFallback ? ButtonTone.Confirm : ButtonTone.Default));
+            list.Add(new EditorButton(cfg.ShowDiagnosticOverlay ? "Diagnóstico: ON" : "Diagnóstico: OFF", new Rectangle(x + (tW + m.Gap) * 2, y, tLastW, rowH),
+                () => cfg.ShowDiagnosticOverlay = !cfg.ShowDiagnosticOverlay,
+                Tone: cfg.ShowDiagnosticOverlay ? ButtonTone.Confirm : ButtonTone.Default));
+        }
+
+        return list;
+    }
+
+    private static void DrawSettingsModal(SpriteBatch sb, Texture2D atlas, DynamicSpriteFont font, Rectangle whiteSrc, EditorMetrics m)
+    {
+        List<EditorButton> btns = BuildSettingsModalButtons(m, out Rectangle modal);
+        VanillaUiAssets.DrawVanillaPanel(sb, modal, PanelBlue * 0.98f, Color.White, fallbackScale: m.Scale);
+
+        int closeW = Math.Max(58, (int)MathF.Round(78f * m.Scale));
+        var titleRect = new Rectangle(modal.X + m.Pad, modal.Y + m.Pad, modal.Width - m.Pad * 3 - closeW, m.BtnH);
+        DrawFittedLeftLabel(sb, font, "Configurações Rápidas", titleRect, GoldAccent, m.TitleScale, m.TitleScale * 0.75f);
+
+        for (int i = 0; i < btns.Count; i++)
+            DrawEditorButton(sb, atlas, font, whiteSrc, btns[i], m.BtnScale, m.Scale);
+    }
 }

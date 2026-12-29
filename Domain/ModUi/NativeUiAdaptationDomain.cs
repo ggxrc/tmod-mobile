@@ -249,9 +249,6 @@ public static class NativeUiPanelLayoutPolicy
         if (hAlign <= 0.15f || hAlign >= 0.85f)
             return false;
 
-        if ((vAlign <= 0.15f || vAlign >= 0.85f) && heightPercent < 0.5f)
-            return false;
-
         if (MathF.Abs(hAlign - 0.5f) >= 0.05f)
             return false;
 
@@ -261,7 +258,130 @@ public static class NativeUiPanelLayoutPolicy
         float maxW = float.IsFinite(maxWidthPx) ? maxWidthPx : 0f;
         float wPx = float.IsFinite(widthPx) ? widthPx : 0f;
         float wPct = float.IsFinite(widthPercent) ? widthPercent : 0f;
-        return maxW >= 400f || wPx >= 360f || wPct >= 0.5f;
+        return maxW >= 360f || wPx >= 340f || wPct >= 0.45f;
+    }
+}
+
+public static class UiViewportFitMath
+{
+    public static float ComputeFitScale(
+        float contentWidthUi,
+        float contentHeightUi,
+        float safeWidthPx,
+        float safeHeightPx,
+        float currentUiScale,
+        float minUiScale = NativeUiScaleMath.MinUiScale,
+        float maxUiScale = NativeUiScaleMath.MaxUiScale,
+        float fillRatioW = 0.94f,
+        float fillRatioH = 0.90f)
+    {
+        float cur = float.IsFinite(currentUiScale) && currentUiScale > 0.05f ? currentUiScale : 1f;
+        float minS = float.IsFinite(minUiScale) && minUiScale > 0.05f ? minUiScale : NativeUiScaleMath.MinUiScale;
+        float maxS = float.IsFinite(maxUiScale) && maxUiScale >= minS ? maxUiScale : NativeUiScaleMath.MaxUiScale;
+
+        if (!float.IsFinite(contentWidthUi) || !float.IsFinite(contentHeightUi) ||
+            !float.IsFinite(safeWidthPx) || !float.IsFinite(safeHeightPx) ||
+            contentWidthUi <= 1f || contentHeightUi <= 1f ||
+            safeWidthPx <= 1f || safeHeightPx <= 1f)
+        {
+            return Math.Clamp(cur, minS, maxS);
+        }
+
+        float targetW = safeWidthPx * Math.Clamp(fillRatioW, 0.2f, 1.0f);
+        float targetH = safeHeightPx * Math.Clamp(fillRatioH, 0.2f, 1.0f);
+        float fitW = targetW / contentWidthUi;
+        float fitH = targetH / contentHeightUi;
+        float fit = MathF.Min(cur, MathF.Min(fitW, fitH));
+        return Math.Clamp(fit, minS, maxS);
+    }
+}
+
+public readonly record struct HorizontalSlot(float Left, float Width);
+
+public readonly record struct HorizontalRowResolution(bool Changed, HorizontalSlot[] Slots);
+
+public static class UiSiblingOverlapMath
+{
+    public static HorizontalRowResolution ResolveHorizontalRow(
+        IReadOnlyList<HorizontalSlot> items,
+        float parentInnerWidth,
+        float gapPx = 6f)
+    {
+        int n = items?.Count ?? 0;
+        if (n <= 1 || !float.IsFinite(parentInnerWidth) || parentInnerWidth <= 1f)
+            return new HorizontalRowResolution(false, n == 1 ? new[] { items![0] } : Array.Empty<HorizontalSlot>());
+
+        var order = new int[n];
+        for (int i = 0; i < n; i++)
+            order[i] = i;
+
+        Array.Sort(order, (a, b) =>
+        {
+            int cmp = items![a].Left.CompareTo(items[b].Left);
+            return cmp != 0 ? cmp : a.CompareTo(b);
+        });
+
+        bool hasOverlap = false;
+        for (int k = 1; k < n; k++)
+        {
+            HorizontalSlot prev = items![order[k - 1]];
+            HorizontalSlot curr = items[order[k]];
+            if (prev.Left + MathF.Max(0f, prev.Width) > curr.Left + 1f)
+            {
+                hasOverlap = true;
+                break;
+            }
+        }
+
+        if (!hasOverlap)
+        {
+            var unchanged = new HorizontalSlot[n];
+            for (int i = 0; i < n; i++)
+                unchanged[i] = items![i];
+            return new HorizontalRowResolution(false, unchanged);
+        }
+
+        float gap = float.IsFinite(gapPx) && gapPx >= 0f ? gapPx : 0f;
+        float maxGapSum = parentInnerWidth * 0.25f;
+        if (gap * (n - 1) > maxGapSum)
+            gap = maxGapSum / (n - 1);
+
+        float usableW = MathF.Max(n, parentInnerWidth - gap * (n - 1));
+        float totalDesired = 0f;
+        for (int k = 0; k < n; k++)
+        {
+            float w = items![order[k]].Width;
+            totalDesired += float.IsFinite(w) && w > 1f ? w : 1f;
+        }
+
+        float minSlotW = MathF.Min(24f, usableW / n);
+        var widths = new float[n];
+        float sumW = 0f;
+        for (int k = 0; k < n; k++)
+        {
+            float desired = items![order[k]].Width;
+            float w = MathF.Max(minSlotW, usableW * ((float.IsFinite(desired) && desired > 1f ? desired : 1f) / totalDesired));
+            widths[k] = w;
+            sumW += w;
+        }
+
+        if (sumW > usableW + 0.01f && sumW > 0f)
+        {
+            float norm = usableW / sumW;
+            for (int k = 0; k < n; k++)
+                widths[k] *= norm;
+        }
+
+        var result = new HorizontalSlot[n];
+        float cursor = 0f;
+        for (int k = 0; k < n; k++)
+        {
+            int origIdx = order[k];
+            result[origIdx] = new HorizontalSlot(cursor, widths[k]);
+            cursor += widths[k] + gap;
+        }
+
+        return new HorizontalRowResolution(true, result);
     }
 }
 
@@ -362,7 +482,10 @@ public static class MainMenuFooterLayoutMath
             themeMaxW = availW;
             themeW = MathF.Min(availW, tRawW * themeScale);
             themeH = tRawH * themeScale;
-            themeX = slotLeft + (availW - themeW) * 0.5f;
+            float centeredX = (sw - themeW) * 0.5f;
+            themeX = (centeredX >= slotLeft && centeredX + themeW <= slotRight)
+                ? centeredX
+                : slotLeft + (availW - themeW) * 0.5f;
             themeY = MathF.Max(0f, sh - 2f - themeH);
         }
         else

@@ -595,8 +595,44 @@ public class ModUiDomainTests
             isKnownState: false, hAlign: 0f, vAlign: 0.5f, maxWidthPx: 600f, widthPx: 400f, widthPercent: 0.5f, heightPercent: 0.6f));
         Assert.False(NativeUiPanelLayoutPolicy.IsCenteredModalCandidate(
             isKnownState: false, hAlign: 1f, vAlign: 0.5f, maxWidthPx: 600f, widthPx: 400f, widthPercent: 0.5f, heightPercent: 0.6f));
-        Assert.False(NativeUiPanelLayoutPolicy.IsCenteredModalCandidate(
+        // Horizontally centered modal with vAlign=0 and fixed pixel height (e.g. UIWorkshopHub) must be accepted
+        Assert.True(NativeUiPanelLayoutPolicy.IsCenteredModalCandidate(
             isKnownState: false, hAlign: 0.5f, vAlign: 0f, maxWidthPx: 600f, widthPx: 400f, widthPercent: 0.6f, heightPercent: 0.2f));
+    }
+
+    [Fact]
+    public void UiViewportFitMath_ScalesDownOverflowingContentProportionallyWithoutUpscaling()
+    {
+        // Content 1000x800 in safe 2200x1000 at currentUiScale 1.7 -> 1000*1.7=1700 <= 2068, 800*1.7=1360 > 900 -> fit = 900/800 = 1.125
+        float fit = UiViewportFitMath.ComputeFitScale(1000f, 800f, 2200f, 1000f, 1.7f);
+        Assert.Equal(1.125f, fit, 3);
+
+        // Already fits -> keeps currentUiScale (never upscales)
+        float fits = UiViewportFitMath.ComputeFitScale(600f, 400f, 2200f, 1000f, 1.5f);
+        Assert.Equal(1.5f, fits, 3);
+
+        // Respects min floor
+        float clamped = UiViewportFitMath.ComputeFitScale(5000f, 5000f, 800f, 600f, 1.5f, minUiScale: 0.5f);
+        Assert.Equal(0.5f, clamped, 3);
+    }
+
+    [Fact]
+    public void UiSiblingOverlapMath_SeparatesOverlappingButtonsAndLeavesCleanRowsAlone()
+    {
+        HorizontalRowResolution clean = UiSiblingOverlapMath.ResolveHorizontalRow(
+            new[] { new HorizontalSlot(0f, 200f), new HorizontalSlot(220f, 200f) },
+            parentInnerWidth: 500f,
+            gapPx: 6f);
+        Assert.False(clean.Changed);
+
+        HorizontalRowResolution overlap = UiSiblingOverlapMath.ResolveHorizontalRow(
+            new[] { new HorizontalSlot(10f, 260f), new HorizontalSlot(200f, 260f) },
+            parentInnerWidth: 460f,
+            gapPx: 8f);
+        Assert.True(overlap.Changed);
+        Assert.True(overlap.Slots[0].Left >= 0f);
+        Assert.True(overlap.Slots[0].Left + overlap.Slots[0].Width + 7.5f <= overlap.Slots[1].Left);
+        Assert.True(overlap.Slots[1].Left + overlap.Slots[1].Width <= 460.5f);
     }
 
     [Fact]
