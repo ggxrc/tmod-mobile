@@ -1661,7 +1661,7 @@ public sealed class HudRuntimeBridge
 
                 bool talkable = npc.townNPC ||
                     npc.CanBeTalkedTo ||
-                    npc.type is NPCID.OldMan or NPCID.TravelingMerchant or NPCID.SkeletonMerchant;
+                    npc.type is NPCID.OldMan or NPCID.TravellingMerchant or NPCID.SkeletonMerchant;
                 if (!talkable)
                     continue;
 
@@ -1764,11 +1764,10 @@ public sealed class HudRuntimeBridge
             case TileID.TeleportationPylon:
             case TileID.Extractinator:
             case TileID.ChlorophyteExtractinator:
-            case TileID.EnchantedSundial:
-            case TileID.EnchantedMoondial:
+            case TileID.Sundial:
+            case TileID.Moondial:
             case TileID.Cannon:
             case TileID.SnowballLauncher:
-            case TileID.BunnyCannon:
             case TileID.FireworksBox:
             case TileID.ArrowSign:
             case TileID.PaintedArrowSign:

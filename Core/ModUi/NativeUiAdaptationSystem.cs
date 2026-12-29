@@ -1150,10 +1150,10 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         out float maxRight,
         out float maxBottom)
     {
-        minLeft = float.MaxValue;
-        minTop = float.MaxValue;
-        maxRight = float.MinValue;
-        maxBottom = float.MinValue;
+        float localMinL = float.MaxValue;
+        float localMinT = float.MaxValue;
+        float localMaxR = float.MinValue;
+        float localMaxB = float.MinValue;
         bool hasBounds = false;
 
         void Visit(UIElement el, bool isRoot)
@@ -1163,10 +1163,10 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             {
                 if (!isRoot || el is UIPanel)
                 {
-                    if (d.X < minLeft) minLeft = d.X;
-                    if (d.Y < minTop) minTop = d.Y;
-                    if (d.X + d.Width > maxRight) maxRight = d.X + d.Width;
-                    if (d.Y + d.Height > maxBottom) maxBottom = d.Y + d.Height;
+                    if (d.X < localMinL) localMinL = d.X;
+                    if (d.Y < localMinT) localMinT = d.Y;
+                    if (d.X + d.Width > localMaxR) localMaxR = d.X + d.Width;
+                    if (d.Y + d.Height > localMaxB) localMaxB = d.Y + d.Height;
                     hasBounds = true;
                 }
             }
@@ -1179,6 +1179,10 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         }
 
         Visit(root, true);
+        minLeft = localMinL;
+        minTop = localMinT;
+        maxRight = localMaxR;
+        maxBottom = localMaxB;
         return hasBounds;
     }
 

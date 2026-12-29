@@ -3193,12 +3193,13 @@ public sealed class TouchControlsEditorSystem : ModSystem
         int rowH = Math.Max(46, Math.Min(m.BtnH, (modal.Bottom - m.Pad - y - m.Gap * 5) / 6));
         int stepW = Math.Max(72, (int)MathF.Round(108f * m.Scale));
         int valW = Math.Max(120, innerW - (stepW + m.Gap) * 2);
+        int modalRight = modal.Right;
 
         void AddStepper(string label, Action onMinus, Action onPlus)
         {
             list.Add(new EditorButton("-", new Rectangle(x, y, stepW, rowH), onMinus));
             list.Add(new EditorButton(label, new Rectangle(x + stepW + m.Gap, y, valW, rowH), () => { }, Tone: ButtonTone.Default));
-            list.Add(new EditorButton("+", new Rectangle(modal.Right - m.Pad - stepW, y, stepW, rowH), onPlus));
+            list.Add(new EditorButton("+", new Rectangle(modalRight - m.Pad - stepW, y, stepW, rowH), onPlus));
             y += rowH + m.Gap;
         }
 
