@@ -46,7 +46,7 @@ public sealed class TouchEngineSystem : ModSystem
     public static GameTime LastGameTime { get; private set; } = new();
     public static bool HasUnclaimedWorldUse { get; private set; }
 
-    private static (bool GameMenu, int MenuMode, Type? MenuUiStateType, bool Inventory, bool Map, bool Editor, bool InGameUi, bool TouchMode, int ProfileIndex, bool WindowActive, bool AtlasLoaded, int ScreenW, int ScreenH, float MarginH, float MarginV) _lastContextKey;
+    private static (bool GameMenu, int MenuMode, Type? MenuUiStateType, bool Inventory, bool Map, bool Editor, bool InGameUi, bool TouchMode, int ProfileIndex, bool WindowActive, bool AtlasLoaded, int ScreenW, int ScreenH, float MarginH, float MarginV, CameraCutoutSide CutoutSide) _lastContextKey;
     private static int _contextGeneration;
 
     public static void CancelContext()
@@ -66,7 +66,7 @@ public sealed class TouchEngineSystem : ModSystem
         HasUnclaimedWorldUse = false;
     }
 
-    private static (bool, int, Type?, bool, bool, bool, bool, bool, int, bool, bool, int, int, float, float) CaptureContextKey(MobileConfig config) => (
+    private static (bool, int, Type?, bool, bool, bool, bool, bool, int, bool, bool, int, int, float, float, CameraCutoutSide) CaptureContextKey(MobileConfig config) => (
         Main.gameMenu,
         Main.gameMenu ? Main.menuMode : -1,
         Main.gameMenu ? Main.MenuUI?.CurrentState?.GetType() : null,
@@ -81,7 +81,8 @@ public sealed class TouchEngineSystem : ModSystem
         PlayerInput.RealScreenWidth > 0 ? PlayerInput.RealScreenWidth : Main.screenWidth,
         PlayerInput.RealScreenHeight > 0 ? PlayerInput.RealScreenHeight : Main.screenHeight,
         config.SafeMarginHorizontalPercent,
-        config.SafeMarginVerticalPercent);
+        config.SafeMarginVerticalPercent,
+        CoordinateMapper.ResolveCameraCutoutSide(config.CameraSafeSide, Bridge.DetectCameraCutoutSide()));
 
     public override void Load()
     {
@@ -146,7 +147,8 @@ public sealed class TouchEngineSystem : ModSystem
         CurrentViewport = new ViewportSnapshot(w, h, Main.UIScale, zoom, Main.screenPosition.X, Main.screenPosition.Y, gravDir);
         CurrentResponsiveScale = CoordinateMapper.ComputeResponsiveScale(h);
         CurrentUiScaleFactor = NativeUiScaleMath.ComputeUnifiedModScale(CurrentResponsiveScale, Main.UIScale);
-        CurrentSafeArea = CoordinateMapper.ComputeSafeArea(w, h, config.SafeMarginHorizontalPercent, config.SafeMarginVerticalPercent);
+        CameraCutoutSide cutoutSide = CoordinateMapper.ResolveCameraCutoutSide(config.CameraSafeSide, Bridge.DetectCameraCutoutSide());
+        CurrentSafeArea = CoordinateMapper.ComputeSafeArea(w, h, config.SafeMarginHorizontalPercent, config.SafeMarginVerticalPercent, cutoutSide);
 
         if (ModeManager.ApplyPreference(config.InputPreference))
         {

@@ -2,6 +2,21 @@ using System;
 
 namespace tModMobile.Domain.Input;
 
+public enum CameraCutoutSide
+{
+    None = 0,
+    Left = 1,
+    Right = 2,
+    Both = 3
+}
+
+public enum CameraSidePreference
+{
+    Auto = 0,
+    Left = 1,
+    Right = 2
+}
+
 public readonly record struct ViewportSnapshot(
     float ScreenWidth,
     float ScreenHeight,
@@ -34,11 +49,26 @@ public static class CoordinateMapper
         return dpAt1080p * ComputeResponsiveScale(viewportHeight);
     }
 
+    public static CameraCutoutSide ResolveCameraCutoutSide(CameraSidePreference preference, CameraCutoutSide detected) => preference switch
+    {
+        CameraSidePreference.Left => CameraCutoutSide.Left,
+        CameraSidePreference.Right => CameraCutoutSide.Right,
+        _ => detected is CameraCutoutSide.Left or CameraCutoutSide.Right ? detected : CameraCutoutSide.Left
+    };
+
     public static RectF ComputeSafeArea(
         float viewportWidth,
         float viewportHeight,
         float marginHorizontalPercent,
-        float marginVerticalPercent)
+        float marginVerticalPercent) =>
+        ComputeSafeArea(viewportWidth, viewportHeight, marginHorizontalPercent, marginVerticalPercent, CameraCutoutSide.Both);
+
+    public static RectF ComputeSafeArea(
+        float viewportWidth,
+        float viewportHeight,
+        float marginHorizontalPercent,
+        float marginVerticalPercent,
+        CameraCutoutSide cutoutSide)
     {
         float w = float.IsFinite(viewportWidth) && viewportWidth > 0f ? viewportWidth : 0f;
         float h = float.IsFinite(viewportHeight) && viewportHeight > 0f ? viewportHeight : 0f;
@@ -51,10 +81,12 @@ public static class CoordinateMapper
 
         float marginX = w * hPct / 100f;
         float marginY = h * vPct / 100f;
-        float innerW = MathF.Max(0f, w - 2f * marginX);
+        float leftMargin = cutoutSide is CameraCutoutSide.Left or CameraCutoutSide.Both ? marginX : 0f;
+        float rightMargin = cutoutSide is CameraCutoutSide.Right or CameraCutoutSide.Both ? marginX : 0f;
+        float innerW = MathF.Max(0f, w - leftMargin - rightMargin);
         float innerH = MathF.Max(0f, h - 2f * marginY);
 
-        return new RectF(marginX, marginY, innerW, innerH);
+        return new RectF(leftMargin, marginY, innerW, innerH);
     }
 
     public static PointF NormToScreen(float normX, float normY, float screenWidth, float screenHeight)

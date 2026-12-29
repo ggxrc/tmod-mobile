@@ -58,6 +58,21 @@ public sealed class SdlTouchBridge
         }
     }
 
+    public CameraCutoutSide DetectCameraCutoutSide()
+    {
+        try
+        {
+            SDL.SDL_DisplayOrientation orientation = SDL.SDL_GetDisplayOrientation(0);
+            return orientation == SDL.SDL_DisplayOrientation.SDL_ORIENTATION_LANDSCAPE_FLIPPED
+                ? CameraCutoutSide.Right
+                : CameraCutoutSide.Left;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or TypeLoadException)
+        {
+            return CameraCutoutSide.Left;
+        }
+    }
+
     public void DrainTouchEvents(List<RawTouchEvent> buffer)
     {
         buffer.Clear();

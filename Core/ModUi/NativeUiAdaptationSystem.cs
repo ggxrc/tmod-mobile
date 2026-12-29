@@ -117,7 +117,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         public readonly List<(UIScrollbar Bar, StyleDimension OrigWidth)> Scrollbars = new();
         public readonly List<(UIElement Button, StyleDimension OrigTop, StyleDimension OrigHeight)> BottomButtons = new();
         public readonly List<(UIElement Panel, StyleDimension OrigMinWidth)> PercentTextPanels = new();
-        public readonly List<(UIElement El, StyleDimension OrigLeft, StyleDimension OrigWidth, float OrigHAlign)> AdjustedSiblings = new();
+        public readonly List<(UIElement El, StyleDimension OrigLeft, StyleDimension OrigWidth, StyleDimension OrigMinWidth, StyleDimension OrigMaxWidth, float OrigHAlign)> AdjustedSiblings = new();
         public readonly List<(UIElement El, StyleDimension OrigLeft, StyleDimension OrigTop)> ClampedFloating = new();
     }
 
@@ -1211,7 +1211,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
                     candidates.Add((child, cd));
                 }
 
-                if (candidates.Count >= 2)
+                if (candidates.Count >= 1)
                 {
                     var visited = new bool[candidates.Count];
                     for (int i = 0; i < candidates.Count; i++)
@@ -1239,9 +1239,6 @@ public sealed class NativeUiAdaptationSystem : ModSystem
                             }
                         }
 
-                        if (row.Count < 2)
-                            continue;
-
                         var slots = new HorizontalSlot[row.Count];
                         for (int k = 0; k < row.Count; k++)
                         {
@@ -1258,6 +1255,8 @@ public sealed class NativeUiAdaptationSystem : ModSystem
                             UIElement el = candidates[row[k]].El;
                             RecordSiblingBackup(backup, el);
                             el.HAlign = 0f;
+                            el.MinWidth.Set(0f, 0f);
+                            el.MaxWidth.Set(res.Slots[k].Width, 0f);
                             el.Left.Set(res.Slots[k].Left, 0f);
                             el.Width.Set(res.Slots[k].Width, 0f);
                             changedAny = true;
@@ -1281,7 +1280,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             if (ReferenceEquals(backup.AdjustedSiblings[i].El, el))
                 return;
         }
-        backup.AdjustedSiblings.Add((el, el.Left, el.Width, el.HAlign));
+        backup.AdjustedSiblings.Add((el, el.Left, el.Width, el.MinWidth, el.MaxWidth, el.HAlign));
     }
 
     private static void RecordFloatingBackup(LayoutBackup backup, UIElement el)
@@ -1530,9 +1529,11 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
         for (int i = 0; i < backup.AdjustedSiblings.Count; i++)
         {
-            var (el, origLeft, origWidth, origHAlign) = backup.AdjustedSiblings[i];
+            var (el, origLeft, origWidth, origMinWidth, origMaxWidth, origHAlign) = backup.AdjustedSiblings[i];
             el.Left = origLeft;
             el.Width = origWidth;
+            el.MinWidth = origMinWidth;
+            el.MaxWidth = origMaxWidth;
             el.HAlign = origHAlign;
         }
         backup.AdjustedSiblings.Clear();

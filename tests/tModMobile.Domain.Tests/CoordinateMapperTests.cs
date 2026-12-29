@@ -26,6 +26,24 @@ public class CoordinateMapperTests
         Assert.Equal(height * 0.94f, safe.Height, 3);
         Assert.Equal(width - (safe.X + safe.Width), safe.X, 3);
         Assert.Equal(height - (safe.Y + safe.Height), safe.Y, 3);
+
+        // Camera-side-only margin leaves zero margin on the system buttons side.
+        RectF leftOnly = CoordinateMapper.ComputeSafeArea(width, height, 4f, 3f, CameraCutoutSide.Left);
+        Assert.Equal(width * 0.04f, leftOnly.X, 3);
+        Assert.Equal(width * 0.96f, leftOnly.Width, 3);
+        Assert.Equal(width, leftOnly.X + leftOnly.Width, 3);
+
+        RectF rightOnly = CoordinateMapper.ComputeSafeArea(width, height, 4f, 3f, CameraCutoutSide.Right);
+        Assert.Equal(0f, rightOnly.X, 3);
+        Assert.Equal(width * 0.96f, rightOnly.Width, 3);
+
+        RectF none = CoordinateMapper.ComputeSafeArea(width, height, 4f, 3f, CameraCutoutSide.None);
+        Assert.Equal(0f, none.X, 3);
+        Assert.Equal(width, none.Width, 3);
+
+        Assert.Equal(CameraCutoutSide.Right, CoordinateMapper.ResolveCameraCutoutSide(CameraSidePreference.Auto, CameraCutoutSide.Right));
+        Assert.Equal(CameraCutoutSide.Left, CoordinateMapper.ResolveCameraCutoutSide(CameraSidePreference.Left, CameraCutoutSide.Right));
+        Assert.Equal(CameraCutoutSide.Right, CoordinateMapper.ResolveCameraCutoutSide(CameraSidePreference.Right, CameraCutoutSide.Left));
     }
 
     [Theory]

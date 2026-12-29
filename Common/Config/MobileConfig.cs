@@ -89,6 +89,9 @@ public class MobileConfig : ModConfig
     [Increment(0.5f)]
     public float SafeMarginHorizontalPercent { get; set; } = 4.0f;
 
+    [DefaultValue(CameraSidePreference.Auto)]
+    public CameraSidePreference CameraSafeSide { get; set; } = CameraSidePreference.Auto;
+
     [DefaultValue(3.0f)]
     [Range(0f, 15f)]
     [Increment(0.5f)]

@@ -212,28 +212,27 @@ public static class HudLayoutBuilder
 
         int clampedSelected = Math.Clamp(selectedSlot, 0, HotbarSlotCount - 1);
 
-        // Hotbar (D-09, D-10, 06-UI-SPEC): TwoColumns 2x5 (GridMetrics) or legacy Horizontal/Vertical (48s + 4s gap).
+        // Hotbar (D-09, D-10): ONLY HotbarSlots and HotbarCollapseToggle depend on hotbarOrientation/hotbarCorner/hotbarExpanded.
+        // Every other HUD control uses one invariant geometry so switching hotbar style or corner never moves anything else.
         var slots = new RectControl[HotbarSlotCount];
         RectControl hotbarCollapse;
-        RectControl legacyBackpack;
-        RectControl legacyPause;
-        RectControl legacyChat;
-        float legacySideBtnBottom = 0f;
         bool isVertical = hotbarOrientation == HotbarOrientation.Vertical;
         bool isTwoColumns = hotbarOrientation == HotbarOrientation.TwoColumns;
+        bool isRightCorner = hotbarCorner is HotbarCorner.TopRight or HotbarCorner.BottomRight;
+        bool isBottomCorner = hotbarCorner is HotbarCorner.BottomLeft or HotbarCorner.BottomRight;
+
+        GridMetrics grid = ComputeGridMetrics(vp, safe, s);
+        float chevReserveSize = MathF.Max(minTactile, MathF.Min(44f * s, grid.CellSize));
 
         if (isTwoColumns)
         {
-            GridMetrics grid = ComputeGridMetrics(vp, safe, s);
             float slotSize = grid.CellSize;
             float slotPitch = grid.Pitch;
-            float chevSize = MathF.Max(minTactile, MathF.Min(44f * s, slotSize));
+            float chevSize = chevReserveSize;
             float hbColsW = hotbarExpanded ? 2f * slotSize + grid.Gap : slotSize;
             float hbRowsH = hotbarExpanded ? 5f * slotSize + 4f * grid.Gap : slotSize;
             float hbTotalH = hotbarExpanded ? hbRowsH + grid.Gap + chevSize : slotSize;
             float hbTotalW = hotbarExpanded ? hbColsW : slotSize + grid.Gap + chevSize;
-            bool isRightCorner = hotbarCorner is HotbarCorner.TopRight or HotbarCorner.BottomRight;
-            bool isBottomCorner = hotbarCorner is HotbarCorner.BottomLeft or HotbarCorner.BottomRight;
 
             float hbOriginX = isRightCorner ? safeRight - hbColsW : grid.OriginX;
             float hbOriginY = isBottomCorner ? safeBottom - hbTotalH : grid.OriginY;
@@ -259,144 +258,6 @@ public static class HudLayoutBuilder
                     chevSize,
                     slotSize);
             hotbarCollapse = new RectControl(HudControlId.HotbarCollapseToggle, chevRect, chevRect, true);
-
-            // TwoColumns mirrored sticks and 4 action columns (06-UI-SPEC).
-            float hotbarBottom = hotbarCorner == HotbarCorner.TopLeft
-                ? (hotbarExpanded ? chevRect.Y + chevRect.Height : hbOriginY + slotSize)
-                : grid.OriginY;
-            float maxLeftW = MathF.Max(220f * baseScale, safe.Width * 0.46f);
-            float maxLeftH = MathF.Max(140f * baseScale, safeBottom - (hotbarBottom + 6f * baseScale));
-            float gsLeft = MathF.Min(s, MathF.Min(maxLeftW / 368f, maxLeftH / 248f));
-            gsLeft = MathF.Max(gsLeft, minTactile / 60f);
-
-            float leftHalfW = 144f * gsLeft + 40f * gsLeft;
-            float moveX = SafeClamp(safe.X + MathF.Max(208f * gsLeft, leftHalfW), safe.X + leftHalfW, safeRight - leftHalfW);
-            float moveY = SafeClamp(safeBottom - MathF.Max(120f * gsLeft, 114f * gsLeft), safe.Y + 136f * gsLeft, safeBottom - 114f * gsLeft);
-            if (hotbarCorner == HotbarCorner.TopLeft && moveY - 136f * gsLeft < hotbarBottom + 4f && safe.Width > 2f * slotPitch + 2f * leftHalfW + 8f)
-            {
-                // Shift right of the 2x5 hotbar if vertical headroom is tight on small screens.
-                float minXRightOfHotbar = grid.OriginX + 2f * slotPitch + 4f + leftHalfW;
-                if (minXRightOfHotbar + leftHalfW <= safe.X + safe.Width * 0.52f)
-                    moveX = MathF.Max(moveX, minXRightOfHotbar);
-            }
-
-            var moveCenter2 = new PointF(moveX, moveY);
-            float stickHitR = MathF.Max(minTactile * 0.5f, 96f * gsLeft);
-            var moveStick2 = new CircleControl(HudControlId.MoveStick, moveCenter2, 84f * gsLeft, stickHitR);
-            float zoneLeft2 = safe.X;
-            float zoneRight2 = MathF.Max(zoneLeft2, screenW * 0.45f);
-            float zoneTop2 = MathF.Max(screenH * 0.42f, hotbarBottom + 4f);
-            var moveDynamicZone2 = new RectF(zoneLeft2, zoneTop2, zoneRight2 - zoneLeft2, MathF.Max(0f, screenH - zoneTop2));
-
-            bool hasMinimap2 =
-                float.IsFinite(minimapRect.X) &&
-                float.IsFinite(minimapRect.Y) &&
-                float.IsFinite(minimapRect.Width) &&
-                float.IsFinite(minimapRect.Height) &&
-                minimapRect.Width > 0f &&
-                minimapRect.Height > 0f;
-            float zoomSize2 = MathF.Max(minTactile, 44f * baseScale);
-
-            float rightTopLimit = hasMinimap2 ? minimapRect.Y + minimapRect.Height + 6f * baseScale : safe.Y;
-            float maxRightH = MathF.Max(140f * baseScale, safeBottom - rightTopLimit);
-            float gsRight = MathF.Min(s, MathF.Min(maxLeftW / 368f, maxRightH / 248f));
-            gsRight = MathF.Max(gsRight, minTactile / 60f);
-
-            float rightHalfW = 144f * gsRight + 40f * gsRight;
-            float aimX = SafeClamp(safeRight - MathF.Max(208f * gsRight, rightHalfW), safe.X + rightHalfW, safeRight - rightHalfW);
-            float aimY = SafeClamp(safeBottom - MathF.Max(120f * gsRight, 114f * gsRight), safe.Y + 136f * gsRight, safeBottom - 114f * gsRight);
-            var aimCenter2 = new PointF(aimX, aimY);
-            var aimStick2 = new CircleControl(HudControlId.AimStick, aimCenter2, 84f * gsRight, MathF.Max(minTactile * 0.5f, 96f * gsRight));
-
-            float colDxL = 144f * gsLeft;
-            float colDxR = 144f * gsRight;
-            float topR2 = MathF.Max(minTactile * 0.5f, 40f * gsLeft);
-            float subR2 = MathF.Max(minTactile * 0.5f, 30f * gsLeft);
-            float topR2R = MathF.Max(minTactile * 0.5f, 40f * gsRight);
-            float subR2R = MathF.Max(minTactile * 0.5f, 30f * gsRight);
-
-            float centerX2 = safe.X + safe.Width * 0.5f;
-            float leftClusterRight = moveCenter2.X + colDxL + topR2;
-            float rightClusterLeft = aimCenter2.X - colDxR - topR2R;
-            float zoomY2 = safeBottom - zoomSize2;
-            float zoomOutX2 = SafeClamp(leftClusterRight + 8f * baseScale, leftClusterRight + 4f, MathF.Max(leftClusterRight + 4f, centerX2 - zoomSize2 - 4f));
-            float zoomInX2 = SafeClamp(rightClusterLeft - zoomSize2 - 8f * baseScale, MathF.Min(centerX2 + 4f, rightClusterLeft - zoomSize2 - 4f), rightClusterLeft - zoomSize2 - 4f);
-            var zoomOut2 = SquareControl(HudControlId.ZoomOut, zoomOutX2, zoomY2, zoomSize2, showZoomButtons);
-            var zoomIn2 = SquareControl(HudControlId.ZoomIn, zoomInX2, zoomY2, zoomSize2, showZoomButtons);
-
-            float topD2 = topR2 * 2f;
-            float subD2 = subR2 * 2f;
-            float topD2R = topR2R * 2f;
-            float subD2R = subR2R * 2f;
-
-            var aimModeToggle2 = CenteredRect(HudControlId.AimModeToggle, moveCenter2.X - colDxL, moveCenter2.Y - 96f * gsLeft, topD2, topD2, topD2, topD2);
-            var autoSwingToggle2 = CenteredRect(HudControlId.AutoSwingToggle, moveCenter2.X - colDxL, moveCenter2.Y + 8f * gsLeft, subD2, subD2, subD2, subD2);
-            var smartCursor2 = new CircleControl(HudControlId.SmartCursor, new PointF(moveCenter2.X - colDxL, moveCenter2.Y + 84f * gsLeft), subR2, subR2);
-
-            var quickHeal2 = CenteredRect(HudControlId.QuickHeal, moveCenter2.X + colDxL, moveCenter2.Y - 96f * gsLeft, topD2, topD2, topD2, topD2);
-            var quickMana2 = CenteredRect(HudControlId.QuickMana, moveCenter2.X + colDxL, moveCenter2.Y + 8f * gsLeft, subD2, subD2, subD2, subD2);
-            var quickBuff2 = CenteredRect(HudControlId.QuickBuff, moveCenter2.X + colDxL, moveCenter2.Y + 84f * gsLeft, subD2, subD2, subD2, subD2);
-
-            var grapple2 = new CircleControl(HudControlId.Grapple, new PointF(aimCenter2.X - colDxR, aimCenter2.Y - 96f * gsRight), topR2R, topR2R);
-            var useItem2 = new CircleControl(HudControlId.UseItem, new PointF(aimCenter2.X - colDxR, aimCenter2.Y + 8f * gsRight), subR2R, subR2R);
-            var lockOn2 = new CircleControl(HudControlId.LockOn, new PointF(aimCenter2.X - colDxR, aimCenter2.Y + 84f * gsRight), subR2R, subR2R);
-
-            var jump2 = new CircleControl(HudControlId.Jump, new PointF(aimCenter2.X + colDxR, aimCenter2.Y - 96f * gsRight), topR2R, topR2R);
-            var mount2 = CenteredRect(HudControlId.Mount, aimCenter2.X + colDxR, aimCenter2.Y + 8f * gsRight, subD2R, subD2R, subD2R, subD2R);
-            var interact2 = new CircleControl(HudControlId.Interact, new PointF(aimCenter2.X + colDxR, aimCenter2.Y + 84f * gsRight), subR2R, subR2R);
-
-            float sideBtnSize2 = MathF.Max(minTactile, MathF.Min(48f * baseScale, slotSize));
-            float sideX2 = hotbarCorner == HotbarCorner.TopLeft ? grid.OriginX + 2f * slotPitch : safe.X;
-            var backpack2 = SquareControl(HudControlId.Backpack, sideX2, grid.OriginY, sideBtnSize2);
-            var pause2 = SquareControl(HudControlId.Pause, sideX2, grid.OriginY + sideBtnSize2 + grid.Gap, sideBtnSize2);
-
-            float chatRightBound = hotbarCorner == HotbarCorner.TopRight
-                ? hbOriginX - 8f * baseScale
-                : (hasMinimap2 ? minimapRect.X - 8f * baseScale : safeRight);
-            float chatX2 = SafeClamp(chatRightBound - sideBtnSize2, safe.X, safeRight - sideBtnSize2);
-            float chatY2 = safe.Y;
-            var chat2 = SquareControl(HudControlId.Chat, chatX2, chatY2, sideBtnSize2);
-
-            float closeSize2 = MathF.Max(minTactile, 48f * baseScale);
-            var mapCloseX2 = SquareControl(HudControlId.MapCloseX, safeRight - closeSize2, safe.Y, closeSize2);
-
-            return new HudLayout(
-                Scale: s,
-                SafeArea: safe,
-                MoveMode: moveMode,
-                HotbarOrientation: hotbarOrientation,
-                HotbarExpanded: hotbarExpanded,
-                SelectedSlot: clampedSelected,
-                ShowZoomButtons: showZoomButtons,
-                MoveStick: moveStick2,
-                MoveStickThumbRadius: 40f * gsLeft,
-                MoveStickDragRadius: 72f * gsLeft,
-                MoveDynamicZone: moveDynamicZone2,
-                AimStick: aimStick2,
-                AimStickThumbRadius: 40f * gsRight,
-                AimStickDragRadius: 72f * gsRight,
-                Jump: jump2,
-                Grapple: grapple2,
-                Interact: interact2,
-                SmartCursor: smartCursor2,
-                LockOn: lockOn2,
-                AimModeToggle: aimModeToggle2,
-                AutoSwingToggle: autoSwingToggle2,
-                HotbarSlots: slots,
-                HotbarCollapseToggle: hotbarCollapse,
-                QuickHeal: quickHeal2,
-                QuickMana: quickMana2,
-                QuickBuff: quickBuff2,
-                Mount: mount2,
-                ZoomIn: zoomIn2,
-                ZoomOut: zoomOut2,
-                MapCloseX: mapCloseX2,
-                UseItem: useItem2,
-                Backpack: backpack2,
-                Pause: pause2,
-                Chat: chat2,
-                MoveStickActivationRadius: moveStick2.HitRadius * DefaultMoveStickActivationScale,
-                HotbarCorner: hotbarCorner);
         }
         else
         {
@@ -405,7 +266,6 @@ public static class HudLayoutBuilder
             float slotPitch = slotSize + slotGap;
             float chevronShort = MathF.Max(minTactile, 44f * s);
 
-            // Compact legacy hotbar pitch only if expanded bar would overflow safeArea.
             if (hotbarExpanded)
             {
                 float needed = 10f * slotSize + 10f * slotGap + chevronShort;
@@ -420,8 +280,6 @@ public static class HudLayoutBuilder
                 }
             }
 
-            bool isRightCorner = hotbarCorner is HotbarCorner.TopRight or HotbarCorner.BottomRight;
-            bool isBottomCorner = hotbarCorner is HotbarCorner.BottomLeft or HotbarCorner.BottomRight;
             int visibleCount = hotbarExpanded ? HotbarSlotCount : 1;
             float hbSpanW = isVertical ? slotSize : visibleCount * slotSize + (visibleCount - 1) * slotGap + slotGap + chevronShort;
             float hbSpanH = isVertical ? visibleCount * slotSize + (visibleCount - 1) * slotGap + slotGap + chevronShort : slotSize;
@@ -469,77 +327,103 @@ public static class HudLayoutBuilder
                 ? new RectF(chevX, chevY, slotSize, chevronShort)
                 : new RectF(chevX, chevY, chevronShort, slotSize);
             hotbarCollapse = new RectControl(HudControlId.HotbarCollapseToggle, chevRect, chevRect, true);
-
-            float sideBtnSize = MathF.Max(minTactile, MathF.Min(48f * baseScale, slotSize));
-            float sideGap = MathF.Max(4f * baseScale, slotGap);
-            float sideX = hotbarCorner == HotbarCorner.TopLeft && isVertical ? safe.X + slotSize + sideGap : safe.X;
-            float sideY = hotbarCorner == HotbarCorner.TopLeft && !isVertical ? safe.Y + slotSize + sideGap : safe.Y;
-            legacyBackpack = SquareControl(HudControlId.Backpack, sideX, sideY, sideBtnSize);
-            legacyPause = SquareControl(HudControlId.Pause, sideX + sideBtnSize + sideGap, sideY, sideBtnSize);
-            legacyChat = SquareControl(HudControlId.Chat, sideX + 2f * (sideBtnSize + sideGap), sideY, sideBtnSize);
-            legacySideBtnBottom = sideY + sideBtnSize;
         }
 
-        // Movement stick (D-01): 168dp base (r=84), 64dp thumb (r=32), 72dp drag, 104dp fixed hit.
-        float movePad = MathF.Max(128f * s, 104f * s);
-        var moveCenter = new PointF(
-            SafeClamp(safe.X + movePad, safe.X + 104f * s, safeRight - 104f * s),
-            SafeClamp(safeBottom - movePad, safe.Y + 104f * s, safeBottom - 104f * s));
-        var moveStick = new CircleControl(HudControlId.MoveStick, moveCenter, 84f * s, 104f * s);
-        float zoneLeft = isVertical ? safe.X + 56f * s : safe.X;
-        float zoneRight = MathF.Max(zoneLeft, screenW * 0.45f);
-        float zoneTop = isVertical ? screenH * 0.42f : MathF.Max(screenH * 0.42f, legacySideBtnBottom + 4f);
-        var moveDynamicZone = new RectF(zoneLeft, zoneTop, zoneRight - zoneLeft, MathF.Max(0f, screenH - zoneTop));
+        // Fixed invariant geometry for all non-hotbar controls (independent of hotbar orientation, corner, or expanded state).
+        float hotbarBottomReserve = grid.OriginY + 5f * grid.Pitch + chevReserveSize;
+        float maxLeftW = MathF.Max(220f * baseScale, safe.Width * 0.46f);
+        float maxLeftH = MathF.Max(140f * baseScale, safeBottom - (hotbarBottomReserve + 6f * baseScale));
+        float gsLeft = MathF.Min(s, MathF.Min(maxLeftW / 368f, maxLeftH / 248f));
+        gsLeft = MathF.Max(gsLeft, minTactile / 60f);
 
-        // Aim/Use stick and Action Arc (D-03, D-04, D-12, D-13) matching 02-UI-SPEC.md offsets.
-        float arcS = s;
-        float maxArcW = MathF.Max(220f * baseScale, safe.Width * 0.48f);
-        float maxArcH = MathF.Max(160f * baseScale, safe.Height * 0.55f);
-        if (290f * arcS > maxArcW || 240f * arcS > maxArcH)
-            arcS = MathF.Max(minTactile / 44f, MathF.Min(maxArcW / 290f, maxArcH / 240f));
+        float leftHalfW = 144f * gsLeft + 40f * gsLeft;
+        float moveX = SafeClamp(safe.X + MathF.Max(208f * gsLeft, leftHalfW), safe.X + leftHalfW, safeRight - leftHalfW);
+        float moveY = SafeClamp(safeBottom - MathF.Max(120f * gsLeft, 114f * gsLeft), safe.Y + 136f * gsLeft, safeBottom - 114f * gsLeft);
+        if (moveY - 136f * gsLeft < hotbarBottomReserve + 4f && safe.Width > 2f * grid.Pitch + 2f * leftHalfW + 8f)
+        {
+            float minXRightOfHotbar = grid.OriginX + 2f * grid.Pitch + 4f + leftHalfW;
+            if (minXRightOfHotbar + leftHalfW <= safe.X + safe.Width * 0.52f)
+                moveX = MathF.Max(moveX, minXRightOfHotbar);
+        }
 
-        float ax = SafeClamp(safeRight - 180f * arcS, safe.X + 138f * arcS, safeRight - 144f * arcS);
-        float ay = SafeClamp(safeBottom - 108f * arcS, safe.Y + 134f * arcS, safeBottom - 92f * arcS);
-        var aimStick = new CircleControl(HudControlId.AimStick, new PointF(ax, ay), 72f * arcS, MathF.Max(minTactile * 0.5f, 80f * arcS));
-        var jump = new CircleControl(HudControlId.Jump, new PointF(ax + 108f * arcS, ay + 56f * arcS), 32f * arcS, MathF.Max(minTactile * 0.5f, 36f * arcS));
-        var grapple = new CircleControl(HudControlId.Grapple, new PointF(ax - 104f * arcS, ay - 68f * arcS), 30f * arcS, MathF.Max(minTactile * 0.5f, 34f * arcS));
-        var interact = new CircleControl(HudControlId.Interact, new PointF(ax + 112f * arcS, ay - 28f * arcS), 28f * arcS, MathF.Max(minTactile * 0.5f, 32f * arcS));
-        var smartCursor = new CircleControl(HudControlId.SmartCursor, new PointF(ax - 36f * arcS, ay - 112f * arcS), 20f * arcS, MathF.Max(minTactile * 0.5f, 22f * arcS));
-        var lockOn = new CircleControl(HudControlId.LockOn, new PointF(ax + 36f * arcS, ay - 112f * arcS), 20f * arcS, MathF.Max(minTactile * 0.5f, 22f * arcS));
-        float toggleHitW = MathF.Max(minTactile, 44f * arcS);
-        float toggleHitH = MathF.Max(minTactile, 40f * arcS);
-        var aimModeToggle = CenteredRect(HudControlId.AimModeToggle, ax - 108f * arcS, ay + 8f * arcS, 40f * arcS, 36f * arcS, toggleHitW, toggleHitH);
-        var autoSwingToggle = CenteredRect(HudControlId.AutoSwingToggle, ax - 96f * arcS, ay + 64f * arcS, 40f * arcS, 36f * arcS, toggleHitW, toggleHitH);
+        var moveCenter2 = new PointF(moveX, moveY);
+        float stickHitR = MathF.Max(minTactile * 0.5f, 96f * gsLeft);
+        var moveStick2 = new CircleControl(HudControlId.MoveStick, moveCenter2, 84f * gsLeft, stickHitR);
+        float zoneLeft2 = safe.X;
+        float zoneRight2 = MathF.Max(zoneLeft2, screenW * 0.45f);
+        float zoneTop2 = MathF.Max(screenH * 0.42f, hotbarBottomReserve + 4f);
+        var moveDynamicZone2 = new RectF(zoneLeft2, zoneTop2, zoneRight2 - zoneLeft2, MathF.Max(0f, screenH - zoneTop2));
 
-        // Quick Actions 1x4 bar (D-11): 48dp buttons with 8dp gap (216dp total), 24dp below minimap.
-        bool hasMinimap =
+        bool hasMinimap2 =
             float.IsFinite(minimapRect.X) &&
             float.IsFinite(minimapRect.Y) &&
             float.IsFinite(minimapRect.Width) &&
             float.IsFinite(minimapRect.Height) &&
             minimapRect.Width > 0f &&
             minimapRect.Height > 0f;
-        float quickSize = MathF.Max(minTactile, 48f * s);
-        float quickGap = 8f * s;
-        float quickStartX = safeRight - (4f * quickSize + 3f * quickGap);
-        float quickY = hasMinimap ? minimapRect.Y + minimapRect.Height + 24f * s : safe.Y + 16f * s;
+        float zoomSize2 = MathF.Max(minTactile, 44f * baseScale);
 
-        var quickHeal = SquareControl(HudControlId.QuickHeal, quickStartX, quickY, quickSize);
-        var quickMana = SquareControl(HudControlId.QuickMana, quickStartX + (quickSize + quickGap), quickY, quickSize);
-        var quickBuff = SquareControl(HudControlId.QuickBuff, quickStartX + 2f * (quickSize + quickGap), quickY, quickSize);
-        var mount = SquareControl(HudControlId.Mount, quickStartX + 3f * (quickSize + quickGap), quickY, quickSize);
+        float rightTopLimit = hasMinimap2 ? minimapRect.Y + minimapRect.Height + 6f * baseScale : safe.Y;
+        float maxRightH = MathF.Max(140f * baseScale, safeBottom - rightTopLimit);
+        float gsRight = MathF.Min(s, MathF.Min(maxLeftW / 368f, maxRightH / 248f));
+        gsRight = MathF.Max(gsRight, minTactile / 60f);
 
-        // Optional Zoom +/- pair (D-14): 44dp buttons with 8dp gap (96dp total), 24dp below Quick Actions.
-        float zoomSize = MathF.Max(minTactile, 44f * s);
-        float zoomGap = 8f * s;
-        float zoomStartX = safeRight - (2f * zoomSize + zoomGap);
-        float zoomY = quickY + quickSize + 24f * s;
-        var zoomIn = SquareControl(HudControlId.ZoomIn, zoomStartX, zoomY, zoomSize, showZoomButtons);
-        var zoomOut = SquareControl(HudControlId.ZoomOut, zoomStartX + zoomSize + zoomGap, zoomY, zoomSize, showZoomButtons);
+        float rightHalfW = 144f * gsRight + 40f * gsRight;
+        float aimX = SafeClamp(safeRight - MathF.Max(208f * gsRight, rightHalfW), safe.X + rightHalfW, safeRight - rightHalfW);
+        float aimY = SafeClamp(safeBottom - MathF.Max(120f * gsRight, 114f * gsRight), safe.Y + 136f * gsRight, safeBottom - 114f * gsRight);
+        var aimCenter2 = new PointF(aimX, aimY);
+        var aimStick2 = new CircleControl(HudControlId.AimStick, aimCenter2, 84f * gsRight, MathF.Max(minTactile * 0.5f, 96f * gsRight));
 
-        // Fullscreen Map Close X (D-15): 48dp at top-right of safe area (not part of HitTestGameplay).
-        float closeSize = MathF.Max(minTactile, 48f * s);
-        var mapCloseX = SquareControl(HudControlId.MapCloseX, safeRight - closeSize, safe.Y, closeSize);
+        float colDxL = 144f * gsLeft;
+        float colDxR = 144f * gsRight;
+        float topR2 = MathF.Max(minTactile * 0.5f, 40f * gsLeft);
+        float subR2 = MathF.Max(minTactile * 0.5f, 30f * gsLeft);
+        float topR2R = MathF.Max(minTactile * 0.5f, 40f * gsRight);
+        float subR2R = MathF.Max(minTactile * 0.5f, 30f * gsRight);
+
+        float centerX2 = safe.X + safe.Width * 0.5f;
+        float leftClusterRight = moveCenter2.X + colDxL + topR2;
+        float rightClusterLeft = aimCenter2.X - colDxR - topR2R;
+        float zoomY2 = safeBottom - zoomSize2;
+        float zoomOutX2 = SafeClamp(leftClusterRight + 8f * baseScale, leftClusterRight + 4f, MathF.Max(leftClusterRight + 4f, centerX2 - zoomSize2 - 4f));
+        float zoomInX2 = SafeClamp(rightClusterLeft - zoomSize2 - 8f * baseScale, MathF.Min(centerX2 + 4f, rightClusterLeft - zoomSize2 - 4f), rightClusterLeft - zoomSize2 - 4f);
+        var zoomOut2 = SquareControl(HudControlId.ZoomOut, zoomOutX2, zoomY2, zoomSize2, showZoomButtons);
+        var zoomIn2 = SquareControl(HudControlId.ZoomIn, zoomInX2, zoomY2, zoomSize2, showZoomButtons);
+
+        float topD2 = topR2 * 2f;
+        float subD2 = subR2 * 2f;
+        float topD2R = topR2R * 2f;
+        float subD2R = subR2R * 2f;
+
+        var aimModeToggle2 = CenteredRect(HudControlId.AimModeToggle, moveCenter2.X - colDxL, moveCenter2.Y - 96f * gsLeft, topD2, topD2, topD2, topD2);
+        var autoSwingToggle2 = CenteredRect(HudControlId.AutoSwingToggle, moveCenter2.X - colDxL, moveCenter2.Y + 8f * gsLeft, subD2, subD2, subD2, subD2);
+        var smartCursor2 = new CircleControl(HudControlId.SmartCursor, new PointF(moveCenter2.X - colDxL, moveCenter2.Y + 84f * gsLeft), subR2, subR2);
+
+        var quickHeal2 = CenteredRect(HudControlId.QuickHeal, moveCenter2.X + colDxL, moveCenter2.Y - 96f * gsLeft, topD2, topD2, topD2, topD2);
+        var quickMana2 = CenteredRect(HudControlId.QuickMana, moveCenter2.X + colDxL, moveCenter2.Y + 8f * gsLeft, subD2, subD2, subD2, subD2);
+        var quickBuff2 = CenteredRect(HudControlId.QuickBuff, moveCenter2.X + colDxL, moveCenter2.Y + 84f * gsLeft, subD2, subD2, subD2, subD2);
+
+        var grapple2 = new CircleControl(HudControlId.Grapple, new PointF(aimCenter2.X - colDxR, aimCenter2.Y - 96f * gsRight), topR2R, topR2R);
+        var useItem2 = new CircleControl(HudControlId.UseItem, new PointF(aimCenter2.X - colDxR, aimCenter2.Y + 8f * gsRight), subR2R, subR2R);
+        var lockOn2 = new CircleControl(HudControlId.LockOn, new PointF(aimCenter2.X - colDxR, aimCenter2.Y + 84f * gsRight), subR2R, subR2R);
+
+        var jump2 = new CircleControl(HudControlId.Jump, new PointF(aimCenter2.X + colDxR, aimCenter2.Y - 96f * gsRight), topR2R, topR2R);
+        var mount2 = CenteredRect(HudControlId.Mount, aimCenter2.X + colDxR, aimCenter2.Y + 8f * gsRight, subD2R, subD2R, subD2R, subD2R);
+        var interact2 = new CircleControl(HudControlId.Interact, new PointF(aimCenter2.X + colDxR, aimCenter2.Y + 84f * gsRight), subR2R, subR2R);
+
+        float sideBtnSize2 = MathF.Max(minTactile, MathF.Min(48f * baseScale, grid.CellSize));
+        float sideX2 = grid.OriginX + 2f * grid.Pitch;
+        float sideY2 = grid.OriginY + grid.Pitch;
+        var backpack2 = SquareControl(HudControlId.Backpack, sideX2, sideY2, sideBtnSize2);
+        var pause2 = SquareControl(HudControlId.Pause, sideX2, sideY2 + sideBtnSize2 + grid.Gap, sideBtnSize2);
+
+        float chatRightBound = hasMinimap2 ? minimapRect.X - 8f * baseScale : safeRight;
+        float chatX2 = SafeClamp(chatRightBound - sideBtnSize2, safe.X, safeRight - sideBtnSize2);
+        float chatY2 = safe.Y;
+        var chat2 = SquareControl(HudControlId.Chat, chatX2, chatY2, sideBtnSize2);
+
+        float closeSize2 = MathF.Max(minTactile, 48f * baseScale);
+        var mapCloseX2 = SquareControl(HudControlId.MapCloseX, safeRight - closeSize2, safe.Y, closeSize2);
 
         return new HudLayout(
             Scale: s,
@@ -549,33 +433,34 @@ public static class HudLayoutBuilder
             HotbarExpanded: hotbarExpanded,
             SelectedSlot: clampedSelected,
             ShowZoomButtons: showZoomButtons,
-            MoveStick: moveStick,
-            MoveStickThumbRadius: 32f * s,
-            MoveStickDragRadius: 72f * s,
-            MoveDynamicZone: moveDynamicZone,
-            AimStick: aimStick,
-            AimStickThumbRadius: 30f * s,
-            AimStickDragRadius: 64f * s,
-            Jump: jump,
-            Grapple: grapple,
-            Interact: interact,
-            SmartCursor: smartCursor,
-            LockOn: lockOn,
-            AimModeToggle: aimModeToggle,
-            AutoSwingToggle: autoSwingToggle,
+            MoveStick: moveStick2,
+            MoveStickThumbRadius: 40f * gsLeft,
+            MoveStickDragRadius: 72f * gsLeft,
+            MoveDynamicZone: moveDynamicZone2,
+            AimStick: aimStick2,
+            AimStickThumbRadius: 40f * gsRight,
+            AimStickDragRadius: 72f * gsRight,
+            Jump: jump2,
+            Grapple: grapple2,
+            Interact: interact2,
+            SmartCursor: smartCursor2,
+            LockOn: lockOn2,
+            AimModeToggle: aimModeToggle2,
+            AutoSwingToggle: autoSwingToggle2,
             HotbarSlots: slots,
             HotbarCollapseToggle: hotbarCollapse,
-            QuickHeal: quickHeal,
-            QuickMana: quickMana,
-            QuickBuff: quickBuff,
-            Mount: mount,
-            ZoomIn: zoomIn,
-            ZoomOut: zoomOut,
-            MapCloseX: mapCloseX,
-            Backpack: legacyBackpack,
-            Pause: legacyPause,
-            Chat: legacyChat,
-            MoveStickActivationRadius: moveStick.HitRadius * DefaultMoveStickActivationScale,
+            QuickHeal: quickHeal2,
+            QuickMana: quickMana2,
+            QuickBuff: quickBuff2,
+            Mount: mount2,
+            ZoomIn: zoomIn2,
+            ZoomOut: zoomOut2,
+            MapCloseX: mapCloseX2,
+            UseItem: useItem2,
+            Backpack: backpack2,
+            Pause: pause2,
+            Chat: chat2,
+            MoveStickActivationRadius: moveStick2.HitRadius * DefaultMoveStickActivationScale,
             HotbarCorner: hotbarCorner);
     }
 

@@ -233,6 +233,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
         bool ShowZoomButtons,
         float SafeMarginHorizontalPercent,
         float SafeMarginVerticalPercent,
+        CameraSidePreference CameraSafeSide,
         int LongPressMs,
         bool VirtualCursorFallback,
         bool ShowDiagnosticOverlay);
@@ -565,6 +566,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
         config.ShowZoomButtons,
         config.SafeMarginHorizontalPercent,
         config.SafeMarginVerticalPercent,
+        config.CameraSafeSide,
         config.LongPressMs,
         config.VirtualCursorFallback,
         config.ShowDiagnosticOverlay);
@@ -581,6 +583,7 @@ public sealed class TouchControlsEditorSystem : ModSystem
         config.ShowZoomButtons = snap.ShowZoomButtons;
         config.SafeMarginHorizontalPercent = snap.SafeMarginHorizontalPercent;
         config.SafeMarginVerticalPercent = snap.SafeMarginVerticalPercent;
+        config.CameraSafeSide = snap.CameraSafeSide;
         config.LongPressMs = snap.LongPressMs;
         config.VirtualCursorFallback = snap.VirtualCursorFallback;
         config.ShowDiagnosticOverlay = snap.ShowDiagnosticOverlay;
@@ -3275,15 +3278,29 @@ public sealed class TouchControlsEditorSystem : ModSystem
             AddStepper($"Opacidade: {(int)MathF.Round(cfg.ControlsOpacity * 100f)}%",
                 () => cfg.ControlsOpacity = Math.Clamp(MathF.Round((cfg.ControlsOpacity - 0.05f) * 20f) / 20f, 0.2f, 1.0f),
                 () => cfg.ControlsOpacity = Math.Clamp(MathF.Round((cfg.ControlsOpacity + 0.05f) * 20f) / 20f, 0.2f, 1.0f));
-            AddStepper($"Margem H: {cfg.SafeMarginHorizontalPercent:0.0}%",
+            AddStepper($"Margem Câmera: {cfg.SafeMarginHorizontalPercent:0.0}%",
                 () => cfg.SafeMarginHorizontalPercent = Math.Clamp(cfg.SafeMarginHorizontalPercent - 0.5f, 0f, 15f),
                 () => cfg.SafeMarginHorizontalPercent = Math.Clamp(cfg.SafeMarginHorizontalPercent + 0.5f, 0f, 15f));
             AddStepper($"Margem V: {cfg.SafeMarginVerticalPercent:0.0}%",
                 () => cfg.SafeMarginVerticalPercent = Math.Clamp(cfg.SafeMarginVerticalPercent - 0.5f, 0f, 15f),
                 () => cfg.SafeMarginVerticalPercent = Math.Clamp(cfg.SafeMarginVerticalPercent + 0.5f, 0f, 15f));
-            AddStepper($"Segurar UI: {cfg.LongPressMs} ms",
-                () => cfg.LongPressMs = Math.Clamp(cfg.LongPressMs - 50, 200, 1000),
-                () => cfg.LongPressMs = Math.Clamp(cfg.LongPressMs + 50, 200, 1000));
+            string camSideLabel = cfg.CameraSafeSide switch
+            {
+                CameraSidePreference.Left => "Lado Câmera: Esq",
+                CameraSidePreference.Right => "Lado Câmera: Dir",
+                _ => "Lado Câmera: Auto"
+            };
+            list.Add(new EditorButton(camSideLabel, new Rectangle(x, y, halfW, rowH),
+                () => cfg.CameraSafeSide = cfg.CameraSafeSide switch
+                {
+                    CameraSidePreference.Auto => CameraSidePreference.Left,
+                    CameraSidePreference.Left => CameraSidePreference.Right,
+                    _ => CameraSidePreference.Auto
+                },
+                Tone: ButtonTone.Active));
+            list.Add(new EditorButton($"Segurar UI: {cfg.LongPressMs} ms", new Rectangle(x + halfW + m.Gap, y, rightW, rowH),
+                () => cfg.LongPressMs = cfg.LongPressMs >= 1000 ? 200 : cfg.LongPressMs + 50));
+            y += rowH + m.Gap;
 
             int tW = (innerW - m.Gap * 2) / 3;
             int tLastW = innerW - (tW + m.Gap) * 2;

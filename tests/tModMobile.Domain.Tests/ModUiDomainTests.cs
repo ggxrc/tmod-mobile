@@ -633,6 +633,23 @@ public class ModUiDomainTests
         Assert.True(overlap.Slots[0].Left >= 0f);
         Assert.True(overlap.Slots[0].Left + overlap.Slots[0].Width + 7.5f <= overlap.Slots[1].Left);
         Assert.True(overlap.Slots[1].Left + overlap.Slots[1].Width <= 460.5f);
+
+        // Non-overlapping buttons where the right one overflows the modal edge must be contained inside parentInnerWidth.
+        HorizontalRowResolution overflow = UiSiblingOverlapMath.ResolveHorizontalRow(
+            new[] { new HorizontalSlot(0f, 220f), new HorizontalSlot(240f, 300f) },
+            parentInnerWidth: 460f,
+            gapPx: 6f);
+        Assert.True(overflow.Changed);
+        Assert.True(overflow.Slots[1].Left + overflow.Slots[1].Width <= 460.5f);
+
+        // Single overflowing element is clamped inside parentInnerWidth.
+        HorizontalRowResolution singleOverflow = UiSiblingOverlapMath.ResolveHorizontalRow(
+            new[] { new HorizontalSlot(20f, 520f) },
+            parentInnerWidth: 460f,
+            gapPx: 6f);
+        Assert.True(singleOverflow.Changed);
+        Assert.True(singleOverflow.Slots[0].Left >= 0f);
+        Assert.True(singleOverflow.Slots[0].Left + singleOverflow.Slots[0].Width <= 460.5f);
     }
 
     [Fact]

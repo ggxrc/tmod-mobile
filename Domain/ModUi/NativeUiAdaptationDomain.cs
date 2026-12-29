@@ -308,8 +308,8 @@ public static class UiSiblingOverlapMath
         float gapPx = 6f)
     {
         int n = items?.Count ?? 0;
-        if (n <= 1 || !float.IsFinite(parentInnerWidth) || parentInnerWidth <= 1f)
-            return new HorizontalRowResolution(false, n == 1 ? new[] { items![0] } : Array.Empty<HorizontalSlot>());
+        if (n <= 0 || !float.IsFinite(parentInnerWidth) || parentInnerWidth <= 1f)
+            return new HorizontalRowResolution(false, Array.Empty<HorizontalSlot>());
 
         var order = new int[n];
         for (int i = 0; i < n; i++)
@@ -321,19 +321,28 @@ public static class UiSiblingOverlapMath
             return cmp != 0 ? cmp : a.CompareTo(b);
         });
 
-        bool hasOverlap = false;
-        for (int k = 1; k < n; k++)
+        bool needsResolve = false;
+        for (int k = 0; k < n; k++)
         {
-            HorizontalSlot prev = items![order[k - 1]];
-            HorizontalSlot curr = items[order[k]];
-            if (prev.Left + MathF.Max(0f, prev.Width) > curr.Left + 1f)
+            HorizontalSlot curr = items![order[k]];
+            float currW = MathF.Max(0f, curr.Width);
+            if (curr.Left < -1f || curr.Left + currW > parentInnerWidth + 1f)
             {
-                hasOverlap = true;
+                needsResolve = true;
                 break;
+            }
+            if (k > 0)
+            {
+                HorizontalSlot prev = items[order[k - 1]];
+                if (prev.Left + MathF.Max(0f, prev.Width) > curr.Left + 1f)
+                {
+                    needsResolve = true;
+                    break;
+                }
             }
         }
 
-        if (!hasOverlap)
+        if (!needsResolve)
         {
             var unchanged = new HorizontalSlot[n];
             for (int i = 0; i < n; i++)

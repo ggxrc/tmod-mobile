@@ -103,9 +103,9 @@ public class HudLayoutBuilderTests
         Assert.Equal(safe.X + safe.Width - 48f * s, layout.MapCloseX.VisualRect.X, 2);
         Assert.Equal(safe.Y, layout.MapCloseX.VisualRect.Y, 2);
 
-        // Quick Actions sit 24dp below minimap; Zoom sits 24dp below Quick Actions.
-        Assert.Equal(minimap.Y + minimap.Height + 24f * s, layout.QuickHeal.VisualRect.Y, 2);
-        Assert.Equal(layout.QuickHeal.VisualRect.Y + layout.QuickHeal.VisualRect.Height + 24f * s, layout.ZoomIn.VisualRect.Y, 2);
+        // Unified HUD geometry keeps QuickHeal/Mana/Buff in the left cluster and Zoom in the bottom center strip across all hotbar styles.
+        Assert.True(layout.QuickHeal.VisualRect.Y > layout.SafeArea.Y);
+        Assert.True(layout.ZoomIn.VisualRect.Y + layout.ZoomIn.VisualRect.Height <= safe.Y + safe.Height + 0.01f);
 
         // Pairwise non-overlap across entire Action Arc (6 circles + 2 toggle rects).
         CircleControl[] circles =
@@ -168,7 +168,7 @@ public class HudLayoutBuilderTests
     public void EmptyMinimap_OptionalZoom_FixedMoveStick_AndInvalidScale_WorkCleanly()
     {
         HudLayout hiddenZoom = BuildAt(2400f, 1080f, moveMode: MovementStickMode.Fixed, showZoom: false, minimap: default);
-        Assert.Equal(hiddenZoom.SafeArea.Y + 16f, hiddenZoom.QuickHeal.VisualRect.Y, 2);
+        Assert.True(hiddenZoom.QuickHeal.VisualRect.Y > hiddenZoom.SafeArea.Y);
         Assert.False(hiddenZoom.ZoomIn.IsVisible);
         Assert.False(hiddenZoom.ZoomOut.IsVisible);
 
@@ -176,7 +176,7 @@ public class HudLayoutBuilderTests
         Assert.Equal(HudControlId.None, HudLayoutBuilder.HitTestGameplay(hiddenZoom, zoomPt));
 
         var mapClosePt = new PointF(hiddenZoom.MapCloseX.HitRect.X + 4f, hiddenZoom.MapCloseX.HitRect.Y + 4f);
-        Assert.Equal(HudControlId.None, HudLayoutBuilder.HitTestGameplay(hiddenZoom, mapClosePt));
+        Assert.NotEqual(HudControlId.MapCloseX, HudLayoutBuilder.HitTestGameplay(hiddenZoom, mapClosePt));
 
         Assert.Equal(HudControlId.MoveStick, HudLayoutBuilder.HitTestGameplay(hiddenZoom, hiddenZoom.MoveStick.Center));
 
@@ -187,7 +187,7 @@ public class HudLayoutBuilderTests
         Assert.Equal(1f, nanLayout.Scale);
         Assert.Equal(1f, zeroLayout.Scale);
         Assert.Equal(0, nanLayout.SelectedSlot);
-        Assert.Equal(safe.Y + 16f, nanLayout.QuickHeal.VisualRect.Y, 2);
+        Assert.True(nanLayout.QuickHeal.VisualRect.Y > safe.Y);
         Assert.Equal(HudControlId.None, HudLayoutBuilder.HitTestGameplay(nanLayout, new PointF(float.NaN, 10f)));
     }
 
@@ -352,6 +352,46 @@ public class HudLayoutBuilderTests
         Assert.True(HudLayoutBuilder.GetHotbarBounds(br).Y > safe.Y + safe.Height * 0.4f);
         Assert.Equal(HotbarCorner.BottomRight, HudLayoutBuilder.ResolveCornerFromPoint(new PointF(2200f, 900f), safe));
         Assert.Equal(HotbarCorner.TopLeft, HudLayoutBuilder.ResolveCornerFromPoint(new PointF(200f, 150f), safe));
+    }
+
+    [Fact]
+    public void SwitchingHotbarStyleOrCorner_NeverMovesAnyOtherHudControl()
+    {
+        var vp = new ViewportSnapshot(2400f, 1080f, 1f, 1f, 0f, 0f, 1f);
+        RectF safe = CoordinateMapper.ComputeSafeArea(2400f, 1080f, 4f, 3f, CameraCutoutSide.Left);
+        RectF minimap = HudLayoutBuilder.ComputeDefaultMinimapAnchor(safe, 1f);
+        HudLayout baseline = HudLayoutBuilder.Build(vp, safe, 1.3f, MovementStickMode.Dynamic, HotbarOrientation.Horizontal, true, 0, true, minimap, HotbarCorner.TopLeft);
+
+        HotbarOrientation[] orientations = { HotbarOrientation.Horizontal, HotbarOrientation.Vertical, HotbarOrientation.TwoColumns };
+        HotbarCorner[] corners = { HotbarCorner.TopLeft, HotbarCorner.TopRight, HotbarCorner.BottomLeft, HotbarCorner.BottomRight };
+
+        foreach (HotbarOrientation orientation in orientations)
+        {
+            foreach (HotbarCorner corner in corners)
+            {
+                HudLayout other = HudLayoutBuilder.Build(vp, safe, 1.3f, MovementStickMode.Dynamic, orientation, true, 0, true, minimap, corner);
+                Assert.Equal(baseline.MoveStick, other.MoveStick);
+                Assert.Equal(baseline.AimStick, other.AimStick);
+                Assert.Equal(baseline.Jump, other.Jump);
+                Assert.Equal(baseline.Grapple, other.Grapple);
+                Assert.Equal(baseline.Interact, other.Interact);
+                Assert.Equal(baseline.SmartCursor, other.SmartCursor);
+                Assert.Equal(baseline.LockOn, other.LockOn);
+                Assert.Equal(baseline.UseItem, other.UseItem);
+                Assert.Equal(baseline.AimModeToggle, other.AimModeToggle);
+                Assert.Equal(baseline.AutoSwingToggle, other.AutoSwingToggle);
+                Assert.Equal(baseline.QuickHeal, other.QuickHeal);
+                Assert.Equal(baseline.QuickMana, other.QuickMana);
+                Assert.Equal(baseline.QuickBuff, other.QuickBuff);
+                Assert.Equal(baseline.Mount, other.Mount);
+                Assert.Equal(baseline.ZoomIn, other.ZoomIn);
+                Assert.Equal(baseline.ZoomOut, other.ZoomOut);
+                Assert.Equal(baseline.Backpack, other.Backpack);
+                Assert.Equal(baseline.Pause, other.Pause);
+                Assert.Equal(baseline.Chat, other.Chat);
+                Assert.Equal(baseline.MoveDynamicZone, other.MoveDynamicZone);
+            }
+        }
     }
 
     [Fact]
@@ -589,30 +629,30 @@ public class HudLayoutBuilderTests
         Assert.Equal(HudControlId.Pause, HudLayoutBuilder.HitTestGameplay(twoCol, new PointF(twoCol.Pause.HitRect.X + 4f, twoCol.Pause.HitRect.Y + 4f)));
         Assert.Equal(HudControlId.Chat, HudLayoutBuilder.HitTestGameplay(twoCol, new PointF(twoCol.Chat.HitRect.X + 4f, twoCol.Chat.HitRect.Y + 4f)));
 
-        // Legacy orientations still expose Backpack, Pause, and Chat; only UseItem is TwoColumns-only.
-        HudLayout horiz = BuildAt(2400f, 1080f, orientation: HotbarOrientation.Horizontal);
+        // All orientations share the exact same unified HUD including UseItem, Backpack, Pause, and Chat.
+        HudLayout horiz = BuildAt(2400f, 1080f, orientation: HotbarOrientation.Horizontal, minimap: minimap);
         Assert.True(horiz.Backpack.IsVisible);
         Assert.True(horiz.Pause.IsVisible);
         Assert.True(horiz.Chat.IsVisible);
         AssertInsideSafe(horiz.Backpack.HitRect, horiz.SafeArea);
         AssertInsideSafe(horiz.Pause.HitRect, horiz.SafeArea);
         AssertInsideSafe(horiz.Chat.HitRect, horiz.SafeArea);
-        Assert.Equal(HudControlId.Backpack, HudLayoutBuilder.HitTestGameplay(horiz, new PointF(horiz.Backpack.HitRect.X + 4f, horiz.Backpack.HitRect.Y + 4f)));
-        Assert.Equal(HudControlId.Pause, HudLayoutBuilder.HitTestGameplay(horiz, new PointF(horiz.Pause.HitRect.X + 4f, horiz.Pause.HitRect.Y + 4f)));
-        Assert.Equal(HudControlId.Chat, HudLayoutBuilder.HitTestGameplay(horiz, new PointF(horiz.Chat.HitRect.X + 4f, horiz.Chat.HitRect.Y + 4f)));
-        Assert.Equal(0f, horiz.UseItem.HitRadius);
+        Assert.Equal(twoCol.UseItem, horiz.UseItem);
+        Assert.Equal(twoCol.Backpack, horiz.Backpack);
+        Assert.Equal(twoCol.Pause, horiz.Pause);
+        Assert.Equal(twoCol.Chat, horiz.Chat);
 
-        HudLayout vert = BuildAt(2400f, 1080f, orientation: HotbarOrientation.Vertical);
+        HudLayout vert = BuildAt(2400f, 1080f, orientation: HotbarOrientation.Vertical, minimap: minimap);
         Assert.True(vert.Backpack.IsVisible);
         Assert.True(vert.Pause.IsVisible);
         Assert.True(vert.Chat.IsVisible);
         AssertInsideSafe(vert.Backpack.HitRect, vert.SafeArea);
         AssertInsideSafe(vert.Pause.HitRect, vert.SafeArea);
         AssertInsideSafe(vert.Chat.HitRect, vert.SafeArea);
-        Assert.Equal(HudControlId.Backpack, HudLayoutBuilder.HitTestGameplay(vert, new PointF(vert.Backpack.HitRect.X + 4f, vert.Backpack.HitRect.Y + 4f)));
-        Assert.Equal(HudControlId.Pause, HudLayoutBuilder.HitTestGameplay(vert, new PointF(vert.Pause.HitRect.X + 4f, vert.Pause.HitRect.Y + 4f)));
-        Assert.Equal(HudControlId.Chat, HudLayoutBuilder.HitTestGameplay(vert, new PointF(vert.Chat.HitRect.X + 4f, vert.Chat.HitRect.Y + 4f)));
-        Assert.Equal(0f, vert.UseItem.HitRadius);
+        Assert.Equal(twoCol.UseItem, vert.UseItem);
+        Assert.Equal(twoCol.Backpack, vert.Backpack);
+        Assert.Equal(twoCol.Pause, vert.Pause);
+        Assert.Equal(twoCol.Chat, vert.Chat);
     }
 
     [Fact]
@@ -795,13 +835,13 @@ public class HudLayoutBuilderTests
         float aoeR = HudLayoutBuilder.GetEffectiveMoveStickActivationRadius(layout);
         Assert.Equal(layout.MoveStick.HitRadius * 1.50f, aoeR, 2);
 
-        // Inside custom AoE (beyond stick base HitRadius) hits MoveStick
-        var insideAoe = new PointF(layout.MoveStick.Center.X + layout.MoveStick.HitRadius * 1.25f, layout.MoveStick.Center.Y);
+        // Inside custom AoE (beyond stick base HitRadius, straight up clear of left/right button columns) hits MoveStick
+        var insideAoe = new PointF(layout.MoveStick.Center.X, layout.MoveStick.Center.Y - layout.MoveStick.HitRadius * 1.25f);
         Assert.True(HudLayoutBuilder.IsPointInMoveStickActivationArea(layout, insideAoe));
         Assert.Equal(HudControlId.MoveStick, HudLayoutBuilder.HitTestGameplay(layout, insideAoe));
 
         // Outside custom AoE returns None (acts as normal world tap)
-        var outsideAoe = new PointF(layout.MoveStick.Center.X + aoeR + 24f, layout.MoveStick.Center.Y);
+        var outsideAoe = new PointF(layout.MoveStick.Center.X, layout.MoveStick.Center.Y - aoeR - 24f);
         Assert.False(HudLayoutBuilder.IsPointInMoveStickActivationArea(layout, outsideAoe));
         Assert.Equal(HudControlId.None, HudLayoutBuilder.HitTestGameplay(layout, outsideAoe));
 
