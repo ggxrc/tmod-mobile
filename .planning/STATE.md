@@ -24,10 +24,10 @@ See: [.planning/PROJECT.md](file:///root/repo/tmod-mobile/.planning/PROJECT.md) 
 
 ## Current Position
 
-Phase: Not started (defining requirements)
+Phase: 08 (Telemetry Baseline & Mobile × PC Fast Mode Gate) — Ready to discuss/plan
 Plan: —
-Status: Defining requirements
-Last activity: 2026-12-30 — Milestone v2.0 started
+Status: Ready to discuss/plan
+Last activity: 2026-12-30 — Milestone v2.0 requirements & roadmap created (Phases 8–12)
 
 ## Performance Metrics
 
