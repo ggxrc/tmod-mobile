@@ -126,6 +126,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
     private static float? _activeFitUiScale;
     private static bool _initialized;
     private static bool _pendingRecalculateUi;
+    private static int _adaptedStateCount;
     private static float _lastEffectiveUiScale = -1f;
     private static float _lastMenuSwapScale = 1f;
     private static float _lastMenuSwapMaxWidth = float.PositiveInfinity;
@@ -160,12 +161,14 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         On_Main.DrawMenu += OnDrawMenu;
         IL_Main.DrawMenu += OnDrawMenuIl;
         Main.OnPostDraw += OnPostDraw;
+        TouchEngineSystem.TouchModeChanged += NotifyTouchModeChanged;
     }
 
     public override void Unload()
     {
         if (!Main.dedServ)
         {
+            TouchEngineSystem.TouchModeChanged -= NotifyTouchModeChanged;
             On_Main.SetDisplayMode -= OnSetDisplayMode;
             On_Main.PreDrawMenu -= OnPreDrawMenu;
             On_Main.UpdateMinimapAnchors -= OnUpdateMinimapAnchors;
@@ -185,14 +188,55 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         _activeFitUiScale = null;
         _initialized = false;
         _pendingRecalculateUi = false;
+        _adaptedStateCount = 0;
         _lastEffectiveUiScale = -1f;
         _lastMenuSwapScale = 1f;
         _lastMenuSwapMaxWidth = float.PositiveInfinity;
     }
 
-    public override void PostUpdateInput()
+    public static void NotifyTouchModeChanged(bool isTouchActive)
     {
         if (Main.dedServ)
+            return;
+
+        if (!isTouchActive)
+        {
+            _activeFitState = null;
+            _activeFitUiScale = null;
+            _lastEffectiveUiScale = -1f;
+            _pendingRecalculateUi = false;
+            TryRestoreStateIfAdapted(Main.MenuUI);
+            TryRestoreStateIfAdapted(Main.InGameUI);
+
+            float wanted = ReadWantedUiScale();
+            Main.UIScale = wanted;
+            Main.FixUIScale();
+            RecalculateWithUiZoom(Main.MenuUI);
+            RecalculateWithUiZoom(Main.InGameUI);
+        }
+        else
+        {
+            _pendingRecalculateUi = true;
+        }
+    }
+
+    private static void TryRestoreStateIfAdapted(UserInterface? ui)
+    {
+        UIState? state = ui?.CurrentState;
+        if (state == null)
+            return;
+
+        if (_layoutBackups.TryGetValue(state, out LayoutBackup? backup) &&
+            backup.IsAdapted &&
+            ApplyOrRestoreStateLayout(state, shouldAdapt: false))
+        {
+            RecalculateWithUiZoom(ui);
+        }
+    }
+
+    public override void PostUpdateInput()
+    {
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return;
 
         if (!_initialized)
@@ -202,28 +246,24 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             Main.FixUIScale();
         }
 
-        MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (config.Enabled)
-        {
-            UIState? currentState = Main.gameMenu ? Main.MenuUI?.CurrentState : Main.InGameUI?.CurrentState;
-            ClearActiveFitIfStateChanged(currentState);
+        UIState? currentState = Main.gameMenu ? Main.MenuUI?.CurrentState : Main.InGameUI?.CurrentState;
+        ClearActiveFitIfStateChanged(currentState);
 
-            float wanted = ReadWantedUiScale();
-            var (origW, origH) = GetLogicalScreenSize();
-            float expected = NativeUiScaleMath.ResolveTargetUiScale(
-                Main.gameMenu,
-                Main.SettingDontScaleMainMenuUp,
-                wanted,
-                origW,
-                origH);
-            if (_activeFitUiScale.HasValue && expected > _activeFitUiScale.Value)
-                expected = _activeFitUiScale.Value;
-            if (MathF.Abs(Main.UIScale - expected) > 0.005f)
-            {
-                ApplyUiScaleFields(expected);
-                _lastEffectiveUiScale = expected;
-                _pendingRecalculateUi = true;
-            }
+        float wanted = ReadWantedUiScale();
+        var (origW, origH) = GetLogicalScreenSize();
+        float expected = NativeUiScaleMath.ResolveTargetUiScale(
+            Main.gameMenu,
+            Main.SettingDontScaleMainMenuUp,
+            wanted,
+            origW,
+            origH);
+        if (_activeFitUiScale.HasValue && expected > _activeFitUiScale.Value)
+            expected = _activeFitUiScale.Value;
+        if (MathF.Abs(Main.UIScale - expected) > 0.005f)
+        {
+            ApplyUiScaleFields(expected);
+            _lastEffectiveUiScale = expected;
+            _pendingRecalculateUi = true;
         }
 
         if (_pendingRecalculateUi)
@@ -297,11 +337,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
     {
         orig(value);
 
-        if (Main.dedServ)
-            return;
-
-        MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (!config.Enabled)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return;
 
         var (origW, origH) = GetLogicalScreenSize();
@@ -328,7 +364,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
     {
         orig(width, height, fullscreen);
 
-        if (Main.dedServ)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return;
 
         if (fullscreen &&
@@ -347,13 +383,15 @@ public sealed class NativeUiAdaptationSystem : ModSystem
     private static void OnDrawInterface(On_Main.orig_DrawInterface orig, Main self, GameTime gameTime)
     {
         orig(self, gameTime);
-        ConsumeTouchClickEdgesAfterDraw();
+        if (!Main.dedServ && TouchEngineSystem.IsTouchActive)
+            ConsumeTouchClickEdgesAfterDraw();
     }
 
     private static void OnDrawMenu(On_Main.orig_DrawMenu orig, Main self, GameTime gameTime)
     {
         orig(self, gameTime);
-        ConsumeTouchClickEdgesAfterDraw();
+        if (!Main.dedServ && TouchEngineSystem.IsTouchActive)
+            ConsumeTouchClickEdgesAfterDraw();
     }
 
     private static void OnPreDrawMenu(
@@ -364,11 +402,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
     {
         orig(self, out screenSizeCache, out screenSizeCacheAfterScaling);
 
-        if (Main.dedServ)
-            return;
-
-        MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (!config.Enabled)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return;
 
         var (fallbackW, fallbackH) = GetLogicalScreenSize();
@@ -411,6 +445,9 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static float ComputeBooleanLabelRightOffset(object element)
     {
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
+            return 60f;
+
         bool on = element.GetType().GetProperty("Value", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(element) is true;
         string text = on ? Lang.menu[126].Value : Lang.menu[124].Value;
         float textW = FontAssets.ItemStack.Value.MeasureString(text).X * 0.8f;
@@ -418,7 +455,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
     }
 
     private static float ScaleMainMenuLogo(float rawLogoScale) =>
-        NativeUiScaleMath.ScaleMainMenuLogo(rawLogoScale, !Main.dedServ && ModContent.GetInstance<MobileConfig>() is { Enabled: true });
+        NativeUiScaleMath.ScaleMainMenuLogo(rawLogoScale, !Main.dedServ && TouchEngineSystem.IsTouchActive);
 
     private static void OnDrawMenuIl(ILContext il)
     {
@@ -550,7 +587,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static Rectangle AdjustMenuSwapRect(Rectangle raw)
     {
-        if (Main.dedServ || ModContent.GetInstance<MobileConfig>() is not { Enabled: true } || raw.Width <= 0 || raw.Height <= 0)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive || raw.Width <= 0 || raw.Height <= 0)
         {
             _lastMenuSwapScale = 1f;
             _lastMenuSwapMaxWidth = float.PositiveInfinity;
@@ -579,7 +616,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         float maxWidth,
         float spread)
     {
-        if (Main.dedServ || ModContent.GetInstance<MobileConfig>() is not { Enabled: true })
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return ChatManager.DrawColorCodedStringWithShadow(sb, font, text, position, baseColor, rotation, origin, baseScale, maxWidth, spread);
 
         Vector2 scaled = baseScale * _lastMenuSwapScale;
@@ -617,7 +654,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static float ComputeSwitchVersionScale()
     {
-        if (Main.dedServ || ModContent.GetInstance<MobileConfig>() is not { Enabled: true })
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return 1.2f;
 
         return ComputeCurrentMainMenuFooterLayout(260f, 24f).SwitchVersionScale;
@@ -642,7 +679,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static float ComputeNewsScale()
     {
-        if (Main.dedServ || ModContent.GetInstance<MobileConfig>() is not { Enabled: true })
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return 1.2f;
 
         return ComputeCurrentMainMenuFooterLayout(260f, 24f).NewsScale;
@@ -650,7 +687,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static float ComputeNewsBottomOffset()
     {
-        if (Main.dedServ || ModContent.GetInstance<MobileConfig>() is not { Enabled: true })
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return 38f;
 
         return ComputeCurrentMainMenuFooterLayout(260f, 24f).NewsBottomOffset;
@@ -724,7 +761,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         float spread,
         object element)
     {
-        if (Main.dedServ || ModContent.GetInstance<MobileConfig>() is not { Enabled: true })
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return ChatManager.DrawColorCodedStringWithShadow(sb, font, text, pos, color, rotation, origin, baseScale, maxWidth, spread);
 
         float reserve = 0f;
@@ -760,9 +797,13 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static void OnDrawInterfaceMapOrMinimap(On_Main.orig_DrawInterface_16_MapOrMinimap orig, Main self)
     {
-        if (!Main.dedServ &&
-            ModContent.GetInstance<MobileConfig>().Enabled &&
-            !Main.mapFullscreen &&
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
+        {
+            orig(self);
+            return;
+        }
+
+        if (!Main.mapFullscreen &&
             Main.mapStyle == 1 &&
             !TouchControlsEditorSystem.ActiveProfileForHud.Minimap.Enabled)
         {
@@ -776,10 +817,13 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static void OnDrawMap(On_Main.orig_DrawMap orig, Main self, GameTime gameTime)
     {
-        if (Main.dedServ ||
-            Main.mapFullscreen ||
-            Main.mapStyle != 1 ||
-            !ModContent.GetInstance<MobileConfig>().Enabled)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
+        {
+            orig(self, gameTime);
+            return;
+        }
+
+        if (Main.mapFullscreen || Main.mapStyle != 1)
         {
             orig(self, gameTime);
             return;
@@ -805,13 +849,11 @@ public sealed class NativeUiAdaptationSystem : ModSystem
     {
         orig();
 
-        if (Main.dedServ ||
-            Main.mapFullscreen ||
-            Main.mapStyle != 1 ||
-            !ModContent.GetInstance<MobileConfig>().Enabled)
-        {
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return;
-        }
+
+        if (Main.mapFullscreen || Main.mapStyle != 1)
+            return;
 
         VanillaUiElementOverride mm = TouchControlsEditorSystem.ActiveProfileForHud.Minimap;
         if (!mm.UseCustomPosition)
@@ -828,7 +870,13 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static void OnDrawInterfaceInfoAccs(On_Main.orig_DrawInterface_28_InfoAccs orig, Main self)
     {
-        if (Main.dedServ || Main.playerInventory || !ModContent.GetInstance<MobileConfig>().Enabled)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
+        {
+            orig(self);
+            return;
+        }
+
+        if (Main.playerInventory)
         {
             orig(self);
             return;
@@ -903,7 +951,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static void OnPostDraw(GameTime gameTime)
     {
-        if (Main.dedServ || !Main.gameMenu)
+        if (Main.dedServ || !Main.gameMenu || !TouchEngineSystem.IsTouchActive)
             return;
 
         if (PlayerInput.RealScreenWidth > 0 && PlayerInput.RealScreenHeight > 0)
@@ -912,8 +960,10 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static void OnUserInterfaceDraw(On_UserInterface.orig_Draw orig, UserInterface self, SpriteBatch spriteBatch, GameTime time)
     {
-        if (Main.dedServ)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
         {
+            if (!Main.dedServ && _adaptedStateCount > 0 && self.CurrentState != null)
+                TryRestoreStateIfAdapted(self);
             orig(self, spriteBatch, time);
             return;
         }
@@ -921,7 +971,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         EnsureStateAdaptedAndSized(self);
 
         List<(UIElement Panel, FieldInfo ScaleField, FieldInfo SizeField, float OrigScale, Vector2 OrigSize)>? fitted = null;
-        if (self.CurrentState != null && ModContent.GetInstance<MobileConfig>() is { Enabled: true })
+        if (self.CurrentState != null)
             FitOverflowingTextPanels(self.CurrentState, ref fitted);
 
         try
@@ -1295,19 +1345,18 @@ public sealed class NativeUiAdaptationSystem : ModSystem
 
     private static void OnUserInterfaceUpdate(On_UserInterface.orig_Update orig, UserInterface self, GameTime time)
     {
-        if (Main.dedServ)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
         {
+            if (!Main.dedServ && _adaptedStateCount > 0 && self.CurrentState != null)
+                TryRestoreStateIfAdapted(self);
             orig(self, time);
             return;
         }
 
         EnsureStateAdaptedAndSized(self);
 
-        MobileConfig config = ModContent.GetInstance<MobileConfig>();
         bool isActiveUi = (Main.gameMenu && self == Main.MenuUI) || (!Main.gameMenu && self == Main.InGameUI);
         if (isActiveUi &&
-            config.Enabled &&
-            TouchEngineSystem.CurrentMode == InputMode.Touch &&
             self.CurrentState != null &&
             UniversalModUiSystem.ConsumePendingUiScroll(out float scrollDeltaUiPx, out Vector2 scrollPosUi))
         {
@@ -1334,6 +1383,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
             if (backup != null)
             {
                 _layoutBackups.Add(state, backup);
+                _adaptedStateCount++;
                 return true;
             }
             return false;
@@ -1343,6 +1393,7 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         {
             ApplyBackupSpec(state, backup);
             backup.IsAdapted = true;
+            _adaptedStateCount++;
             return true;
         }
         else if (shouldAdapt && backup.IsAdapted)
@@ -1363,6 +1414,8 @@ public sealed class NativeUiAdaptationSystem : ModSystem
         {
             RestoreBackup(backup);
             backup.IsAdapted = false;
+            if (_adaptedStateCount > 0)
+                _adaptedStateCount--;
             return true;
         }
 
