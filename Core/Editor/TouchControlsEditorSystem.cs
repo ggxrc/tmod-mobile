@@ -397,7 +397,10 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
     public override void PostUpdateInput()
     {
-        if (Main.dedServ || !Session.IsOpen || _textEditTarget == TextEditTarget.None)
+        if (Main.dedServ || !TouchEngineSystem.IsModEnabled || !Session.IsOpen)
+            return;
+
+        if (_textEditTarget == TextEditTarget.None)
             return;
 
         if (Main.inputTextEscape)
@@ -2122,31 +2125,23 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
     {
-        if (Main.dedServ)
+        if (Main.dedServ || !TouchEngineSystem.IsModEnabled || !Session.IsOpen)
             return;
 
-        bool hideOthers = Session.IsOpen && ModContent.GetInstance<MobileConfig>().Enabled;
-        if (hideOthers)
+        for (int i = 0; i < layers.Count; i++)
         {
-            for (int i = 0; i < layers.Count; i++)
-            {
-                if (!layers[i].Name.Equals("tModMobile: Diagnostic Overlay", StringComparison.Ordinal))
-                    layers[i].Active = false;
-            }
+            if (!layers[i].Name.Equals("tModMobile: Diagnostic Overlay", StringComparison.Ordinal))
+                layers[i].Active = false;
         }
 
         int diagIndex = layers.FindIndex(l => l.Name.Equals("tModMobile: Diagnostic Overlay", StringComparison.Ordinal));
-        int insertIndex = hideOthers
-            ? (diagIndex >= 0 ? diagIndex : layers.Count)
-            : (layers.FindIndex(l => l.Name.Equals("tModMobile: Universal Mod UI Adapter", StringComparison.Ordinal)) is int mIdx && mIdx >= 0
-                ? mIdx
-                : (layers.FindIndex(l => l.Name.Equals("Vanilla: Mouse Text", StringComparison.Ordinal)) is int mtIdx && mtIdx >= 0 ? mtIdx : layers.Count));
+        int insertIndex = diagIndex >= 0 ? diagIndex : layers.Count;
 
         layers.Insert(insertIndex, new LegacyGameInterfaceLayer(
             "tModMobile: Controls Editor",
             () =>
             {
-                if (!Main.dedServ && ModContent.GetInstance<MobileConfig>().Enabled && Session.IsOpen)
+                if (!Main.dedServ && TouchEngineSystem.IsModEnabled && Session.IsOpen)
                     DrawEditorOverlay(Main.spriteBatch);
                 return true;
             },
@@ -2170,12 +2165,10 @@ public sealed class TouchControlsEditorSystem : ModSystem
 
     public static void DrawEditorContent(SpriteBatch spriteBatch)
     {
-        if (Main.dedServ || !Session.IsOpen)
+        if (Main.dedServ || !TouchEngineSystem.IsModEnabled || !Session.IsOpen)
             return;
 
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (!config.Enabled)
-            return;
 
         Texture2D? atlas = HudAtlas.Texture;
         DynamicSpriteFont? font = FontAssets.MouseText?.Value;

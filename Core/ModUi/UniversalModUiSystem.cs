@@ -421,9 +421,10 @@ public sealed class UniversalModUiSystem : ModSystem
         targetId = string.Empty;
         isConsumed = false;
 
-        MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (!config.Enabled || TouchEngineSystem.CurrentMode != InputMode.Touch)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return false;
+
+        MobileConfig config = ModContent.GetInstance<MobileConfig>();
 
         // 1. Own UI: Top-docked Mirror Bar Confirm / Cancel buttons (only for known non-sensitive obscured owner)
         if (ImeDebouncer.MirrorBarVisible && TextOwner.ShouldMirror)
@@ -477,9 +478,8 @@ public sealed class UniversalModUiSystem : ModSystem
 
     public static bool HitTestExternalUi(PointF pos, out string targetId)
     {
-        MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (config.Enabled &&
-            TouchEngineSystem.CurrentMode == InputMode.Touch &&
+        if (!Main.dedServ &&
+            TouchEngineSystem.IsTouchActive &&
             !TouchEngineSystem.HudBridge.IsGameplayHudVisible &&
             !Main.mapFullscreen)
         {
@@ -493,9 +493,10 @@ public sealed class UniversalModUiSystem : ModSystem
 
     public static void ProcessTouchEvent(RawTouchEvent evt, PointF pos, string targetId)
     {
-        MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (!config.Enabled || TouchEngineSystem.CurrentMode != InputMode.Touch)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return;
+
+        MobileConfig config = ModContent.GetInstance<MobileConfig>();
 
         if (targetId == "modui:ime_confirm" || targetId == "modui:ime_cancel")
         {
@@ -825,7 +826,7 @@ public sealed class UniversalModUiSystem : ModSystem
     {
         // MODU-01: Preserve all unknown/third-party GameInterfaceLayer entries intact.
         // Never mutate Main.UIScaleWanted destructively.
-        if (Main.dedServ)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return;
 
         var layerNames = new List<string>(layers.Count);
@@ -845,10 +846,42 @@ public sealed class UniversalModUiSystem : ModSystem
             InterfaceScaleType.None));
     }
 
+    public static bool HasOverlayToDraw()
+    {
+        if (Main.dedServ ||
+            !TouchEngineSystem.IsTouchActive ||
+            Core.Editor.TouchControlsEditorSystem.IsEditorOpen ||
+            HudAtlas.Texture == null ||
+            FontAssets.MouseText?.Value == null)
+        {
+            return false;
+        }
+
+        if (_uiTouchHeld && GestureTranslator.LongPressProgress > 0.05f)
+            return true;
+
+        if (Main.drawingPlayerChat && !Main.gameMenu)
+            return true;
+
+        bool hudHidden = !TouchEngineSystem.HudBridge.IsGameplayHudVisible;
+        if (hudHidden || _imeLastFailed)
+            return true;
+
+        if (hudHidden && !(Main.gameMenu && Main.menuMode == 0 && Main.MenuUI?.CurrentState == null))
+            return true;
+
+        if (!Main.gameMenu)
+            return true;
+
+        if (ImeDebouncer.MirrorBarVisible && TextOwner.ShouldMirror)
+            return true;
+
+        return ModContent.GetInstance<MobileConfig>().VirtualCursorFallback && HudAtlas.IsLoaded;
+    }
+
     private static void DrawOverlay(SpriteBatch spriteBatch)
     {
-        MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (!config.Enabled || TouchEngineSystem.CurrentMode != InputMode.Touch)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return;
 
         if (HudAtlas.Texture == null || FontAssets.MouseText?.Value == null)
@@ -869,11 +902,12 @@ public sealed class UniversalModUiSystem : ModSystem
 
     public static void DrawOverlayContent(SpriteBatch spriteBatch)
     {
-        MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (!config.Enabled || TouchEngineSystem.CurrentMode != InputMode.Touch)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return;
         if (Core.Editor.TouchControlsEditorSystem.IsEditorOpen)
             return;
+
+        MobileConfig config = ModContent.GetInstance<MobileConfig>();
 
         Texture2D? atlas = HudAtlas.Texture;
         DynamicSpriteFont? font = FontAssets.MouseText?.Value;

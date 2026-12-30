@@ -85,7 +85,7 @@ public sealed class MobileInventorySystem : ModSystem
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
     {
         // SCRN-01 / D-02: Preserve the "Vanilla: Inventory" anchor intact for adjacent mods.
-        if (Main.dedServ)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return;
 
         int invIndex = layers.FindIndex(l => l.Name.Equals("Vanilla: Inventory", StringComparison.Ordinal));
@@ -99,11 +99,10 @@ public sealed class MobileInventorySystem : ModSystem
             () =>
             {
                 if (!Main.dedServ &&
+                    TouchEngineSystem.IsTouchActive &&
                     !Main.gameMenu &&
                     Main.playerInventory &&
                     HudAtlas.IsLoaded &&
-                    ModContent.GetInstance<MobileConfig>().Enabled &&
-                    TouchEngineSystem.CurrentMode == InputMode.Touch &&
                     TouchEngineSystem.HudBridge.CanMoveInInventory)
                 {
                     Core.HUD.MobileHudRenderer.DrawInventorySticks(Main.spriteBatch, TouchEngineSystem.HudBridge, ModContent.GetInstance<MobileConfig>());
@@ -289,7 +288,7 @@ public sealed class MobileInventorySystem : ModSystem
     public static bool HitTest(PointF pos, out string targetId)
     {
         targetId = string.Empty;
-        if (!IsActive || !HudAtlas.IsLoaded)
+        if (!TouchEngineSystem.IsTouchActive || !IsActive || !HudAtlas.IsLoaded)
             return false;
 
         MobileInventoryLayout layout = CurrentLayout ?? RefreshLayoutAndSelection();
@@ -1499,6 +1498,13 @@ public sealed class MobileInventorySystem : ModSystem
 
     public override void PostUpdateInput()
     {
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
+        {
+            if (CraftHold.IsPressing)
+                CraftHold.Stop();
+            return;
+        }
+
         if (!CraftHold.IsPressing)
             return;
 

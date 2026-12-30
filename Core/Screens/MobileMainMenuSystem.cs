@@ -149,6 +149,7 @@ public sealed class MobileMainMenuSystem : ModSystem
                 or MenuScreenKind.Creation);
 
     public static bool ShouldSuppressLegacyDrawMenu() =>
+        TouchEngineSystem.IsTouchActive &&
         IsActive &&
         Main.MenuUI?.CurrentState == null &&
         (Main.menuMode == 0 || Main.menuMode == 11 || Main.menuMode == 10);
@@ -202,7 +203,7 @@ public sealed class MobileMainMenuSystem : ModSystem
 
     private static void OnUserInterfaceDraw(On_UserInterface.orig_Draw orig, UserInterface self, SpriteBatch spriteBatch, GameTime time)
     {
-        if (!Main.dedServ && self == Main.MenuUI && ShouldReplaceCurrentMenuScreen)
+        if (!Main.dedServ && TouchEngineSystem.IsTouchActive && self == Main.MenuUI && ShouldReplaceCurrentMenuScreen)
             return;
 
         orig(self, spriteBatch, time);
@@ -210,7 +211,7 @@ public sealed class MobileMainMenuSystem : ModSystem
 
     private static void OnUserInterfaceUpdate(On_UserInterface.orig_Update orig, UserInterface self, GameTime time)
     {
-        if (!Main.dedServ && self == Main.MenuUI && ShouldReplaceCurrentMenuScreen && self.CurrentState is not UIWorldLoad)
+        if (!Main.dedServ && TouchEngineSystem.IsTouchActive && self == Main.MenuUI && ShouldReplaceCurrentMenuScreen && self.CurrentState is not UIWorldLoad)
             return;
 
         orig(self, time);
@@ -282,7 +283,7 @@ public sealed class MobileMainMenuSystem : ModSystem
 
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
     {
-        if (Main.dedServ)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return;
 
         // BUG-01 fix: toggle layer.Active instead of calling original.Draw() inside another LegacyGameInterfaceLayer.
@@ -328,7 +329,7 @@ public sealed class MobileMainMenuSystem : ModSystem
 
     public override void PostUpdateInput()
     {
-        if (Main.dedServ)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
             return;
 
         if (!Main.gameMenu)
@@ -674,7 +675,7 @@ public sealed class MobileMainMenuSystem : ModSystem
 
     public static void DrawMenuContent(SpriteBatch spriteBatch)
     {
-        if (!IsActive)
+        if (!TouchEngineSystem.IsTouchActive || !IsActive)
             return;
 
         RecordA1TransitionIfChanged();
