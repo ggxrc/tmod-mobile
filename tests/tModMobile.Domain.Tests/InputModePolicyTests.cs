@@ -140,4 +140,51 @@ public class InputModePolicyTests
         Assert.True(policy.OnPointerEvent(new RawPointerEvent(false, false, false, 112f, 100f, 180), float.NaN));
         Assert.Equal(InputMode.MouseKeyboard, policy.CurrentMode);
     }
+
+    [Theory]
+    [InlineData(false, InputMode.MouseKeyboard, false, false, false, false)]
+    [InlineData(false, InputMode.MouseKeyboard, true, false, false, false)]
+    [InlineData(false, InputMode.Touch, false, false, false, false)]
+    [InlineData(false, InputMode.Touch, true, false, false, false)]
+    [InlineData(true, InputMode.MouseKeyboard, false, true, false, false)]
+    [InlineData(true, InputMode.MouseKeyboard, true, true, false, true)]
+    [InlineData(true, InputMode.Touch, false, true, true, false)]
+    [InlineData(true, InputMode.Touch, true, true, true, true)]
+    public void RuntimeModeGate_Evaluate_MatchesTruthTable(
+        bool modEnabled,
+        InputMode currentMode,
+        bool showDiag,
+        bool expectedModEnabled,
+        bool expectedTouchActive,
+        bool expectedTelemetryEnabled)
+    {
+        ModeGateState state = RuntimeModeGate.Evaluate(modEnabled, currentMode, showDiag);
+        Assert.Equal(expectedModEnabled, state.IsModEnabled);
+        Assert.Equal(expectedTouchActive, state.IsTouchActive);
+        Assert.Equal(expectedTelemetryEnabled, state.IsTelemetryEnabled);
+    }
+
+    [Theory]
+    [InlineData(true, false, false, true, false, false)]
+    [InlineData(true, false, true, false, false, true)]
+    [InlineData(true, true, false, true, false, true)]
+    [InlineData(true, true, false, false, false, false)]
+    [InlineData(true, false, false, false, true, true)]
+    [InlineData(false, false, false, true, true, false)]
+    public void RuntimeModeGate_ShouldOpenMenuSpriteBatch_MatchesTruthTable(
+        bool isModEnabled,
+        bool isTouchActive,
+        bool isTelemetryEnabled,
+        bool hasTouchMenuContent,
+        bool isEditorOpen,
+        bool expected)
+    {
+        bool actual = RuntimeModeGate.ShouldOpenMenuSpriteBatch(
+            isModEnabled,
+            isTouchActive,
+            isTelemetryEnabled,
+            hasTouchMenuContent,
+            isEditorOpen);
+        Assert.Equal(expected, actual);
+    }
 }
