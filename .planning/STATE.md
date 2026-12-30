@@ -1,12 +1,17 @@
 ---
 gsd_state_version: "1.0"
 milestone: v2.0
-milestone_name: ARM64, Mobile×PC & UI Polish
+milestone_name: (ARM64, Mobile×PC & UI Polish)
+current_phase: 08
+current_phase_name: Telemetry Baseline & Mobile × PC Fast Mode Gate
 status: planning
-last_updated: "2026-12-30T16:52:21.891Z"
+stopped_at: Phase 8 context gathered
+last_updated: "2026-12-30T17:24:45.138Z"
 last_activity: 2026-12-30
+last_activity_desc: Milestone v2.0 requirements & roadmap created (Phases 8–12)
+state_head: 72e35086b32b5e1fd4489160544547c9ea58b948
 progress:
-  total_phases: 0
+  total_phases: 5
   completed_phases: 0
   total_plans: 0
   completed_plans: 0
@@ -86,9 +91,9 @@ Recent decisions affecting current work:
 
 ## Session Continuity
 
-Last session: 2026-12-27T03:10:15.067Z
-Stopped at: Phase 07 executed and deployed (CI 52048644928), ready for UAT on SM-A736B
-Resume file: .planning/phases/07-mod-ui-polish-window-centering-integrated-layout-editor/07-CONTEXT.md
+Last session: 2026-12-30T17:24:44.952Z
+Stopped at: Phase 8 context gathered
+Resume file: .planning/phases/08-telemetry-baseline-mobile-pc-fast-mode-gate/08-CONTEXT.md
 
 ### Quick Tasks Completed
 
