@@ -150,6 +150,9 @@ public class MobileConfig : ModConfig
             ConfigHadExplicitOrientationAtLoad = true;
             _resolvedOrientationAtLoad = HotbarOrientation;
         }
+
+        if (!Main.dedServ)
+            Core.Touch.TouchEngineSystem.SyncConfigFlags(this);
     }
 
     private static bool HasJsonProperty(string path, string propertyName)

@@ -34,6 +34,11 @@ public sealed class TouchEngineSystem : ModSystem
     private static readonly List<GestureEvent> LongPressBuffer = new();
     private static readonly HashSet<long> DownThisTick = new();
 
+    public static bool IsModEnabled { get; private set; }
+    public static bool IsTouchActive { get; private set; }
+    public static bool IsTelemetryEnabled { get; private set; }
+    internal static event Action<bool>? TouchModeChanged;
+
     public static InputMode CurrentMode { get; private set; } = InputMode.MouseKeyboard;
     public static ViewportSnapshot CurrentViewport { get; private set; }
     public static RectF CurrentSafeArea { get; private set; }
@@ -48,6 +53,27 @@ public sealed class TouchEngineSystem : ModSystem
 
     private static (bool GameMenu, int MenuMode, Type? MenuUiStateType, bool Inventory, bool Map, bool Editor, bool InGameUi, bool TouchMode, int ProfileIndex, bool WindowActive, bool AtlasLoaded, int ScreenW, int ScreenH, float MarginH, float MarginV, CameraCutoutSide CutoutSide) _lastContextKey;
     private static int _contextGeneration;
+
+    public static void SyncConfigFlags(MobileConfig? config)
+    {
+        bool enabled = config?.Enabled ?? false;
+        bool showDiag = config?.ShowDiagnosticOverlay ?? false;
+        bool wasTouchActive = IsTouchActive;
+
+        ModeGateState gate = RuntimeModeGate.Evaluate(enabled, CurrentMode, showDiag);
+        IsModEnabled = gate.IsModEnabled;
+        IsTouchActive = gate.IsTouchActive;
+        IsTelemetryEnabled = gate.IsTelemetryEnabled;
+
+        if (wasTouchActive != IsTouchActive)
+        {
+            CancelContext();
+            ModeManager.SyncSuppression(Bridge, enabled);
+            if (!IsTouchActive && config != null)
+                UniversalModUiSystem.ApplyExternalInput(config, false);
+            TouchModeChanged?.Invoke(IsTouchActive);
+        }
+    }
 
     public static void CancelContext()
     {
@@ -107,6 +133,10 @@ public sealed class TouchEngineSystem : ModSystem
         PointerBuffer.Clear();
         LongPressBuffer.Clear();
         CurrentMode = InputMode.MouseKeyboard;
+        IsModEnabled = false;
+        IsTouchActive = false;
+        IsTelemetryEnabled = false;
+        TouchModeChanged = null;
         CurrentResponsiveScale = 1f;
         CurrentUiScaleFactor = 1f;
     }
@@ -124,11 +154,75 @@ public sealed class TouchEngineSystem : ModSystem
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
         if (!config.Enabled)
         {
+            if (IsModEnabled || IsTouchActive || IsTelemetryEnabled)
+            {
+                bool wasTouchActive = IsTouchActive;
+                IsModEnabled = false;
+                IsTouchActive = false;
+                IsTelemetryEnabled = false;
+                CurrentMode = InputMode.MouseKeyboard;
+                CancelContext();
+                ModeManager.Reset();
+                Bridge.SetTouchMouseSuppression(false);
+                Fallback.Reset();
+                UniversalModUiSystem.ApplyExternalInput(config, false);
+                if (wasTouchActive)
+                    TouchModeChanged?.Invoke(false);
+            }
+            return;
+        }
+
+        bool prevTouchActive = IsTouchActive;
+
+        Bridge.DrainPointerEvents(PointerBuffer);
+        float w = PlayerInput.RealScreenWidth > 0 ? PlayerInput.RealScreenWidth : Main.screenWidth;
+        float h = PlayerInput.RealScreenHeight > 0 ? PlayerInput.RealScreenHeight : Main.screenHeight;
+        float responsiveScale = CoordinateMapper.ComputeResponsiveScale(h);
+
+        ModeManager.ApplyPreference(config.InputPreference);
+        foreach (RawPointerEvent pointerEvent in PointerBuffer)
+            ModeManager.OnPointerEvent(pointerEvent, responsiveScale);
+
+        if (Bridge.IsAvailable)
+            Bridge.DrainTouchEvents(TouchBuffer);
+        else if (config.InputPreference == InputPreference.Touch)
+            Fallback.Poll(TouchBuffer, Environment.TickCount64);
+        else
+            TouchBuffer.Clear();
+
+        if (config.InputPreference == InputPreference.Auto)
+        {
+            foreach (RawTouchEvent touchEvent in TouchBuffer)
+                ModeManager.OnTouchEvent(touchEvent);
+        }
+
+        CurrentMode = ModeManager.CurrentMode;
+        ModeGateState gate = RuntimeModeGate.Evaluate(config.Enabled, CurrentMode, config.ShowDiagnosticOverlay);
+        IsModEnabled = gate.IsModEnabled;
+        IsTouchActive = gate.IsTouchActive;
+        IsTelemetryEnabled = gate.IsTelemetryEnabled;
+
+        if (prevTouchActive != IsTouchActive)
+        {
             CancelContext();
-            ModeManager.Reset();
-            Bridge.SetTouchMouseSuppression(false);
-            Fallback.Reset();
-            CurrentMode = InputMode.MouseKeyboard;
+            ModeManager.SyncSuppression(Bridge, config.Enabled);
+            if (!IsTouchActive)
+                UniversalModUiSystem.ApplyExternalInput(config, false);
+            TouchModeChanged?.Invoke(IsTouchActive);
+        }
+
+        if (!IsTouchActive)
+        {
+            if (IsTelemetryEnabled || TouchControlsEditorSystem.IsEditorOpen)
+            {
+                float zoom = Main.GameViewMatrix?.Zoom.X ?? 1f;
+                float gravDir = (!Main.gameMenu && Main.LocalPlayer != null) ? Main.LocalPlayer.gravDir : 1f;
+                CurrentViewport = new ViewportSnapshot(w, h, Main.UIScale, zoom, Main.screenPosition.X, Main.screenPosition.Y, gravDir);
+                CurrentResponsiveScale = responsiveScale;
+                CurrentUiScaleFactor = NativeUiScaleMath.ComputeUnifiedModScale(responsiveScale, Main.UIScale);
+                CameraCutoutSide cutout = CoordinateMapper.ResolveCameraCutoutSide(config.CameraSafeSide, Bridge.DetectCameraCutoutSide());
+                CurrentSafeArea = CoordinateMapper.ComputeSafeArea(w, h, config.SafeMarginHorizontalPercent, config.SafeMarginVerticalPercent, cutout);
+            }
             return;
         }
 
@@ -139,34 +233,16 @@ public sealed class TouchEngineSystem : ModSystem
             CancelContext();
         }
 
-        float w = PlayerInput.RealScreenWidth > 0 ? PlayerInput.RealScreenWidth : Main.screenWidth;
-        float h = PlayerInput.RealScreenHeight > 0 ? PlayerInput.RealScreenHeight : Main.screenHeight;
-        float zoom = Main.GameViewMatrix?.Zoom.X ?? 1f;
-        float gravDir = (!Main.gameMenu && Main.LocalPlayer != null) ? Main.LocalPlayer.gravDir : 1f;
+        float viewZoom = Main.GameViewMatrix?.Zoom.X ?? 1f;
+        float viewGravDir = (!Main.gameMenu && Main.LocalPlayer != null) ? Main.LocalPlayer.gravDir : 1f;
 
-        CurrentViewport = new ViewportSnapshot(w, h, Main.UIScale, zoom, Main.screenPosition.X, Main.screenPosition.Y, gravDir);
-        CurrentResponsiveScale = CoordinateMapper.ComputeResponsiveScale(h);
+        CurrentViewport = new ViewportSnapshot(w, h, Main.UIScale, viewZoom, Main.screenPosition.X, Main.screenPosition.Y, viewGravDir);
+        CurrentResponsiveScale = responsiveScale;
         CurrentUiScaleFactor = NativeUiScaleMath.ComputeUnifiedModScale(CurrentResponsiveScale, Main.UIScale);
         CameraCutoutSide cutoutSide = CoordinateMapper.ResolveCameraCutoutSide(config.CameraSafeSide, Bridge.DetectCameraCutoutSide());
         CurrentSafeArea = CoordinateMapper.ComputeSafeArea(w, h, config.SafeMarginHorizontalPercent, config.SafeMarginVerticalPercent, cutoutSide);
 
-        if (ModeManager.ApplyPreference(config.InputPreference))
-        {
-            CurrentMode = ModeManager.CurrentMode;
-            CancelContext();
-        }
-
-        Bridge.DrainPointerEvents(PointerBuffer);
-        foreach (RawPointerEvent pointerEvent in PointerBuffer)
-            ModeManager.OnPointerEvent(pointerEvent, CurrentResponsiveScale);
-
-        if (Bridge.IsAvailable)
-            Bridge.DrainTouchEvents(TouchBuffer);
-        else
-            Fallback.Poll(TouchBuffer, Environment.TickCount64);
-
         float hudScale = NativeUiScaleMath.ComputeUnifiedHudScale(CurrentResponsiveScale, Main.UIScale, config.ControlsScale);
-        CurrentMode = ModeManager.CurrentMode;
         HudBridge.UpdateLayoutAndVisibility(CurrentViewport, CurrentSafeArea, hudScale, config, ModeManager.IsTouchMode);
 
         DownThisTick.Clear();

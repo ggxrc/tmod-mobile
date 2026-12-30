@@ -9,6 +9,27 @@ public enum InputPreference
     MouseKeyboard = 2
 }
 
+public readonly record struct ModeGateState(
+    bool IsModEnabled,
+    bool IsTouchActive,
+    bool IsTelemetryEnabled);
+
+public static class RuntimeModeGate
+{
+    public static ModeGateState Evaluate(bool modEnabled, InputMode currentMode, bool showDiagnosticOverlay) => new(
+        IsModEnabled: modEnabled,
+        IsTouchActive: modEnabled && currentMode == InputMode.Touch,
+        IsTelemetryEnabled: modEnabled && showDiagnosticOverlay);
+
+    public static bool ShouldOpenMenuSpriteBatch(
+        bool isModEnabled,
+        bool isTouchActive,
+        bool isTelemetryEnabled,
+        bool hasTouchMenuContent,
+        bool isEditorOpen) =>
+        isTelemetryEnabled || (isTouchActive && hasTouchMenuContent) || (isModEnabled && isEditorOpen);
+}
+
 public sealed class InputModePolicy
 {
     public const float BaseMouseMoveThresholdDp = 12f;
