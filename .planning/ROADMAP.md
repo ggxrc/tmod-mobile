@@ -22,9 +22,14 @@
 **Plans:** 4 plans
 
 Plans:
+**Wave 1**
 - [ ] 08-01-PLAN.md — Pure Domain `FrameTelemetryTracker`, `RuntimeModeGate`, unit tests (incl. 0-alloc GC test), and `TouchEngineSystem` / `MobileConfig` fast mode gate
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 08-02-PLAN.md — Zero-alloc `DiagnosticOverlaySystem` (4 Hz panel, 5s log, `DrawMenuPostfix` batch guard) and ModUI/Screens/Editor fast gates
 - [ ] 08-03-PLAN.md — `NativeUiAdaptationSystem` (14+ hooks + instant Touch↔PC restoration) and HUD/Input fast mode gates
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 08-04-PLAN.md — Full test/purity verification, CI `.tmod` build & deploy, and live `SM-A736B` 4-scenario baseline capture (`08-BASELINE.md`)
 
 **Success Criteria**:
