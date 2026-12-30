@@ -1,19 +1,16 @@
 ---
 gsd_state_version: "1.0"
-milestone: v0.5
-current_phase: 07
-current_phase_name: Mod UI Polish, Window Centering & Integrated Layout Editor
-status: milestone_complete
-stopped_at: Milestone v1 (tModMobile v0.5) fechada, arquivada e taggeada
-last_updated: "2026-12-29T19:57:00Z"
-last_activity: 2026-12-29
-last_activity_desc: Milestone v1 (v0.5) concluída e arquivada em .planning/milestones/
-state_head: 6e919b0
+milestone: v2.0
+milestone_name: ARM64, Mobile×PC & UI Polish
+status: planning
+last_updated: "2026-12-30T16:52:21.891Z"
+last_activity: 2026-12-30
 progress:
-  total_phases: 7
-  completed_phases: 7
-  total_plans: 26
-  completed_plans: 26
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -27,12 +24,10 @@ See: [.planning/PROJECT.md](file:///root/repo/tmod-mobile/.planning/PROJECT.md) 
 
 ## Current Position
 
-Phase: 06 (Final Visual Design & Terraria Mobile 1.4.4 Polish (v1 Close-Out)) — EXECUTING
-Plan: 3 of 13
-Status: Ready to execute
-Last activity: 2026-12-25 — Phase 06 execution started
-
-Progress: [████████░░] 83%
+Phase: Not started (defining requirements)
+Plan: —
+Status: Defining requirements
+Last activity: 2026-12-30 — Milestone v2.0 started
 
 ## Performance Metrics
 

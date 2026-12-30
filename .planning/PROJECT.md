@@ -4,6 +4,19 @@
 
 `tmod-mobile` is a 100% client-side **tModLoader (1.4.4.9+ / 2026.10+)** mod that faithfully clones the **Terraria Mobile 1.4.4** interface and touchscreen gameplay experience, extends it with mod-friendly controls (custom touch buttons for any mod keybind and an in-game Touch Controls Editor), and universally adapts every vanilla, native tModLoader, and third-party modded UI for touchscreen devices. It is built for players running tModLoader on Android phones (via RALauncher) as well as touch-enabled PCs, tablets, and handhelds.
 
+## Current Milestone: v2.0 ARM64, Mobile×PC & UI Polish
+
+**Goal:** Resolve the responsive modal containment debt (`UIAchievementsMenu` and sibling overlap math), polish every major UI surface, and ship heavy ARM64 (`.NET 10`) performance optimizations with a clean Mobile × PC separation.
+
+**Target features:**
+- Responsive modal containment fix (`UIAchievementsMenu` `Limpar Conquistas` overflow, search placeholder collision, hardened `NativeUiAdaptationSystem` / `UiSiblingOverlapMath`, Mod Browser & Config menus)
+- Full UI polish pass across combat HUD, inventory/containers/shops/crafting, Touch Controls Editor/profiles, and global typography/contrast/spacing
+- Zero-alloc hot paths & GC pressure reduction (pooling, `struct`/`Span`, eliminating per-frame closures/LINQ)
+- UI layout, text measurement, and render caching (avoid recomputing trees, overlaps, and font measures every frame)
+- ARM64-specific optimizations for `.NET 10` Android ARM64 (SIMD/`Vector`, branch-light hot paths, thermal/battery throttling)
+- Clean Mobile × PC runtime separation (zero touch/HUD overhead on PC, instant mode switching, DPI/`renderscale` consistency)
+- Optional lightweight frame-time & GC telemetry overlay for live `SM-A736B` vs PC verification
+
 ## Core Value
 
 A player on a phone or touchscreen device can play tModLoader end-to-end — from title screens and Mod Browser through combat, bosses, inventory, crafting, and complex modded UIs — with authentic Terraria Mobile responsiveness and zero blocked or unusable interfaces.
@@ -22,8 +35,12 @@ A player on a phone or touchscreen device can play tModLoader end-to-end — fro
 
 ### Active
 
-- [ ] **Post-v1 Modal Responsive Containment Overhaul** — Dedicated `/gsd-debug` session fixing `UIAchievementsMenu` `Limpar Conquistas` right-edge overflow and `"Digite p/ pesquisar"` placeholder collision, hardening universal modal/sibling layout containment across vanilla and modded UIs.
-- [ ] **v2 Modpack Ergonomics (`MODP-01..06`)** — To be scoped in `/gsd-new-milestone`.
+- [ ] **Modal Responsive Containment Overhaul** (`v2.0`) — Fix `UIAchievementsMenu` `Limpar Conquistas` right-edge overflow and `"Digite p/ pesquisar"` placeholder collision, and harden universal modal/sibling layout containment across vanilla, tML native, and modded UIs.
+- [ ] **Comprehensive UI Polish Pass** (`v2.0`) — Refine HUD de combate, inventário/baús/lojas/crafting, Mod Browser/Config, editor de controles touch/perfis e polimento visual geral (tipografia, contraste, ícones, espaçamento).
+- [ ] **Zero-Alloc Hot Paths & UI Caching** (`v2.0`) — Eliminate per-frame allocations/GC pressure in UI and input hot paths, and cache layout trees, overlap resolution, and text measurements across frames.
+- [ ] **ARM64 Optimizations (`.NET 10`)** (`v2.0`) — Apply ARM64-targeted optimizations (`Vector`/SIMD, low-branch hot paths, thermal/battery throttling awareness) without breaking desktop `.NET 8`.
+- [ ] **Clean Mobile × PC Separation** (`v2.0`) — Ensure zero touch/HUD overhead on PC, instant mode switching, and consistent DPI/`renderscale` behavior across both form factors.
+- [ ] **Optional Frame-Time & GC Telemetry Overlay** (`v2.0`) — Lightweight toggleable diagnostics overlay to measure real frame-time and GC gains on `SM-A736B` vs PC.
 
 ### Out of Scope
 
@@ -77,4 +94,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-12-29 after shipping v0.5 (v1 milestone)*
+*Last updated: 2026-12-30 after starting milestone v2.0 (ARM64, Mobile×PC & UI Polish)*
