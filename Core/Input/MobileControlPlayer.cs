@@ -14,13 +14,8 @@ public sealed class MobileControlPlayer : ModPlayer
 
     public override void SetControls()
     {
-        if (Main.dedServ ||
-            !ModContent.GetInstance<MobileConfig>().Enabled ||
-            Player.whoAmI != Main.myPlayer ||
-            TouchEngineSystem.CurrentMode != InputMode.Touch)
-        {
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive || Player.whoAmI != Main.myPlayer)
             return;
-        }
 
         if (_restoreEquippedSlot >= 0 && Player.itemAnimation == 0 && Player.reuseDelay == 0)
         {

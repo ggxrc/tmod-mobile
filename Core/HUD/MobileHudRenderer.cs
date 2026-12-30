@@ -39,7 +39,7 @@ public static class MobileHudRenderer
 
     public static void DrawGameplayHud(SpriteBatch spriteBatch, HudRuntimeBridge bridge, MobileConfig config)
     {
-        if (!bridge.IsGameplayHudVisible || Main.LocalPlayer == null)
+        if (!TouchEngineSystem.IsTouchActive || !bridge.IsGameplayHudVisible || Main.LocalPlayer == null)
             return;
 
         Texture2D? atlas = HudAtlas.Texture;
@@ -103,7 +103,7 @@ public static class MobileHudRenderer
 
     public static void DrawInventorySticks(SpriteBatch spriteBatch, HudRuntimeBridge bridge, MobileConfig config)
     {
-        if (!bridge.CanMoveInInventory || Main.LocalPlayer == null)
+        if (!TouchEngineSystem.IsTouchActive || !bridge.CanMoveInInventory || Main.LocalPlayer == null)
             return;
 
         Texture2D? atlas = HudAtlas.Texture;
@@ -134,7 +134,7 @@ public static class MobileHudRenderer
         bool pressed,
         MobileConfig config)
     {
-        if (!mapCloseX.IsVisible)
+        if (!TouchEngineSystem.IsTouchActive || !mapCloseX.IsVisible)
             return;
 
         Texture2D? atlas = HudAtlas.Texture;

@@ -50,7 +50,10 @@ public sealed class MobileHudSystem : ModSystem
 
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
     {
-        if (!Main.dedServ && TouchEngineSystem.HudBridge.IsGameplayHudVisible)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive)
+            return;
+
+        if (TouchEngineSystem.HudBridge.IsGameplayHudVisible)
         {
             for (int i = 0; i < layers.Count; i++)
             {
@@ -83,13 +86,10 @@ public sealed class MobileHudSystem : ModSystem
 
     public override void PostDrawFullscreenMap(ref string mouseText)
     {
-        if (Main.dedServ || !Main.mapFullscreen)
+        if (Main.dedServ || !TouchEngineSystem.IsTouchActive || !Main.mapFullscreen)
             return;
 
         MobileConfig config = ModContent.GetInstance<MobileConfig>();
-        if (!config.Enabled || TouchEngineSystem.CurrentMode != InputMode.Touch)
-            return;
-
         MobileHudRenderer.DrawFullscreenMapCloseButton(
             Main.spriteBatch,
             TouchEngineSystem.HudBridge.CurrentLayout.MapCloseX,
@@ -99,11 +99,8 @@ public sealed class MobileHudSystem : ModSystem
 
     private static bool ShouldSuppressCursor()
     {
-        if (!ModContent.GetInstance<MobileConfig>().Enabled ||
-            TouchEngineSystem.CurrentMode != InputMode.Touch)
-        {
+        if (!TouchEngineSystem.IsTouchActive)
             return false;
-        }
 
         // When ForceShowVirtualCursor is active with the authorial atlas loaded,
         // suppress the vanilla cursor so only the single authorial pixel-art cursor renders.

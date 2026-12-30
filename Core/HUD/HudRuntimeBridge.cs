@@ -11,6 +11,7 @@ using Terraria.ID;
 using Terraria.ModLoader;
 using tModMobile.Common.Config;
 using tModMobile.Core.Editor;
+using tModMobile.Core.Touch;
 using tModMobile.Domain.Editor;
 using tModMobile.Domain.Hud;
 using tModMobile.Domain.Input;
@@ -202,6 +203,13 @@ public sealed class HudRuntimeBridge
         MobileConfig config,
         bool isTouchMode)
     {
+        if (!TouchEngineSystem.IsTouchActive || !isTouchMode)
+        {
+            if (IsGameplayHudVisible || CanMoveInInventory || _fingerControls.Count > 0)
+                Reset();
+            return;
+        }
+
         if (config.AimUseMode != _lastConfigAimUseMode)
         {
             _sessionAimOverride = null;
@@ -465,6 +473,9 @@ public sealed class HudRuntimeBridge
         PointF worldTouchScreen = default,
         bool worldQuickTap = false)
     {
+        if (!TouchEngineSystem.IsTouchActive || !isTouchMode)
+            return;
+
         int worldFingerCount = 0;
         int mapFingerCount = 0;
         foreach (ActiveFinger finger in activeFingers)
