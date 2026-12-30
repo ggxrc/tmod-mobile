@@ -19,6 +19,14 @@
 ### Phase 8: Telemetry Baseline & Mobile × PC Fast Mode Gate
 **Goal**: Establish a trustworthy, zero-alloc performance telemetry baseline and cleanly separate Mobile and PC runtime paths so PC `MouseKeyboard` mode incurs near-zero overhead.
 **Requirements**: `TELE-01`, `TELE-02`, `TELE-03`, `MODE-01`, `MODE-02`, `MODE-03`
+**Plans:** 4 plans
+
+Plans:
+- [ ] 08-01-PLAN.md — Pure Domain `FrameTelemetryTracker`, `RuntimeModeGate`, unit tests (incl. 0-alloc GC test), and `TouchEngineSystem` / `MobileConfig` fast mode gate
+- [ ] 08-02-PLAN.md — Zero-alloc `DiagnosticOverlaySystem` (4 Hz panel, 5s log, `DrawMenuPostfix` batch guard) and ModUI/Screens/Editor fast gates
+- [ ] 08-03-PLAN.md — `NativeUiAdaptationSystem` (14+ hooks + instant Touch↔PC restoration) and HUD/Input fast mode gates
+- [ ] 08-04-PLAN.md — Full test/purity verification, CI `.tmod` build & deploy, and live `SM-A736B` 4-scenario baseline capture (`08-BASELINE.md`)
+
 **Success Criteria**:
 1. `DiagnosticOverlaySystem` uses a fixed `float[120]` frame-time ring buffer, `GC.GetAllocatedBytesForCurrentThread`, `GC.CollectionCount`, and throttled `StringBuilder` formatting with zero per-frame allocations.
 2. `DiagnosticOverlaySystem.DrawMenuPostfix` adds zero `SpriteBatch` passes when telemetry is disabled.
@@ -66,7 +74,7 @@
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 8. Telemetry Baseline & Mobile × PC Fast Mode Gate | 0/? | Not started | - |
+| 8. Telemetry Baseline & Mobile × PC Fast Mode Gate | 0/4 | Planned | - |
 | 9. Modal Responsive Containment Overhaul & `UISearchBar` Fix | 0/? | Not started | - |
 | 10. Zero-Alloc Hot Paths & UI/Text/Layout Caching | 0/? | Not started | - |
 | 11. ARM64 `.NET 10` Optimizations & Thermal Frame-Budget Throttling | 0/? | Not started | - |
