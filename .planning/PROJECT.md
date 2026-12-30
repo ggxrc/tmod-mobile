@@ -38,7 +38,7 @@ A player on a phone or touchscreen device can play tModLoader end-to-end — fro
 - [ ] **Modal Responsive Containment Overhaul** (`v2.0`) — Fix `UIAchievementsMenu` `Limpar Conquistas` right-edge overflow and `"Digite p/ pesquisar"` placeholder collision, and harden universal modal/sibling layout containment across vanilla, tML native, and modded UIs.
 - [ ] **Comprehensive UI Polish Pass** (`v2.0`) — Refine HUD de combate, inventário/baús/lojas/crafting, Mod Browser/Config, editor de controles touch/perfis e polimento visual geral (tipografia, contraste, ícones, espaçamento).
 - [ ] **Zero-Alloc Hot Paths & UI Caching** (`v2.0`) — Eliminate per-frame allocations/GC pressure in UI and input hot paths, and cache layout trees, overlap resolution, and text measurements across frames.
-- [ ] **ARM64 Optimizations (`.NET 10`)** (`v2.0`) — Apply ARM64-targeted optimizations (`Vector`/SIMD, low-branch hot paths, thermal/battery throttling awareness) without breaking desktop `.NET 8`.
+- [ ] **ARM64 Optimizations (`.NET 10`)** (`v2.0`) — Apply ARM64-targeted optimizations (`Vector`/SIMD, low-branch hot paths, thermal/battery throttling awareness) aligned with tModLoader's official `.NET 10` runtime.
 - [ ] **Clean Mobile × PC Separation** (`v2.0`) — Ensure zero touch/HUD overhead on PC, instant mode switching, and consistent DPI/`renderscale` behavior across both form factors.
 - [ ] **Optional Frame-Time & GC Telemetry Overlay** (`v2.0`) — Lightweight toggleable diagnostics overlay to measure real frame-time and GC gains on `SM-A736B` vs PC.
 
@@ -59,10 +59,10 @@ A player on a phone or touchscreen device can play tModLoader end-to-end — fro
 
 ## Constraints
 
-- **Platform & Runtime**: Must target `tModLoader 1.4.4.9+2026.10.3.1` (`net8.0`, FNA/SDL2) and run cleanly on both `.NET 8` desktop runtimes and `.NET 10.0.4` Android ARM64 (RALauncher).
+- **Platform & Runtime**: Must target `tModLoader 1.4.4.9+2026.10.3.1` (now officially on **.NET 10**, FNA/SDL2) and run cleanly on both desktop and Android ARM64 (RALauncher).
 - **Client-Side Only**: `build.txt` must remain `side = Client`; zero `ModPacket` requirements or server-side hooks that block joining vanilla/modded servers.
 - **Compatibility First**: Never delete, swallow, or break unknown `GameInterfaceLayer` entries or third-party mod `UIState`/`ModSystem` hooks.
-- **Storage & Build**: Zero local `.NET SDK` installation on the dev device; all compilation/packaging happens in GitHub Actions (`ubuntu-latest`).
+- **Storage & Build**: Local builds/tests with the pre-installed `.NET 10` SDK (`/usr/local/bin/dotnet`) are allowed in addition to GitHub Actions (`ubuntu-latest`); do not install extra SDKs or workloads and keep no old build artifacts.
 - **Git**: Commits always on `master`. Never commit `ENVIRONMENT.md`.
 - **Visual Assets**: 100% original pixel art + vanilla Terraria runtime assets only.
 
